@@ -66,18 +66,18 @@ func TestVersionChannel(t *testing.T) {
 
 func TestSelectPlatformDownloadURL(t *testing.T) {
 	assets := []githubReleaseAsset{
-		{Name: "lapwing-desktop-macos.dmg", BrowserDownloadURL: "https://example.com/lapwing-desktop-macos.dmg"},
-		{Name: "lapwing-desktop-windows-x64.exe", BrowserDownloadURL: "https://example.com/lapwing-desktop-windows-x64.exe"},
-		{Name: "lapwing-desktop-linux-x64.deb", BrowserDownloadURL: "https://example.com/lapwing-desktop-linux-x64.deb"},
+		{Name: "openlapwing-desktop-macos.dmg", BrowserDownloadURL: "https://example.com/openlapwing-desktop-macos.dmg"},
+		{Name: "openlapwing-desktop-windows-x64.exe", BrowserDownloadURL: "https://example.com/openlapwing-desktop-windows-x64.exe"},
+		{Name: "openlapwing-desktop-linux-x64.deb", BrowserDownloadURL: "https://example.com/openlapwing-desktop-linux-x64.deb"},
 	}
 
-	if got := selectPlatformDownloadURL(assets, "darwin", "arm64", "https://fallback"); got != "https://example.com/lapwing-desktop-macos.dmg" {
+	if got := selectPlatformDownloadURL(assets, "darwin", "arm64", "https://fallback"); got != "https://example.com/openlapwing-desktop-macos.dmg" {
 		t.Errorf("darwin asset mismatch: got %q", got)
 	}
-	if got := selectPlatformDownloadURL(assets, "windows", "amd64", "https://fallback"); got != "https://example.com/lapwing-desktop-windows-x64.exe" {
+	if got := selectPlatformDownloadURL(assets, "windows", "amd64", "https://fallback"); got != "https://example.com/openlapwing-desktop-windows-x64.exe" {
 		t.Errorf("windows asset mismatch: got %q", got)
 	}
-	if got := selectPlatformDownloadURL(assets, "linux", "amd64", "https://fallback"); got != "https://example.com/lapwing-desktop-linux-x64.deb" {
+	if got := selectPlatformDownloadURL(assets, "linux", "amd64", "https://fallback"); got != "https://example.com/openlapwing-desktop-linux-x64.deb" {
 		t.Errorf("linux asset mismatch: got %q", got)
 	}
 	if got := selectPlatformDownloadURL(nil, "darwin", "arm64", "https://fallback"); got != "https://fallback" {
@@ -100,9 +100,9 @@ func TestCheckForUpdatesGitHubAndCaching(t *testing.T) {
 			"body":         "## Highlights\n- Named routes\n- Vault quota",
 			"published_at": "2026-12-05T08:00:00Z",
 			"assets": []map[string]string{
-				{"name": "lapwing-desktop-macos.dmg", "browser_download_url": "https://example.com/lapwing-desktop-macos.dmg"},
-				{"name": "lapwing-desktop-windows-x64.exe", "browser_download_url": "https://example.com/lapwing-desktop-windows-x64.exe"},
-				{"name": "lapwing-desktop-linux-x64.deb", "browser_download_url": "https://example.com/lapwing-desktop-linux-x64.deb"},
+				{"name": "openlapwing-desktop-macos.dmg", "browser_download_url": "https://example.com/openlapwing-desktop-macos.dmg"},
+				{"name": "openlapwing-desktop-windows-x64.exe", "browser_download_url": "https://example.com/openlapwing-desktop-windows-x64.exe"},
+				{"name": "openlapwing-desktop-linux-x64.deb", "browser_download_url": "https://example.com/openlapwing-desktop-linux-x64.deb"},
 			},
 		})
 	}))

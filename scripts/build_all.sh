@@ -32,23 +32,23 @@ mkdir -p dist/release
 rm -rf dist/release/*
 
 # macOS: single-file DMG with a drag-to-Applications layout
-if [ -d "dist/Lapwing.app" ]; then
+if [ -d "dist/OpenLapwing.app" ]; then
   if command -v hdiutil >/dev/null 2>&1; then
     rm -rf dist/dmg-staging && mkdir -p dist/dmg-staging
-    cp -R "dist/Lapwing.app" dist/dmg-staging/
+    cp -R "dist/OpenLapwing.app" dist/dmg-staging/
     ln -s /Applications dist/dmg-staging/Applications
-    hdiutil create -volname "Lapwing" -srcfolder dist/dmg-staging -ov -format UDZO "dist/release/lapwing-desktop-macos.dmg"
+    hdiutil create -volname "OpenLapwing" -srcfolder dist/dmg-staging -ov -format UDZO "dist/release/openlapwing-desktop-macos.dmg"
     rm -rf dist/dmg-staging
   elif command -v ditto >/dev/null 2>&1; then
-    ditto -c -k --sequesterRsrc --keepParent "dist/Lapwing.app" "dist/release/lapwing-desktop-macos.zip"
+    ditto -c -k --sequesterRsrc --keepParent "dist/OpenLapwing.app" "dist/release/openlapwing-desktop-macos.zip"
   else
-    tar -czf "dist/release/lapwing-desktop-macos.tar.gz" -C dist "Lapwing.app"
+    tar -czf "dist/release/openlapwing-desktop-macos.tar.gz" -C dist "OpenLapwing.app"
   fi
 fi
 
 # Windows: single-file executable (built-in config defaults; nothing to extract)
-if [ -f "dist/windows/Lapwing.exe" ]; then
-  cp "dist/windows/Lapwing.exe" "dist/release/lapwing-desktop-windows-x64.exe"
+if [ -f "dist/windows/OpenLapwing.exe" ]; then
+  cp "dist/windows/OpenLapwing.exe" "dist/release/openlapwing-desktop-windows-x64.exe"
 fi
 
 # Linux desktop ships as a .deb package (built by the release workflow via
@@ -57,9 +57,9 @@ fi
 # stays in dist/linux/ as the packaging input and is not published.
 
 if command -v shasum >/dev/null 2>&1; then
-  (cd dist/release && shasum -a 256 lapwing-* > checksums.sha256 || true)
+  (cd dist/release && shasum -a 256 openlapwing-* > checksums.sha256 || true)
 elif command -v sha256sum >/dev/null 2>&1; then
-  (cd dist/release && sha256sum lapwing-* > checksums.sha256 || true)
+  (cd dist/release && sha256sum openlapwing-* > checksums.sha256 || true)
 fi
 
 echo ""

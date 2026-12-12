@@ -10,9 +10,9 @@ Every release ships exactly six files — a desktop app and a headless CLI per s
 
 | Your system | Desktop app (window + tray) | Headless CLI (terminal / server) |
 |---|---|---|
-| macOS | `lapwing-desktop-macos.dmg` | `lapwing-cli-macos` |
-| Windows (x86_64) | `lapwing-desktop-windows-x64.exe` | `lapwing-cli-windows-x64.exe` |
-| Linux (x86_64) | `lapwing-desktop-linux-x64.deb` | `lapwing-cli-linux-x64` |
+| macOS | `openlapwing-desktop-macos.dmg` | `openlapwing-cli-macos` |
+| Windows (x86_64) | `openlapwing-desktop-windows-x64.exe` | `openlapwing-cli-windows-x64.exe` |
+| Linux (x86_64) | `openlapwing-desktop-linux-x64.deb` | `openlapwing-cli-linux-x64` |
 
 - **Most users want the desktop app.** The CLI is a headless server: it opens no window and is driven from the terminal and the web dashboard.
 - **macOS files are Universal** — one file runs natively on both Apple Silicon (M1–M4) and Intel Macs. There is nothing to choose.
@@ -25,25 +25,25 @@ Download from the [latest release](https://github.com/open-free-llm-api/openlapw
 
 ### Desktop app
 
-1. Download `lapwing-desktop-macos.dmg` and open it.
-2. Drag **Lapwing.app** into **Applications**.
+1. Download `openlapwing-desktop-macos.dmg` and open it.
+2. Drag **OpenLapwing.app** into **Applications**.
 3. **First launch only — remove the Gatekeeper quarantine flag.** OpenLapwing is open-source and ad-hoc signed (not yet Apple-notarized), so macOS blocks the first launch with "OpenLapwing is damaged and can't be opened" or "cannot be verified". The file is not damaged. Run this once in Terminal:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/Lapwing.app
+xattr -dr com.apple.quarantine /Applications/OpenLapwing.app
 ```
 
 4. Launch OpenLapwing from Applications or Launchpad. The dashboard opens in the app window, and OpenLapwing stays available from the menu-bar tray.
 
-If you run it before moving it to Applications, adjust the path (e.g. `~/Downloads/Lapwing.app`).
+If you run it before moving it to Applications, adjust the path (e.g. `~/Downloads/OpenLapwing.app`).
 
 ### Headless CLI
 
 ```bash
-curl -fSL -o lapwing-cli-macos https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-macos
-chmod +x ./lapwing-cli-macos
-xattr -d com.apple.quarantine ./lapwing-cli-macos
-./lapwing-cli-macos
+curl -fSL -o openlapwing-cli-macos https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-macos
+chmod +x ./openlapwing-cli-macos
+xattr -d com.apple.quarantine ./openlapwing-cli-macos
+./openlapwing-cli-macos
 ```
 
 Then open the dashboard at `http://127.0.0.1:8399`.
@@ -52,16 +52,16 @@ Then open the dashboard at `http://127.0.0.1:8399`.
 
 ### Desktop app
 
-1. Download `lapwing-desktop-windows-x64.exe`.
+1. Download `openlapwing-desktop-windows-x64.exe`.
 2. Double-click it — there is nothing to install or extract, and no administrator rights are needed.
 3. **First launch only — SmartScreen.** Because the open-source build has no commercial code-signing certificate yet, Windows may show "Windows protected your PC". Click **More info** → **Run anyway**.
 
 ### Headless CLI
 
-Download `lapwing-cli-windows-x64.exe` and run it from PowerShell or Terminal:
+Download `openlapwing-cli-windows-x64.exe` and run it from PowerShell or Terminal:
 
 ```powershell
-.\lapwing-cli-windows-x64.exe
+.\openlapwing-cli-windows-x64.exe
 ```
 
 Then open the dashboard at `http://127.0.0.1:8399`.
@@ -73,8 +73,8 @@ Then open the dashboard at `http://127.0.0.1:8399`.
 The desktop app ships as a `.deb` package for Ubuntu, Debian, and Linux Mint. Install it through the package manager so the WebKitGTK runtime dependency is resolved automatically:
 
 ```bash
-curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-linux-x64.deb
-sudo apt install ./lapwing-desktop-linux-x64.deb
+curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.deb
+sudo apt install ./openlapwing-desktop-linux-x64.deb
 ```
 
 You can also double-click the `.deb` in your file manager. Afterwards, launch **OpenLapwing** from your application menu. Do not install with `dpkg -i` alone — it cannot download missing dependencies. On other distributions, use the headless CLI below, which has no GUI dependency.
@@ -82,7 +82,7 @@ You can also double-click the `.deb` in your file manager. Afterwards, launch **
 ### Headless CLI
 
 ```bash
-curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-linux-x64
+curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64
 chmod +x ./lapwing
 ./lapwing
 ```
@@ -105,7 +105,7 @@ Download the newest file for your system from the [latest release](https://githu
 
 ## 7. Uninstalling
 
-- **Desktop**: quit OpenLapwing and delete the app (macOS: remove `Lapwing.app` from Applications; Windows/Linux: delete the executable).
+- **Desktop**: quit OpenLapwing and delete the app (macOS: remove `OpenLapwing.app` from Applications; Windows/Linux: delete the executable).
 - **CLI**: stop the process and delete the binary.
 - **All data**: also delete the `~/.lapwing/` directory (database, config, logs, and backups). On Windows this is `%USERPROFILE%\.lapwing\`.
 

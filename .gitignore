@@ -6,6 +6,8 @@ gemini-proxy
 dist/
 build/Lapwing
 build/Lapwing.exe
+build/OpenLapwing
+build/OpenLapwing.exe
 build/AI Gateway
 build/AI Gateway.exe
 __pycache__/

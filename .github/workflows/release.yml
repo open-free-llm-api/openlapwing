@@ -67,7 +67,7 @@ jobs:
         run: |
           export PATH="$PATH:$(go env GOPATH)/bin"
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
-          nfpm pkg --config packaging/nfpm.yaml --packager deb --target dist/release/lapwing-desktop-linux-x64.deb
+          nfpm pkg --config packaging/nfpm.yaml --packager deb --target dist/release/openlapwing-desktop-linux-x64.deb
 
       - name: Build Headless CLI Binaries
         env:
@@ -79,28 +79,28 @@ jobs:
           source ./scripts/version.sh
           LDFLAGS="${LAPWING_LDFLAGS}"
           mkdir -p dist/cli-universal
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/cli-universal/lapwing-darwin-arm64 ./cmd/server
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/cli-universal/lapwing-darwin-amd64 ./cmd/server
-          lipo -create -output dist/release/lapwing-cli-macos dist/cli-universal/lapwing-darwin-arm64 dist/cli-universal/lapwing-darwin-amd64
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/cli-universal/openlapwing-darwin-arm64 ./cmd/server
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/cli-universal/openlapwing-darwin-amd64 ./cmd/server
+          lipo -create -output dist/release/openlapwing-cli-macos dist/cli-universal/openlapwing-darwin-arm64 dist/cli-universal/openlapwing-darwin-amd64
           rm -rf dist/cli-universal
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/release/lapwing-cli-linux-x64 ./cmd/server
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/release/lapwing-cli-windows-x64.exe ./cmd/server
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/release/openlapwing-cli-linux-x64 ./cmd/server
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/release/openlapwing-cli-windows-x64.exe ./cmd/server
 
       - name: Re-calculate SHA256 Checksums
         run: |
           cd dist/release
-          shasum -a 256 lapwing-* > checksums.sha256
+          shasum -a 256 openlapwing-* > checksums.sha256
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/release/lapwing-desktop-macos.dmg
-            dist/release/lapwing-desktop-windows-x64.exe
-            dist/release/lapwing-desktop-linux-x64.deb
-            dist/release/lapwing-cli-macos
-            dist/release/lapwing-cli-linux-x64
-            dist/release/lapwing-cli-windows-x64.exe
+            dist/release/openlapwing-desktop-macos.dmg
+            dist/release/openlapwing-desktop-windows-x64.exe
+            dist/release/openlapwing-desktop-linux-x64.deb
+            dist/release/openlapwing-cli-macos
+            dist/release/openlapwing-cli-linux-x64
+            dist/release/openlapwing-cli-windows-x64.exe
             dist/release/checksums.sha256
           draft: false
           prerelease: ${{ steps.get_version.outputs.prerelease }}
@@ -110,17 +110,17 @@ jobs:
 
             | Your system | Download this file | How to run it |
             |---|---|---|
-            | Windows | [lapwing-desktop-windows-x64.exe](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/lapwing-desktop-windows-x64.exe) | Double-click — no install, no extraction |
-            | macOS | [lapwing-desktop-macos.dmg](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/lapwing-desktop-macos.dmg) | Open it, drag Lapwing into Applications |
-            | Linux (Ubuntu / Debian / Mint) | [lapwing-desktop-linux-x64.deb](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/lapwing-desktop-linux-x64.deb) | Double-click to install, or `sudo apt install ./lapwing-desktop-linux-x64.deb` — then launch OpenLapwing from your app menu |
+            | Windows | [openlapwing-desktop-windows-x64.exe](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/openlapwing-desktop-windows-x64.exe) | Double-click — no install, no extraction |
+            | macOS | [openlapwing-desktop-macos.dmg](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/openlapwing-desktop-macos.dmg) | Open it, drag OpenLapwing into Applications |
+            | Linux (Ubuntu / Debian / Mint) | [openlapwing-desktop-linux-x64.deb](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/openlapwing-desktop-linux-x64.deb) | Double-click to install, or `sudo apt install ./openlapwing-desktop-linux-x64.deb` — then launch OpenLapwing from your app menu |
 
-            **Most users only need the desktop app above.** The `lapwing-cli-*` files are the headless server for terminals and servers — no window opens if you run those. [checksums.sha256](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/checksums.sha256) only verifies downloads, and the "Source code" archives at the bottom are the raw source code, not the app.
+            **Most users only need the desktop app above.** The `openlapwing-cli-*` files are the headless server for terminals and servers — no window opens if you run those. [checksums.sha256](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/checksums.sha256) only verifies downloads, and the "Source code" archives at the bottom are the raw source code, not the app.
 
             ## First run — one permission step (required)
 
-            - **macOS desktop**: OpenLapwing is open-source and not Apple-notarized yet, so macOS blocks the first launch ("damaged" / "cannot be verified"). After dragging Lapwing into Applications, run this once in Terminal, then open the app normally:
-              `xattr -dr com.apple.quarantine /Applications/Lapwing.app`
-            - **macOS CLI**: `chmod +x ./lapwing-cli-macos && xattr -d com.apple.quarantine ./lapwing-cli-macos`
+            - **macOS desktop**: OpenLapwing is open-source and not Apple-notarized yet, so macOS blocks the first launch ("damaged" / "cannot be verified"). After dragging OpenLapwing into Applications, run this once in Terminal, then open the app normally:
+              `xattr -dr com.apple.quarantine /Applications/OpenLapwing.app`
+            - **macOS CLI**: `chmod +x ./openlapwing-cli-macos && xattr -d com.apple.quarantine ./openlapwing-cli-macos`
             - **Windows**: if SmartScreen says "Windows protected your PC", click **More info** → **Run anyway**. No administrator rights are needed.
             - **Linux**: install the `.deb` with your package manager (double-click, or `sudo apt install ./…`) so the WebKitGTK dependency is resolved automatically — do not use `dpkg -i` alone, it cannot fetch dependencies. The CLI file still needs `chmod +x` once before running.
 

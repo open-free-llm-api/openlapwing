@@ -17,16 +17,16 @@ fi
 echo "Building Windows desktop binary (x86_64, v$VERSION)..."
 rm -rf dist/windows
 mkdir -p dist/windows
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="$LDFLAGS" -o "dist/windows/Lapwing.exe" ./cmd/desktop
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="$LDFLAGS" -o "dist/windows/OpenLapwing.exe" ./cmd/desktop
 
 if [ -f "build/test.ico" ]; then
-  cp "build/test.ico" "dist/windows/lapwing.ico"
+  cp "build/test.ico" "dist/windows/openlapwing.ico"
 elif [ -f "build/icons/icon.ico" ]; then
-  cp "build/icons/icon.ico" "dist/windows/lapwing.ico"
+  cp "build/icons/icon.ico" "dist/windows/openlapwing.ico"
 fi
 
 # Strip local machine fields from bundled config template.
 grep -Ev '^[[:space:]]*project_id[[:space:]]*=' config.toml > "dist/windows/config.toml"
 
-echo "Windows build complete: dist/windows/Lapwing.exe"
+echo "Windows build complete: dist/windows/OpenLapwing.exe"
 

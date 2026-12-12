@@ -122,24 +122,24 @@ Full guides: **[Installation Guide](docs/install.md)** · **[Usage Guide](docs/u
 
 | Platform | Desktop App (Window + System Tray) | Headless CLI Server |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon & Intel Universal) | [`lapwing-desktop-macos.dmg`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-macos.dmg) | [`lapwing-cli-macos`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-macos) (Universal) |
-| **Windows** (`x86_64`) | [`lapwing-desktop-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-windows-x64.exe) | [`lapwing-cli-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-windows-x64.exe) |
-| **Linux** (`x86_64`) | [`lapwing-desktop-linux-x64.deb`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-linux-x64.deb) | [`lapwing-cli-linux-x64`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-linux-x64) |
+| **macOS** (Apple Silicon & Intel Universal) | [`openlapwing-desktop-macos.dmg`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-macos.dmg) | [`openlapwing-cli-macos`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-macos) (Universal) |
+| **Windows** (`x86_64`) | [`openlapwing-desktop-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-windows-x64.exe) | [`openlapwing-cli-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-windows-x64.exe) |
+| **Linux** (`x86_64`) | [`openlapwing-desktop-linux-x64.deb`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.deb) | [`openlapwing-cli-linux-x64`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64) |
 
 #### macOS
 
-1. Download [`lapwing-desktop-macos.dmg`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-macos.dmg) (Universal binary supporting both Apple Silicon and Intel Macs).
-2. Open the DMG and drag `Lapwing.app` into `/Applications`.
+1. Download [`openlapwing-desktop-macos.dmg`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-macos.dmg) (Universal binary supporting both Apple Silicon and Intel Macs).
+2. Open the DMG and drag `OpenLapwing.app` into `/Applications`.
 3. **Remove the macOS Gatekeeper quarantine flag before first launch** (required because open-source builds are ad-hoc signed and not yet Apple-notarized):
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/Lapwing.app
+xattr -dr com.apple.quarantine /Applications/OpenLapwing.app
 ```
 
 > **Headless CLI on macOS**:
 > ```bash
 > # Universal binary — one file for both Apple Silicon and Intel Macs
-> curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-macos
+> curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-macos
 > chmod +x lapwing
 > xattr -d com.apple.quarantine ./lapwing 2>/dev/null || true
 > ./lapwing
@@ -147,19 +147,19 @@ xattr -dr com.apple.quarantine /Applications/Lapwing.app
 
 #### Windows
 
-1. Download [`lapwing-desktop-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-windows-x64.exe).
+1. Download [`openlapwing-desktop-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-windows-x64.exe).
 2. Double-click the downloaded file to run it — no installation or extraction needed.
 3. If Windows SmartScreen warns about an unrecognized app, click **More info** → **Run anyway**.
 
-> **Headless CLI on Windows**: Download [`lapwing-cli-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-windows-x64.exe) and run `.\lapwing-cli-windows-x64.exe` in PowerShell or Terminal.
+> **Headless CLI on Windows**: Download [`openlapwing-cli-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-windows-x64.exe) and run `.\openlapwing-cli-windows-x64.exe` in PowerShell or Terminal.
 
 #### Linux
 
 **Desktop App** (`.deb` package for Ubuntu / Debian / Mint — the package manager installs the WebKitGTK dependency automatically):
 
 ```bash
-curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-linux-x64.deb
-sudo apt install ./lapwing-desktop-linux-x64.deb
+curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.deb
+sudo apt install ./openlapwing-desktop-linux-x64.deb
 ```
 
 Or double-click the `.deb` in your file manager. Then launch **OpenLapwing** from your application menu.
@@ -167,7 +167,7 @@ Or double-click the `.deb` in your file manager. Then launch **OpenLapwing** fro
 **Headless CLI** (for servers, SSH, or containers):
 
 ```bash
-curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-linux-x64
+curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64
 chmod +x lapwing
 ./lapwing
 ```
@@ -283,17 +283,17 @@ OpenLapwing shares the same coding-agent ecosystem as [CC Switch](https://github
 
 This is macOS Gatekeeper blocking apps downloaded from the internet that are ad-hoc signed without a paid Apple Developer notarization certificate—the file is **not** damaged.
 
-After moving `Lapwing.app` to `/Applications`, clear the quarantine attribute in Terminal:
+After moving `OpenLapwing.app` to `/Applications`, clear the quarantine attribute in Terminal:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/Lapwing.app
+xattr -dr com.apple.quarantine /Applications/OpenLapwing.app
 ```
 
-If you haven't moved it out of Downloads yet, run `xattr -dr com.apple.quarantine ~/Downloads/Lapwing.app` instead. For the headless CLI binary, run:
+If you haven't moved it out of Downloads yet, run `xattr -dr com.apple.quarantine ~/Downloads/OpenLapwing.app` instead. For the headless CLI binary, run:
 
 ```bash
-chmod +x ./lapwing-cli-macos
-xattr -d com.apple.quarantine ./lapwing-cli-macos
+chmod +x ./openlapwing-cli-macos
+xattr -d com.apple.quarantine ./openlapwing-cli-macos
 ```
 
 You can always verify the downloaded file against `checksums.sha256` on the [Releases](https://github.com/open-free-llm-api/openlapwing/releases/latest) page or build directly from source with `make desktop`.
@@ -304,7 +304,7 @@ You can always verify the downloaded file against `checksums.sha256` on the [Rel
 <summary><strong>Windows shows a SmartScreen warning, or Linux says "Permission denied"</strong></summary>
 
 - **Windows**: Because the open-source executable does not carry a commercial EV code-signing certificate yet, Microsoft Defender SmartScreen may show a warning on first run. Click **More info** → **Run anyway**, or verify the binary hash against `checksums.sha256`.
-- **Linux**: The CLI binary needs execute permission before it can run (`chmod +x ./lapwing-cli-linux-x64`). The desktop app ships as a `.deb` package — install it with `sudo apt install ./lapwing-desktop-linux-x64.deb` so its dependencies resolve automatically.
+- **Linux**: The CLI binary needs execute permission before it can run (`chmod +x ./openlapwing-cli-linux-x64`). The desktop app ships as a `.deb` package — install it with `sudo apt install ./openlapwing-desktop-linux-x64.deb` so its dependencies resolve automatically.
 
 </details>
 

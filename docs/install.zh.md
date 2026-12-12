@@ -10,9 +10,9 @@
 
 | 你的系统 | 桌面版（窗口 + 系统托盘） | 无头 CLI（终端 / 服务器） |
 |---|---|---|
-| macOS | `lapwing-desktop-macos.dmg` | `lapwing-cli-macos` |
-| Windows（x86_64） | `lapwing-desktop-windows-x64.exe` | `lapwing-cli-windows-x64.exe` |
-| Linux（x86_64） | `lapwing-desktop-linux-x64.deb` | `lapwing-cli-linux-x64` |
+| macOS | `openlapwing-desktop-macos.dmg` | `openlapwing-cli-macos` |
+| Windows（x86_64） | `openlapwing-desktop-windows-x64.exe` | `openlapwing-cli-windows-x64.exe` |
+| Linux（x86_64） | `openlapwing-desktop-linux-x64.deb` | `openlapwing-cli-linux-x64` |
 
 - **大多数用户下桌面版。** CLI 是无头服务端，不弹出窗口，靠终端和 Web 仪表盘操作。
 - **macOS 的文件是通用版（Universal）**——同一个文件在 Apple Silicon（M1–M4）和 Intel Mac 上都是原生运行，不用选芯片。
@@ -25,25 +25,25 @@
 
 ### 桌面版
 
-1. 下载 `lapwing-desktop-macos.dmg` 并打开。
-2. 把 **Lapwing.app** 拖入 **「应用程序」（Applications）**。
+1. 下载 `openlapwing-desktop-macos.dmg` 并打开。
+2. 把 **OpenLapwing.app** 拖入 **「应用程序」（Applications）**。
 3. **仅首次运行——解除 Gatekeeper 隔离属性。** OpenLapwing 是开源软件、采用 ad-hoc 签名（暂未购买 Apple 公证），首次打开会被系统拦截，提示「OpenLapwing 已损坏」或「无法验证」。文件本身没有损坏。在终端执行一次：
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/Lapwing.app
+xattr -dr com.apple.quarantine /Applications/OpenLapwing.app
 ```
 
 4. 从「应用程序」或启动台打开 OpenLapwing。仪表盘会在应用窗口中打开，OpenLapwing 同时常驻菜单栏托盘。
 
-如果还没移入「应用程序」就先运行，请把命令中的路径换成实际位置（如 `~/Downloads/Lapwing.app`）。
+如果还没移入「应用程序」就先运行，请把命令中的路径换成实际位置（如 `~/Downloads/OpenLapwing.app`）。
 
 ### 无头 CLI
 
 ```bash
-curl -fSL -o lapwing-cli-macos https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-macos
-chmod +x ./lapwing-cli-macos
-xattr -d com.apple.quarantine ./lapwing-cli-macos
-./lapwing-cli-macos
+curl -fSL -o openlapwing-cli-macos https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-macos
+chmod +x ./openlapwing-cli-macos
+xattr -d com.apple.quarantine ./openlapwing-cli-macos
+./openlapwing-cli-macos
 ```
 
 然后在浏览器打开仪表盘：`http://127.0.0.1:8399`。
@@ -52,16 +52,16 @@ xattr -d com.apple.quarantine ./lapwing-cli-macos
 
 ### 桌面版
 
-1. 下载 `lapwing-desktop-windows-x64.exe`。
+1. 下载 `openlapwing-desktop-windows-x64.exe`。
 2. 双击即可运行——无需安装、无需解压，也不需要管理员权限。
 3. **仅首次运行——SmartScreen 提示。** 开源版暂未购买商业代码签名证书，Windows 可能弹出「Windows 已保护你的电脑」。点击 **「更多信息」→「仍要运行」** 即可。
 
 ### 无头 CLI
 
-下载 `lapwing-cli-windows-x64.exe`，在 PowerShell 或终端中运行：
+下载 `openlapwing-cli-windows-x64.exe`，在 PowerShell 或终端中运行：
 
 ```powershell
-.\lapwing-cli-windows-x64.exe
+.\openlapwing-cli-windows-x64.exe
 ```
 
 然后在浏览器打开仪表盘：`http://127.0.0.1:8399`。
@@ -73,8 +73,8 @@ xattr -d com.apple.quarantine ./lapwing-cli-macos
 桌面版是 `.deb` 安装包，适用于 Ubuntu、Debian、Linux Mint。用包管理器安装，WebKitGTK 运行库依赖会自动解决：
 
 ```bash
-curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-linux-x64.deb
-sudo apt install ./lapwing-desktop-linux-x64.deb
+curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.deb
+sudo apt install ./openlapwing-desktop-linux-x64.deb
 ```
 
 也可以在文件管理器里双击 `.deb` 安装。装好后从应用菜单启动 **OpenLapwing**。不要只用 `dpkg -i` 安装——它不会自动下载缺失的依赖。其他发行版请用下面的无头 CLI（无图形库依赖）。
@@ -82,7 +82,7 @@ sudo apt install ./lapwing-desktop-linux-x64.deb
 ### 无头 CLI
 
 ```bash
-curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-linux-x64
+curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64
 chmod +x ./lapwing
 ./lapwing
 ```
@@ -105,7 +105,7 @@ sha256sum -c checksums.sha256 --ignore-missing
 
 ## 7. 卸载
 
-- **桌面版**：退出 OpenLapwing 后删除应用本体（macOS：从「应用程序」删除 `Lapwing.app`；Windows/Linux：删除可执行文件）。
+- **桌面版**：退出 OpenLapwing 后删除应用本体（macOS：从「应用程序」删除 `OpenLapwing.app`；Windows/Linux：删除可执行文件）。
 - **CLI**：停掉进程并删除二进制文件。
 - **连数据一起删**：再删除 `~/.lapwing/` 目录（数据库、配置、日志与备份）。Windows 上是 `%USERPROFILE%\.lapwing\`。
 

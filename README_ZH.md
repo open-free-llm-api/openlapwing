@@ -122,24 +122,24 @@ OpenLapwing 内置 5 类上游适配器，可将官方按量付费 API、免费�
 
 | 平台 | 桌面端应用（窗口 + 系统托盘） | 无头 CLI 服务端 |
 | :--- | :--- | :--- |
-| **macOS**（Apple Silicon & Intel 通用） | [`lapwing-desktop-macos.dmg`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-macos.dmg) | [`lapwing-cli-macos`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-macos)（通用版） |
-| **Windows**（`x86_64`） | [`lapwing-desktop-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-windows-x64.exe) | [`lapwing-cli-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-windows-x64.exe) |
-| **Linux**（`x86_64`） | [`lapwing-desktop-linux-x64.deb`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-linux-x64.deb) | [`lapwing-cli-linux-x64`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-linux-x64) |
+| **macOS**（Apple Silicon & Intel 通用） | [`openlapwing-desktop-macos.dmg`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-macos.dmg) | [`openlapwing-cli-macos`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-macos)（通用版） |
+| **Windows**（`x86_64`） | [`openlapwing-desktop-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-windows-x64.exe) | [`openlapwing-cli-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-windows-x64.exe) |
+| **Linux**（`x86_64`） | [`openlapwing-desktop-linux-x64.deb`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.deb) | [`openlapwing-cli-linux-x64`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64) |
 
 #### macOS 安装指南
 
-1. 下载 [`lapwing-desktop-macos.dmg`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-macos.dmg)（Universal 通用包，同时原生支持 Apple Silicon 与 Intel Mac）。
-2. 打开 DMG，将 `Lapwing.app` 拖入 `/Applications`（应用程序）目录。
+1. 下载 [`openlapwing-desktop-macos.dmg`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-macos.dmg)（Universal 通用包，同时原生支持 Apple Silicon 与 Intel Mac）。
+2. 打开 DMG，将 `OpenLapwing.app` 拖入 `/Applications`（应用程序）目录。
 3. **首次运行前解除 macOS Gatekeeper 隔离属性**（开源版暂未购买 Apple 商业公证，直接双击会被系统拦截）：
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/Lapwing.app
+xattr -dr com.apple.quarantine /Applications/OpenLapwing.app
 ```
 
 > **macOS 无头 CLI 安装与赋权**：
 > ```bash
 > # 通用二进制，Apple Silicon 与 Intel Mac 同一个文件
-> curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-macos
+> curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-macos
 > chmod +x lapwing
 > xattr -d com.apple.quarantine ./lapwing 2>/dev/null || true
 > ./lapwing
@@ -147,19 +147,19 @@ xattr -dr com.apple.quarantine /Applications/Lapwing.app
 
 #### Windows 安装指南
 
-1. 下载 [`lapwing-desktop-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-windows-x64.exe)。
+1. 下载 [`openlapwing-desktop-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-windows-x64.exe)。
 2. 双击下载好的文件即可运行，无需安装、无需解压。
 3. 如弹出 Windows SmartScreen 拦截提示（「Windows 已保护你的电脑」），点击 **「更多信息」→「仍要运行」** 即可。
 
-> **Windows 无头 CLI**：下载 [`lapwing-cli-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-windows-x64.exe)，在 PowerShell 或终端中运行 `.\lapwing-cli-windows-x64.exe`。
+> **Windows 无头 CLI**：下载 [`openlapwing-cli-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-windows-x64.exe)，在 PowerShell 或终端中运行 `.\openlapwing-cli-windows-x64.exe`。
 
 #### Linux 安装指南
 
 **桌面端**（`.deb` 安装包，适用于 Ubuntu / Debian / Mint——WebKitGTK 依赖由包管理器自动装好）：
 
 ```bash
-curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-linux-x64.deb
-sudo apt install ./lapwing-desktop-linux-x64.deb
+curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.deb
+sudo apt install ./openlapwing-desktop-linux-x64.deb
 ```
 
 也可以在文件管理器里双击 `.deb` 安装。装好后从应用菜单启动 **OpenLapwing**。
@@ -167,7 +167,7 @@ sudo apt install ./lapwing-desktop-linux-x64.deb
 **无头 CLI**（适合服务器、SSH 与容器环境）：
 
 ```bash
-curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-linux-x64
+curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64
 chmod +x lapwing
 ./lapwing
 ```
@@ -283,17 +283,17 @@ OpenLapwing 与 [CC Switch](https://github.com/farion1231/cc-switch)、[Magpie](
 
 这是 macOS Gatekeeper 对未购买 Apple 付费商业公证的开源应用触发的默认拦截提示，**并非文件损坏**。
 
-将 `Lapwing.app` 拖入「应用程序」目录后，在终端执行以下命令清除隔离标记即可正常打开：
+将 `OpenLapwing.app` 拖入「应用程序」目录后，在终端执行以下命令清除隔离标记即可正常打开：
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/Lapwing.app
+xattr -dr com.apple.quarantine /Applications/OpenLapwing.app
 ```
 
-如果还在下载目录尚未移动，可执行 `xattr -dr com.apple.quarantine ~/Downloads/Lapwing.app`。使用无头 CLI 版本时执行：
+如果还在下载目录尚未移动，可执行 `xattr -dr com.apple.quarantine ~/Downloads/OpenLapwing.app`。使用无头 CLI 版本时执行：
 
 ```bash
-chmod +x ./lapwing-cli-macos
-xattr -d com.apple.quarantine ./lapwing-cli-macos
+chmod +x ./openlapwing-cli-macos
+xattr -d com.apple.quarantine ./openlapwing-cli-macos
 ```
 
 如需进一步核验安全，可对照 [Releases](https://github.com/open-free-llm-api/openlapwing/releases/latest) 中的 `checksums.sha256` 校验文件哈希，或直接通过 `make desktop` 从源码本机构建。
@@ -304,7 +304,7 @@ xattr -d com.apple.quarantine ./lapwing-cli-macos
 <summary><strong>Windows 弹出 SmartScreen 警告，或 Linux 提示无执行权限怎么办？</strong></summary>
 
 - **Windows**：由于开源版本暂未购买商业 EV 代码签名证书，首次运行可能触发 Microsoft Defender SmartScreen 提示，点击 **「更多信息」→「仍要运行」** 即可（也可先核对 `checksums.sha256`）。
-- **Linux**：CLI 版二进制需要先赋予可执行权限才能运行（`chmod +x ./lapwing-cli-linux-x64`）。桌面版是 `.deb` 安装包，用 `sudo apt install ./lapwing-desktop-linux-x64.deb` 安装，依赖会自动解决。
+- **Linux**：CLI 版二进制需要先赋予可执行权限才能运行（`chmod +x ./openlapwing-cli-linux-x64`）。桌面版是 `.deb` 安装包，用 `sudo apt install ./openlapwing-desktop-linux-x64.deb` 安装，依赖会自动解决。
 
 </details>
 

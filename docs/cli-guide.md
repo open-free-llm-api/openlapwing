@@ -10,7 +10,7 @@ The OpenLapwing headless CLI binary (`lapwing`) embeds the exact same multi-prot
 
 ```bash
 # Linux (x86_64) — download and run
-curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-linux-x64
+curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64
 chmod +x lapwing
 ./lapwing
 ```

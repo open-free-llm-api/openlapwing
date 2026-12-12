@@ -16,28 +16,28 @@ fi
 
 mkdir -p build
 HOST_ARCH="$(go env GOARCH)"
-LOCAL_BIN="build/Lapwing"
+LOCAL_BIN="build/OpenLapwing"
 if command -v lipo >/dev/null 2>&1; then
   echo "Building macOS Universal desktop binary (arm64 + amd64, v$VERSION)..."
-  CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="$LDFLAGS" -o "build/Lapwing-arm64" ./cmd/desktop
-  CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="$LDFLAGS" -o "build/Lapwing-amd64" ./cmd/desktop
-  lipo -create -output "build/Lapwing" "build/Lapwing-arm64" "build/Lapwing-amd64"
-  if [ -f "build/Lapwing-${HOST_ARCH}" ]; then
-    LOCAL_BIN="build/Lapwing-${HOST_ARCH}"
+  CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="$LDFLAGS" -o "build/OpenLapwing-arm64" ./cmd/desktop
+  CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="$LDFLAGS" -o "build/OpenLapwing-amd64" ./cmd/desktop
+  lipo -create -output "build/OpenLapwing" "build/OpenLapwing-arm64" "build/OpenLapwing-amd64"
+  if [ -f "build/OpenLapwing-${HOST_ARCH}" ]; then
+    LOCAL_BIN="build/OpenLapwing-${HOST_ARCH}"
   fi
 else
   echo "Building Go desktop binary (v$VERSION)..."
-  CGO_ENABLED=0 go build -ldflags="$LDFLAGS" -o "build/Lapwing" ./cmd/desktop
+  CGO_ENABLED=0 go build -ldflags="$LDFLAGS" -o "build/OpenLapwing" ./cmd/desktop
 fi
 
-echo "Creating macOS app bundle (Lapwing.app v$VERSION)..."
-APP_DIR="dist/Lapwing.app"
+echo "Creating macOS app bundle (OpenLapwing.app v$VERSION)..."
+APP_DIR="dist/OpenLapwing.app"
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS"
 mkdir -p "$APP_DIR/Contents/Resources"
 
-cp "build/Lapwing" "$APP_DIR/Contents/MacOS/Lapwing"
-chmod +x "$APP_DIR/Contents/MacOS/Lapwing"
+cp "build/OpenLapwing" "$APP_DIR/Contents/MacOS/OpenLapwing"
+chmod +x "$APP_DIR/Contents/MacOS/OpenLapwing"
 
 if [ -f "build/AppIcon.icns" ]; then
   cp "build/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
@@ -49,15 +49,15 @@ cat << EOF > "$APP_DIR/Contents/Info.plist"
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>Lapwing</string>
+    <string>OpenLapwing</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>net.freellm.lapwing</string>
     <key>CFBundleName</key>
-    <string>Lapwing</string>
+    <string>OpenLapwing</string>
     <key>CFBundleDisplayName</key>
-    <string>Lapwing</string>
+    <string>OpenLapwing</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -93,7 +93,7 @@ fi
 mkdir -p bin
 rm -f "bin/lapwing-desktop"
 cp "$LOCAL_BIN" "bin/lapwing-desktop"
-rm -f "build/Lapwing-arm64" "build/Lapwing-amd64"
+rm -f "build/OpenLapwing-arm64" "build/OpenLapwing-amd64"
 
-echo "Build complete: dist/Lapwing.app"
+echo "Build complete: dist/OpenLapwing.app"
 
