@@ -1,16 +1,16 @@
-# nfpm configuration for the Lapwing Linux desktop package (.deb).
+# nfpm configuration for the OpenLapwing Linux desktop package (.deb).
 # The release workflow builds this on the macOS runner after build_all.sh
 # has produced dist/linux/lapwing (binary) — see .github/workflows/release.yml.
 name: lapwing
 arch: amd64
 platform: linux
 version: ${VERSION}
-maintainer: Lapwing Contributors
+maintainer: OpenLapwing Contributors
 vendor: open-free-llm-api
-homepage: https://github.com/open-free-llm-api/lapwing
+homepage: https://github.com/open-free-llm-api/openlapwing
 license: MIT
 description: |
-  Lapwing — Local Multi-Protocol AI Gateway & Unified Manager for Coding Agents.
+  OpenLapwing — Local Multi-Protocol AI Gateway & Unified Manager for Coding Agents.
   Runs Claude Code, Codex, OpenCode, Pi, Antigravity CLI, Hermes Agent, and
   OpenClaw on any model via a local gateway (127.0.0.1:8399) with cross-protocol
   translation, custom routing chains, and automatic failover.

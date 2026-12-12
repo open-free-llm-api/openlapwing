@@ -29,7 +29,7 @@ grep -Ev '^[[:space:]]*project_id[[:space:]]*=' config.toml > "dist/linux/config
 cat << 'EOF' > "dist/linux/lapwing.desktop"
 [Desktop Entry]
 Type=Application
-Name=Lapwing
+Name=OpenLapwing
 Comment=Local Multi-Protocol AI Gateway for Coding Agents
 Exec=/usr/local/bin/lapwing %u
 Icon=lapwing
@@ -44,7 +44,7 @@ cat << 'EOF' > "dist/linux/install.sh"
 #!/bin/bash
 set -e
 cd "$(dirname "$0")"
-echo "Installing Lapwing..."
+echo "Installing OpenLapwing..."
 sudo cp lapwing /usr/local/bin/
 sudo chmod +x /usr/local/bin/lapwing
 if [ -f lapwing.png ]; then
@@ -54,7 +54,7 @@ fi
 sudo cp lapwing.desktop /usr/share/applications/
 sudo update-desktop-database 2>/dev/null || true
 xdg-mime default lapwing.desktop x-scheme-handler/lapwing 2>/dev/null || true
-echo "Installation complete. Launch 'Lapwing' from your application launcher."
+echo "Installation complete. Launch 'OpenLapwing' from your application launcher."
 EOF
 chmod +x "dist/linux/install.sh"
 

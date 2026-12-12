@@ -96,7 +96,7 @@ func TestCheckForUpdatesGitHubAndCaching(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"tag_name":     "v0.2.0",
-			"html_url":     "https://github.com/open-free-llm-api/lapwing/releases/tag/v0.2.0",
+			"html_url":     "https://github.com/open-free-llm-api/openlapwing/releases/tag/v0.2.0",
 			"body":         "## Highlights\n- Named routes\n- Vault quota",
 			"published_at": "2026-12-05T08:00:00Z",
 			"assets": []map[string]string{
@@ -190,7 +190,7 @@ func TestCheckForUpdatesRetriesEOFAndFallsBackToRedirect(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"tag_name": "v0.1.1",
-			"html_url": "https://github.com/open-free-llm-api/lapwing/releases/tag/v0.1.1",
+			"html_url": "https://github.com/open-free-llm-api/openlapwing/releases/tag/v0.1.1",
 			"body":     "Bug fixes",
 		})
 	}))
@@ -212,7 +212,7 @@ func TestCheckForUpdatesRetriesEOFAndFallsBackToRedirect(t *testing.T) {
 	defer ts403.Close()
 
 	tsRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Location", "https://github.com/open-free-llm-api/lapwing/releases/tag/v0.1.2")
+		w.Header().Set("Location", "https://github.com/open-free-llm-api/openlapwing/releases/tag/v0.1.2")
 		w.WriteHeader(http.StatusFound)
 	}))
 	defer tsRedirect.Close()
@@ -226,7 +226,7 @@ func TestCheckForUpdatesRetriesEOFAndFallsBackToRedirect(t *testing.T) {
 	if resFallback.Status != "update_available" || resFallback.LatestVersion != "0.1.2" {
 		t.Fatalf("expected 302 redirect fallback to succeed on 403, got %+v", resFallback)
 	}
-	if resFallback.ReleaseURL != "https://github.com/open-free-llm-api/lapwing/releases/tag/v0.1.2" {
+	if resFallback.ReleaseURL != "https://github.com/open-free-llm-api/openlapwing/releases/tag/v0.1.2" {
 		t.Errorf("unexpected fallback ReleaseURL: %q", resFallback.ReleaseURL)
 	}
 }

@@ -84,9 +84,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside
-      className={`${
-        collapsed ? 'w-[76px]' : 'w-56 xl:w-64'
-      } bg-panel border-r border-slate-200/80 flex flex-col h-screen select-none shrink-0 sticky top-0 relative z-30 transition-all duration-200`}
+      className={`${collapsed ? 'w-[76px]' : 'w-56 xl:w-64'
+        } bg-panel border-r border-slate-200/80 flex flex-col h-screen select-none shrink-0 sticky top-0 relative z-30 transition-all duration-200`}
     >
       {collapsed ? (
         <div className="pt-4 pb-2.5 flex flex-col items-center gap-2 border-b border-slate-100/80">
@@ -96,14 +95,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="relative cursor-pointer"
             title={
               updateAvailable && latestVersion
-                ? `Lapwing ${versionLabel} · ${t('settings.about_update_available_short', { version: latestVersion })}`
-                : `Lapwing${versionLabel ? ` ${versionLabel}` : ''} · ${paused ? t('nav.paused') : t('nav.running')}`
+                ? `OpenLapwing ${versionLabel} · ${t('settings.about_update_available_short', { version: latestVersion })}`
+                : `OpenLapwing${versionLabel ? ` ${versionLabel}` : ''} · ${paused ? t('nav.paused') : t('nav.running')}`
             }
           >
             <img
               src="/icon.png"
-              alt="Lapwing"
-              className="w-9 h-9 rounded-xl shadow-md shadow-violet-500/25 shrink-0 object-cover"
+              alt="OpenLapwing"
+              className="w-9 h-9 rounded-xl shadow-xs shadow-slate-900/10 shrink-0 object-cover"
             />
             {updateAvailable && (
               <span
@@ -112,9 +111,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               />
             )}
             <span
-              className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
-                paused ? 'bg-amber-500' : 'bg-emerald-500'
-              }`}
+              className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white ${paused ? 'bg-amber-500' : 'bg-emerald-500'
+                }`}
             />
           </button>
           <button
@@ -128,61 +126,67 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
       ) : (
-        <div className="px-4 xl:px-5 pt-5 pb-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
-            <img
-              src="/icon.png"
-              alt="Lapwing"
-              className="w-9 h-9 rounded-xl shadow-md shadow-violet-500/25 shrink-0 object-cover"
-            />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <h1 className="font-bold text-label-slate-900 text-sm tracking-tight leading-tight shrink-0">
-                  Lapwing
-                </h1>
-                {versionLabel && (
-                  <button
-                    type="button"
-                    onClick={onOpenAbout}
-                    title={
-                      updateAvailable && latestVersion
-                        ? t('settings.about_update_available_short', { version: latestVersion })
-                        : t('settings.sec_about')
-                    }
-                    className={`relative inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-md border leading-none transition-colors min-w-0 max-w-full cursor-pointer ${
-                      updateAvailable
-                        ? 'bg-violet-50 hover:bg-violet-100 text-label-violet-700 border-violet-200/90'
-                        : 'bg-slate-100/90 hover:bg-violet-50 text-label-slate-500 hover:text-label-violet-700 border-slate-200/70 hover:border-violet-200'
-                    }`}
-                  >
-                    <span className="truncate">{versionLabel}</span>
-                    {updateAvailable && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
-                    )}
-                  </button>
-                )}
-              </div>
-              <p className="flex items-center gap-1.5 text-[11px] text-label-slate-400 font-medium leading-tight mt-0.5">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    paused ? 'bg-amber-500' : 'bg-emerald-500'
-                  }`}
-                  title={paused ? t('nav.paused') : t('nav.running')}
-                />
-                <span className="truncate">{t('nav.title_sub')}</span>
-              </p>
-            </div>
-          </div>
-
+        <div className="px-4 xl:px-5 pt-4 pb-3 flex items-center gap-2.5">
           <button
             type="button"
-            onClick={toggleCollapsed}
-            title={t('nav.collapse_sidebar')}
-            aria-label={t('nav.collapse_sidebar')}
-            className="p-1.5 rounded-lg text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+            onClick={onOpenAbout}
+            title={t('settings.sec_about')}
+            className="shrink-0 cursor-pointer"
           >
-            <PanelLeftClose className="w-4 h-4" />
+            <img
+              src="/icon.png"
+              alt="OpenLapwing"
+              className="w-9 h-9 rounded-xl shadow-xs shadow-slate-900/10 shrink-0 object-cover"
+            />
           </button>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-1">
+              <h1 className="font-bold text-label-slate-900 text-[15px] tracking-tight leading-tight truncate">
+                Open<span className="text-brand-accent">Lapwing</span>
+              </h1>
+              <button
+                type="button"
+                onClick={toggleCollapsed}
+                title={t('nav.collapse_sidebar')}
+                aria-label={t('nav.collapse_sidebar')}
+                className="p-1 -mr-1 rounded-lg text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5 mt-1 min-w-0">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  paused ? 'bg-amber-500' : 'bg-emerald-500'
+                }`}
+                title={paused ? t('nav.paused') : t('nav.running')}
+              />
+              <span className="text-[11px] text-label-slate-400 font-medium leading-none truncate min-w-0">
+                {t('nav.title_sub')}
+              </span>
+              {versionLabel && (
+                <button
+                  type="button"
+                  onClick={onOpenAbout}
+                  title={
+                    updateAvailable && latestVersion
+                      ? t('settings.about_update_available_short', { version: latestVersion })
+                      : t('settings.sec_about')
+                  }
+                  className={`relative inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-md border leading-none transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
+                    updateAvailable
+                      ? 'bg-sky-50 hover:bg-sky-100 text-brand-accent border-sky-200/90'
+                      : 'bg-slate-100/90 hover:bg-sky-50 text-label-slate-500 hover:text-brand-accent border-slate-200/70 hover:border-sky-200'
+                  }`}
+                >
+                  <span>{versionLabel}</span>
+                  {updateAvailable && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -199,20 +203,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               aria-current={isActive ? 'page' : undefined}
               onClick={() => onSelectTab(item.id)}
               title={collapsed ? fullLabel : undefined}
-              className={`w-full flex transition-all duration-150 cursor-pointer ${
-                collapsed
-                  ? 'flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl'
-                  : 'items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium'
-              } ${
-                isActive
+              className={`w-full flex transition-all duration-150 cursor-pointer ${collapsed
+                ? 'flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl'
+                : 'items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium'
+                } ${isActive
                   ? 'bg-violet-100 text-label-violet-900 font-semibold'
                   : 'text-label-slate-600 hover:text-label-slate-900 hover:bg-slate-50'
-              }`}
+                }`}
             >
               <Icon
-                className={`shrink-0 ${
-                  collapsed ? 'w-[18px] h-[18px]' : 'w-4 h-4'
-                } ${isActive ? 'text-label-violet-800 stroke-[2.2]' : 'text-label-slate-400'}`}
+                className={`shrink-0 ${collapsed ? 'w-[18px] h-[18px]' : 'w-4 h-4'
+                  } ${isActive ? 'text-label-violet-800 stroke-[2.2]' : 'text-label-slate-400'}`}
               />
               <span
                 className={

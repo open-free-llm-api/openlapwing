@@ -19,7 +19,7 @@ import (
 var (
 	// ReleaseRepo is the GitHub "owner/repo" used for release update checks.
 	// Overridden at build time via -ldflags in release CI.
-	ReleaseRepo = "open-free-llm-api/lapwing"
+	ReleaseRepo = "open-free-llm-api/openlapwing"
 
 	// UpdateFeedURL optionally overrides the GitHub Releases API with a custom
 	// JSON feed endpoint (e.g., https://freellm.net/api/v1/lapwing/latest).
@@ -272,7 +272,7 @@ func (s *Server) resolveReleaseRepo() string {
 	if strings.TrimSpace(ReleaseRepo) != "" {
 		return strings.TrimSpace(ReleaseRepo)
 	}
-	return "open-free-llm-api/lapwing"
+	return "open-free-llm-api/openlapwing"
 }
 
 func (s *Server) updateClient() *http.Client {

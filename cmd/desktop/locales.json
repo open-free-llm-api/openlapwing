@@ -6,13 +6,13 @@
     "language": "Language",
     "english": "English",
     "chinese": "简体中文 (Chinese)",
-    "quit": "Quit Lapwing",
-    "tooltip": "Lapwing is running (%s)",
+    "quit": "Quit OpenLapwing",
+    "tooltip": "OpenLapwing is running (%s)",
     "settings_menu": "Settings…",
-    "startup_error_title": "Lapwing Startup Failed",
+    "startup_error_title": "OpenLapwing Startup Failed",
     "startup_setup_failed": "Failed to initialize gateway core: %v",
     "startup_bind_failed": "Failed to bind gateway port %s: %v",
-    "startup_upgrade_failed": "Could not stop the running older Lapwing (v%s). Please quit the older version from the system tray or menu bar, then relaunch Lapwing v%s."
+    "startup_upgrade_failed": "Could not stop the running older OpenLapwing (v%s). Please quit the older version from the system tray or menu bar, then relaunch OpenLapwing v%s."
   },
   "zh": {
     "open_dashboard": "打开仪表盘",
@@ -21,12 +21,12 @@
     "language": "界面语言",
     "english": "English (英文)",
     "chinese": "简体中文",
-    "quit": "退出 Lapwing",
-    "tooltip": "Lapwing 正在运行 (%s)",
+    "quit": "退出 OpenLapwing",
+    "tooltip": "OpenLapwing 正在运行 (%s)",
     "settings_menu": "设置…",
-    "startup_error_title": "Lapwing 启动失败",
+    "startup_error_title": "OpenLapwing 启动失败",
     "startup_setup_failed": "初始化网关核心失败：%v",
     "startup_bind_failed": "网关端口 %s 绑定失败：%v",
-    "startup_upgrade_failed": "无法自动关闭正在运行的旧版本 Lapwing（v%s）。请先从系统托盘或菜单栏手动退出旧版本后，再重新打开 v%s。"
+    "startup_upgrade_failed": "无法自动关闭正在运行的旧版本 OpenLapwing（v%s）。请先从系统托盘或菜单栏手动退出旧版本后，再重新打开 v%s。"
   }
 }

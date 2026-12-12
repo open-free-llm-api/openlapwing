@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Lapwing
+Name=OpenLapwing
 Comment=Local Multi-Protocol AI Gateway for Coding Agents
 Exec=/usr/bin/lapwing-desktop %u
 Icon=lapwing

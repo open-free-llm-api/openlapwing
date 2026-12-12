@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared version resolver for Lapwing local builds, packaging scripts, and CI.
+# Shared version resolver for OpenLapwing local builds, packaging scripts, and CI.
 # Resolution order:
 #   1. Explicit VERSION env var (e.g., CI tag release)
 #   2. Exact semver Git tag on HEAD (vX.Y.Z or vX.Y.Z-prerelease) -> clean release version
@@ -45,7 +45,7 @@ _resolve_release_repo() {
     echo "${GITHUB_REPOSITORY}"
     return
   fi
-  echo "open-free-llm-api/lapwing"
+  echo "open-free-llm-api/openlapwing"
 }
 
 VERSION="$(_resolve_version)"

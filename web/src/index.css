@@ -3,6 +3,7 @@
 @theme {
   --color-panel: #fff;
   --color-canvas: #f8f9fc;
+  --color-brand-accent: #095cfa;
 }
 
 /* Foreground colors adapt independently of solid buttons and brand artwork. */
@@ -99,6 +100,7 @@
     --color-label-violet-950: var(--color-violet-300);
     --color-panel: #1d222b;
     --color-canvas: #151920;
+    --color-brand-accent: #529bff;
     --color-slate-50: #252b35;
     --color-slate-100: #303744;
     --color-slate-200: #434d5d;

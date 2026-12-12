@@ -1,8 +1,8 @@
-# Lapwing Headless CLI Configuration Guide
+# OpenLapwing Headless CLI Configuration Guide
 
 **English** · [简体中文](cli-guide.zh.md) · [Back to README](../README.md)
 
-The Lapwing headless CLI binary (`lapwing`) embeds the exact same multi-protocol AI gateway, SQLite credential store, agent config manager, and React web dashboard as the native desktop app (`lapwing-desktop`)—packaged as a pure-Go, zero-CGO single binary for Linux servers, SSH sessions, macOS terminals, and containers.
+The OpenLapwing headless CLI binary (`lapwing`) embeds the exact same multi-protocol AI gateway, SQLite credential store, agent config manager, and React web dashboard as the native desktop app (`lapwing-desktop`)—packaged as a pure-Go, zero-CGO single binary for Linux servers, SSH sessions, macOS terminals, and containers.
 
 ---
 
@@ -10,12 +10,12 @@ The Lapwing headless CLI binary (`lapwing`) embeds the exact same multi-protocol
 
 ```bash
 # Linux (x86_64) — download and run
-curl -fSL -o lapwing https://github.com/open-free-llm-api/lapwing/releases/latest/download/lapwing-cli-linux-x64
+curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-linux-x64
 chmod +x lapwing
 ./lapwing
 ```
 
-By default, Lapwing listens on `http://127.0.0.1:8399` and stores all runtime files under `~/.lapwing/` (`0700` permissions):
+By default, OpenLapwing listens on `http://127.0.0.1:8399` and stores all runtime files under `~/.lapwing/` (`0700` permissions):
 
 - `~/.lapwing/config.toml` — non-sensitive device settings (`0600`)
 - `~/.lapwing/gateway.db` — SQLite credential store, active providers, routing metadata, and local request metrics (`0600`)
@@ -23,14 +23,14 @@ By default, Lapwing listens on `http://127.0.0.1:8399` and stores all runtime fi
 - `~/.lapwing/backups/` — automatic agent original config archives and provider snapshots (`0700`)
 
 > [!NOTE]
-> **Direct outbound connections on servers without a local proxy**: When `config.toml` does not set `proxy_url` and `HTTP_PROXY_URL` is unset, Lapwing defaults `proxy_url` to `http://127.0.0.1:7890`. On a Linux server/VPS without a local proxy on port `7890`, explicitly set `proxy_url = ""` in `~/.lapwing/config.toml` (or send `{"proxy_url": ""}` to `POST /api/config`) so Lapwing connects directly (or uses standard `HTTP_PROXY` / `HTTPS_PROXY` environment variables).
+> **Direct outbound connections on servers without a local proxy**: When `config.toml` does not set `proxy_url` and `HTTP_PROXY_URL` is unset, OpenLapwing defaults `proxy_url` to `http://127.0.0.1:7890`. On a Linux server/VPS without a local proxy on port `7890`, explicitly set `proxy_url = ""` in `~/.lapwing/config.toml` (or send `{"proxy_url": ""}` to `POST /api/config`) so OpenLapwing connects directly (or uses standard `HTTP_PROXY` / `HTTPS_PROXY` environment variables).
 
 ### CLI Flags
 
 | Flag | Description |
 | :--- | :--- |
 | `-c <path>`, `--config <path>` | Path to `config.toml` (defaults to `~/.lapwing/config.toml`, or `$GATEWAY_CONFIG` if set). |
-| `-v`, `--version` | Print `Lapwing v<version> (<os>/<arch>)` and exit. |
+| `-v`, `--version` | Print `OpenLapwing v<version> (<os>/<arch>)` and exit. |
 
 Examples:
 
@@ -61,7 +61,7 @@ Examples:
 
 ## 4 Ways to Configure Providers & API Keys
 
-Because Lapwing stores provider credentials exclusively in `~/.lapwing/gateway.db` (never as plaintext in `config.toml` after initialization), choose whichever of the four methods below best fits your workflow.
+Because OpenLapwing stores provider credentials exclusively in `~/.lapwing/gateway.db` (never as plaintext in `config.toml` after initialization), choose whichever of the four methods below best fits your workflow.
 
 ---
 
@@ -79,7 +79,7 @@ ssh -L 8399:127.0.0.1:8399 user@your-server
 Then open `http://127.0.0.1:8399/` in your local browser.
 
 > [!IMPORTANT]
-> **Why SSH port forwarding is required (Localhost Admin Guard)**: Lapwing enforces a strict loopback guard on the dashboard UI (`/`) and all `/api/*` admin endpoints, along with `Host`-header DNS rebinding protection and same-origin `Origin` checks. Non-loopback requests to `/` or `/api/*` are always rejected with HTTP `403 Forbidden`—**even when `allow_lan = true`**. Never reverse-proxy or expose Lapwing's admin endpoints to the public internet; always tunnel over SSH.
+> **Why SSH port forwarding is required (Localhost Admin Guard)**: OpenLapwing enforces a strict loopback guard on the dashboard UI (`/`) and all `/api/*` admin endpoints, along with `Host`-header DNS rebinding protection and same-origin `Origin` checks. Non-loopback requests to `/` or `/api/*` are always rejected with HTTP `403 Forbidden`—**even when `allow_lan = true`**. Never reverse-proxy or expose OpenLapwing's admin endpoints to the public internet; always tunnel over SSH.
 
 ---
 
@@ -177,7 +177,7 @@ curl -sS -X POST http://127.0.0.1:8399/api/config \
 - **Replacing vs. preserving `providers`**: Passing a `providers` array **replaces** the entire saved provider list—always include every provider you want to keep along with `active_providers` listing their `name`s in priority order. **Omitting** `providers` preserves all existing providers (handy when updating only device settings such as `proxy_url`, `default_model`, `affinity_policy`, or `telemetry_enabled`).
 - **Retaining stored secrets on edits**: When updating an existing provider (matched case-insensitively by `name`), passing `"api_key": ""` or a masked string (`••••`) **retains** its existing stored API key in SQLite rather than clearing it. Likewise, an empty or masked `credentials_json` on an existing `auth_type: "credentials_json"` provider retains its stored credentials JSON.
 - **GCP local ADC helper**: If `gcloud auth application-default login` is already configured on the host, you can inspect or read local ADC credentials via `GET /api/providers/gcp-local-adc` and `POST /api/providers/gcp-local-adc`.
-- **Keyless local endpoints**: For `openai_compatible` upstreams like local Ollama or LM Studio, leave `"api_key": ""` (Lapwing omits the `Authorization` header when `api_key` is blank).
+- **Keyless local endpoints**: For `openai_compatible` upstreams like local Ollama or LM Studio, leave `"api_key": ""` (OpenLapwing omits the `Authorization` header when `api_key` is blank).
 
 #### 2. Inspect Config, Test Providers & Fetch Models
 
@@ -280,10 +280,10 @@ Allowed `strategy` values: `"priority"` (default) or `"round_robin"` for custom 
 
 ### Method 3: Encrypted Backup Migration (`.lapwing-backup`)
 
-If you already configured providers and routes on **Lapwing Desktop**, you can migrate your full setup to a headless server with password-encrypted PBKDF2-SHA256 + AES-256-GCM backups:
+If you already configured providers and routes on **OpenLapwing Desktop**, you can migrate your full setup to a headless server with password-encrypted PBKDF2-SHA256 + AES-256-GCM backups:
 
 1. **Export on your desktop machine**:
-   - In Lapwing Desktop, open **Settings → Backup & Restore → Export Backup**, enable **Include API Keys / Secrets**, and choose a passphrase (minimum 4 characters when including secrets).
+   - In OpenLapwing Desktop, open **Settings → Backup & Restore → Export Backup**, enable **Include API Keys / Secrets**, and choose a passphrase (minimum 4 characters when including secrets).
    - *(Or via API)*:
      ```bash
      curl -sS -X POST http://127.0.0.1:8399/api/backup/export \
@@ -335,7 +335,7 @@ For brand-new container images or fresh server provisioning, you can seed `~/.la
 
 > [!WARNING]
 > **One-time migration only (`SyncStoreOnBoot` / `providers_migrated = "1"`)**:
-> On the **first boot** against a fresh `~/.lapwing/gateway.db`, Lapwing imports `[[providers]]`, `active_providers`, and top-level `api_key` into SQLite (`0600` permissions), writes a one-time backup copy to `~/.lapwing/backups/config.pre-sqlite.toml.bak`, marks `providers_migrated = "1"` in SQLite, and **automatically scrubs all `[[providers]]`, `active_providers`, and `api_key` entries from `config.toml`**.
+> On the **first boot** against a fresh `~/.lapwing/gateway.db`, OpenLapwing imports `[[providers]]`, `active_providers`, and top-level `api_key` into SQLite (`0600` permissions), writes a one-time backup copy to `~/.lapwing/backups/config.pre-sqlite.toml.bak`, marks `providers_migrated = "1"` in SQLite, and **automatically scrubs all `[[providers]]`, `active_providers`, and `api_key` entries from `config.toml`**.
 >
 > On **every subsequent boot** (`providers_migrated == "1"`), SQLite is the single source of truth. Any `[[providers]]` or `api_key` you manually add back to `config.toml` later will be **ignored and scrubbed** on startup! After initial boot, always manage providers using **Method 1 (Web Dashboard)**, **Method 2 (`POST /api/config`)**, or **Method 3 (Encrypted Backup)**.
 
@@ -395,7 +395,7 @@ chmod 600 ~/.lapwing/config.toml
 
 ## Device Settings Reference (`~/.lapwing/config.toml`)
 
-After first boot, `~/.lapwing/config.toml` holds only non-sensitive device preferences (plus optional `[[routes]]`). If you edit these keys on disk while Lapwing is running, trigger a hot reload with `curl -sS -X POST http://127.0.0.1:8399/api/gateway/reload` (only `host`, `port`, and `allow_lan` changes require restarting the process).
+After first boot, `~/.lapwing/config.toml` holds only non-sensitive device preferences (plus optional `[[routes]]`). If you edit these keys on disk while OpenLapwing is running, trigger a hot reload with `curl -sS -X POST http://127.0.0.1:8399/api/gateway/reload` (only `host`, `port`, and `allow_lan` changes require restarting the process).
 
 | Key | Type | Default | Env Override | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -415,7 +415,7 @@ After first boot, `~/.lapwing/config.toml` holds only non-sensitive device prefe
 
 ## Running as a Background Service
 
-Lapwing handles `SIGINT` and `SIGTERM` gracefully (within 5 seconds it flushes SQLite, closes telemetry, and restores taken-over agent configs). You can also trigger a graceful stop over localhost via `POST http://127.0.0.1:8399/api/gateway/stop`.
+OpenLapwing handles `SIGINT` and `SIGTERM` gracefully (within 5 seconds it flushes SQLite, closes telemetry, and restores taken-over agent configs). You can also trigger a graceful stop over localhost via `POST http://127.0.0.1:8399/api/gateway/stop`.
 
 ### Option A: `systemd` User Service (Recommended for Linux)
 
@@ -423,7 +423,7 @@ Install the binary to `/usr/local/bin/lapwing`, then create `~/.config/systemd/u
 
 ```ini
 [Unit]
-Description=Lapwing Local Multi-Protocol AI Gateway
+Description=OpenLapwing Local Multi-Protocol AI Gateway
 After=network-online.target
 Wants=network-online.target
 
@@ -459,11 +459,11 @@ journalctl --user -u lapwing -f
 <details>
 <summary><strong>System-wide <code>systemd</code> Service (<code>/etc/systemd/system/lapwing.service</code>)</strong></summary>
 
-If you run Lapwing under a dedicated service user instead of a user session:
+If you run OpenLapwing under a dedicated service user instead of a user session:
 
 ```ini
 [Unit]
-Description=Lapwing Local Multi-Protocol AI Gateway
+Description=OpenLapwing Local Multi-Protocol AI Gateway
 After=network-online.target
 Wants=network-online.target
 
@@ -494,13 +494,13 @@ sudo systemctl enable --now lapwing
 For ad-hoc remote servers or containers without `systemd`:
 
 ```bash
-# Start Lapwing in a detached tmux session
+# Start OpenLapwing in a detached tmux session
 tmux new-session -d -s lapwing '/usr/local/bin/lapwing'
 
 # Attach to view live logs (Ctrl+B then D to detach)
 tmux attach -t lapwing
 
-# Gracefully stop Lapwing (sends SIGINT/stop via localhost API)
+# Gracefully stop OpenLapwing (sends SIGINT/stop via localhost API)
 curl -sS -X POST http://127.0.0.1:8399/api/gateway/stop
 ```
 
@@ -508,5 +508,5 @@ curl -sS -X POST http://127.0.0.1:8399/api/gateway/stop
 
 ## Telemetry & Privacy
 
-Lapwing includes optional anonymous usage telemetry (never prompts, API keys, or Base URLs) that you can inspect live via `GET http://127.0.0.1:8399/api/telemetry/preview` (or dry-run with `LAPWING_TELEMETRY_DEBUG=1`, and rotate your random local UUIDv4 via `POST /api/telemetry/reset-id`).
+OpenLapwing includes optional anonymous usage telemetry (never prompts, API keys, or Base URLs) that you can inspect live via `GET http://127.0.0.1:8399/api/telemetry/preview` (or dry-run with `LAPWING_TELEMETRY_DEBUG=1`, and rotate your random local UUIDv4 via `POST /api/telemetry/reset-id`).
 To disable telemetry completely, set `telemetry_enabled = false` in `~/.lapwing/config.toml` or export `DO_NOT_TRACK=1` / `LAPWING_TELEMETRY=0`.

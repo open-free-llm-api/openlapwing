@@ -1,6 +1,6 @@
-# Lapwing Installation Guide
+# OpenLapwing Installation Guide
 
-This guide covers downloading, installing, and first-launch permissions for Lapwing on macOS, Windows, and Linux. For day-to-day use after installation, see the [Usage Guide](usage.md). For headless/server configuration in depth, see the [Headless CLI Configuration Guide](cli-guide.md).
+This guide covers downloading, installing, and first-launch permissions for OpenLapwing on macOS, Windows, and Linux. For day-to-day use after installation, see the [Usage Guide](usage.md). For headless/server configuration in depth, see the [Headless CLI Configuration Guide](cli-guide.md).
 
 **简体中文**: [安装指南（中文）](install.zh.md)
 
@@ -19,7 +19,7 @@ Every release ships exactly six files — a desktop app and a headless CLI per s
 - **Windows and Linux ship x86_64 builds.** Windows on ARM runs the x64 build through the built-in emulation. There is no Linux ARM build.
 - `checksums.sha256` on the release page is only for verifying downloads (see §5). The "Source code" archives at the bottom of the release page are the raw source code, not the app.
 
-Download from the [latest release](https://github.com/open-free-llm-api/lapwing/releases/latest).
+Download from the [latest release](https://github.com/open-free-llm-api/openlapwing/releases/latest).
 
 ## 2. macOS
 
@@ -27,20 +27,20 @@ Download from the [latest release](https://github.com/open-free-llm-api/lapwing/
 
 1. Download `lapwing-desktop-macos.dmg` and open it.
 2. Drag **Lapwing.app** into **Applications**.
-3. **First launch only — remove the Gatekeeper quarantine flag.** Lapwing is open-source and ad-hoc signed (not yet Apple-notarized), so macOS blocks the first launch with "Lapwing is damaged and can't be opened" or "cannot be verified". The file is not damaged. Run this once in Terminal:
+3. **First launch only — remove the Gatekeeper quarantine flag.** OpenLapwing is open-source and ad-hoc signed (not yet Apple-notarized), so macOS blocks the first launch with "OpenLapwing is damaged and can't be opened" or "cannot be verified". The file is not damaged. Run this once in Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Lapwing.app
 ```
 
-4. Open Lapwing from Applications or Launchpad. The dashboard opens in the app window, and Lapwing stays available from the menu-bar tray.
+4. Launch OpenLapwing from Applications or Launchpad. The dashboard opens in the app window, and OpenLapwing stays available from the menu-bar tray.
 
 If you run it before moving it to Applications, adjust the path (e.g. `~/Downloads/Lapwing.app`).
 
 ### Headless CLI
 
 ```bash
-curl -fSL -o lapwing-cli-macos https://github.com/open-free-llm-api/lapwing/releases/latest/download/lapwing-cli-macos
+curl -fSL -o lapwing-cli-macos https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-macos
 chmod +x ./lapwing-cli-macos
 xattr -d com.apple.quarantine ./lapwing-cli-macos
 ./lapwing-cli-macos
@@ -73,16 +73,16 @@ Then open the dashboard at `http://127.0.0.1:8399`.
 The desktop app ships as a `.deb` package for Ubuntu, Debian, and Linux Mint. Install it through the package manager so the WebKitGTK runtime dependency is resolved automatically:
 
 ```bash
-curl -fSL -O https://github.com/open-free-llm-api/lapwing/releases/latest/download/lapwing-desktop-linux-x64.deb
+curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-desktop-linux-x64.deb
 sudo apt install ./lapwing-desktop-linux-x64.deb
 ```
 
-You can also double-click the `.deb` in your file manager. Afterwards, launch **Lapwing** from your application menu. Do not install with `dpkg -i` alone — it cannot download missing dependencies. On other distributions, use the headless CLI below, which has no GUI dependency.
+You can also double-click the `.deb` in your file manager. Afterwards, launch **OpenLapwing** from your application menu. Do not install with `dpkg -i` alone — it cannot download missing dependencies. On other distributions, use the headless CLI below, which has no GUI dependency.
 
 ### Headless CLI
 
 ```bash
-curl -fSL -o lapwing https://github.com/open-free-llm-api/lapwing/releases/latest/download/lapwing-cli-linux-x64
+curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-linux-x64
 chmod +x ./lapwing
 ./lapwing
 ```
@@ -92,7 +92,7 @@ Then open the dashboard at `http://127.0.0.1:8399`. For running the CLI as a bac
 ## 5. Verify your download (optional)
 
 ```bash
-curl -fSL -o checksums.sha256 https://github.com/open-free-llm-api/lapwing/releases/latest/download/checksums.sha256
+curl -fSL -o checksums.sha256 https://github.com/open-free-llm-api/openlapwing/releases/latest/download/checksums.sha256
 # macOS
 shasum -a 256 -c checksums.sha256 --ignore-missing
 # Linux
@@ -101,11 +101,11 @@ sha256sum -c checksums.sha256 --ignore-missing
 
 ## 6. Updating
 
-Download the newest file for your system from the [latest release](https://github.com/open-free-llm-api/lapwing/releases/latest) and replace the old app/binary. Your settings, providers, and keys are stored separately (see the Usage Guide, "Your data") and survive updates. The desktop app and dashboard also surface in-app update notices when a newer release is available.
+Download the newest file for your system from the [latest release](https://github.com/open-free-llm-api/openlapwing/releases/latest) and replace the old app/binary. Your settings, providers, and keys are stored separately (see the Usage Guide, "Your data") and survive updates. The desktop app and dashboard also surface in-app update notices when a newer release is available.
 
 ## 7. Uninstalling
 
-- **Desktop**: quit Lapwing and delete the app (macOS: remove `Lapwing.app` from Applications; Windows/Linux: delete the executable).
+- **Desktop**: quit OpenLapwing and delete the app (macOS: remove `Lapwing.app` from Applications; Windows/Linux: delete the executable).
 - **CLI**: stop the process and delete the binary.
 - **All data**: also delete the `~/.lapwing/` directory (database, config, logs, and backups). On Windows this is `%USERPROFILE%\.lapwing\`.
 
@@ -114,7 +114,7 @@ Download the newest file for your system from the [latest release](https://githu
 - **macOS says "damaged" or "cannot be verified"** — Gatekeeper quarantine; run the `xattr` command in §2. This is expected for ad-hoc signed open-source builds and does not mean the download is corrupt (verify with §5 if in doubt).
 - **Windows SmartScreen warning** — click **More info** → **Run anyway** (§3).
 - **Linux/macOS CLI says "Permission denied"** — the CLI file needs execute permission: `chmod +x <file>` (§2/§4).
-- **Port 8399 already in use** — another Lapwing instance (or another app) is holding the port; quit it first, or set the `PORT` environment variable for the CLI.
+- **Port 8399 already in use** — another OpenLapwing instance (or another app) is holding the port; quit it first, or set the `PORT` environment variable for the CLI.
 
 ## 9. Build from source
 

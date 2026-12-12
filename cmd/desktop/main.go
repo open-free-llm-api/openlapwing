@@ -65,13 +65,13 @@ func getDesktopLocale(lang string) DesktopLocale {
 		Language:           "Language",
 		English:            "English",
 		Chinese:            "Chinese",
-		Quit:               "Quit Lapwing",
-		ToolTip:            "Lapwing is running (%s)",
-		SettingsMenu:       "Settings...",
-		StartupErrorTitle:    "Lapwing Startup Failed",
+		Quit:                 "Quit OpenLapwing",
+		ToolTip:              "OpenLapwing is running (%s)",
+		SettingsMenu:         "Settings...",
+		StartupErrorTitle:    "OpenLapwing Startup Failed",
 		StartupSetupFailed:   "Failed to initialize gateway core: %v",
 		StartupBindFailed:    "Failed to bind gateway port %s: %v",
-		StartupUpgradeFailed: "Could not stop the running older Lapwing (v%s). Please quit the older version from the system tray or menu bar, then relaunch Lapwing v%s.",
+		StartupUpgradeFailed: "Could not stop the running older OpenLapwing (v%s). Please quit the older version from the system tray or menu bar, then relaunch OpenLapwing v%s.",
 	}
 }
 
@@ -154,7 +154,7 @@ func buildTrayMenu(currentLang, endpointURL, port string, win *mygo.Window, onLa
 func main() {
 	for _, arg := range os.Args[1:] {
 		if arg == "-v" || arg == "--version" || arg == "version" {
-			fmt.Printf("Lapwing Desktop v%s (%s/%s)\n", server.FullVersion(), runtime.GOOS, runtime.GOARCH)
+			fmt.Printf("OpenLapwing Desktop v%s (%s/%s)\n", server.FullVersion(), runtime.GOOS, runtime.GOARCH)
 			return
 		}
 	}
@@ -166,6 +166,7 @@ func main() {
 	// If a strictly older Lapwing version is currently running (and this is not a deep-link launch),
 	// gracefully stop the older instance first so launching a newly downloaded version seamlessly
 	// upgrades instead of waking the old window and exiting.
+	// Keep internal App name as "Lapwing" for single-instance lock and WebView storage compatibility.
 	mygo.App.SetName("Lapwing")
 	upgradedFrom, upgradeErr := gateway.ReclaimOlderDesktopInstance("config.toml", server.Version, os.Args[1:])
 	if upgradeErr != nil {
@@ -310,7 +311,7 @@ func main() {
 		}
 
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:         "Lapwing",
+			Title:         "OpenLapwing",
 			URL:           dashboardURL,
 			Width:         1320,
 			Height:        860,
@@ -401,13 +402,13 @@ func main() {
 		initTexts := getDesktopLocale(currentLang)
 		trayOpts := mygo.TrayOptions{
 			ID:      "lapwing-tray",
-			Title:   "Lapwing",
+			Title:   "OpenLapwing",
 			ToolTip: fmt.Sprintf(initTexts.ToolTip, endpointURL),
 			Menu:    initialMenu,
 		}
 		if len(iconBytes) > 0 {
 			trayOpts.Icon = iconBytes
-			trayOpts.IconIsTemplate = false
+			trayOpts.IconIsTemplate = true
 		}
 
 		createdTray, err := mygo.NewTray(trayOpts)

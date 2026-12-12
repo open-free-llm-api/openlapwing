@@ -1,6 +1,6 @@
-# Lapwing Usage Guide
+# OpenLapwing Usage Guide
 
-Lapwing is a local AI gateway that sits between your coding agents and your model providers. You connect your own provider accounts once, point your agents at Lapwing, and it translates protocols, routes requests, and fails over when a provider hits its limits — all on your own machine at `127.0.0.1:8399`.
+OpenLapwing is a local AI gateway that sits between your coding agents and your model providers. You connect your own provider accounts once, point your agents at OpenLapwing, and it translates protocols, routes requests, and fails over when a provider hits its limits — all on your own machine at `127.0.0.1:8399`.
 
 New here? Start with the [Installation Guide](install.md). Running the headless CLI on a server? See the [Headless CLI Configuration Guide](cli-guide.md) for flags, environment variables, the HTTP API, and systemd units.
 
@@ -12,18 +12,18 @@ New here? Start with the [Installation Guide](install.md). Running the headless 
 Claude Code / Codex / OpenCode / Pi / agy / Hermes / OpenClaw
                           │
                           ▼
-              Lapwing gateway (127.0.0.1:8399)
+              OpenLapwing gateway (127.0.0.1:8399)
         protocol translation · routing · failover
                           │
                           ▼
    Vertex AI · AI Studio · Anthropic · OpenAI · OpenAI-compatible
 ```
 
-Your agents keep their own interfaces; Lapwing rewrites their connection settings (safely, see Step 3) so their model traffic flows through the gateway, where cross-protocol translation happens — for example, using Gemini or DeepSeek models inside Claude Code, or Claude models inside Codex.
+Your agents keep their own interfaces; OpenLapwing rewrites their connection settings (safely, see Step 3) so their model traffic flows through the gateway, where cross-protocol translation happens — for example, using Gemini or DeepSeek models inside Claude Code, or Claude models inside Codex.
 
 ## Step 1 — Add a provider
 
-Open Lapwing (desktop app window, or `http://127.0.0.1:8399` for the CLI) and add at least one provider with **your own** API key or credentials. Lapwing supports five adapter types:
+Launch OpenLapwing (desktop app window, or `http://127.0.0.1:8399` for the CLI) and add at least one provider with **your own** API key or credentials. OpenLapwing supports five adapter types:
 
 | Adapter | Typical use |
 |---|---|
@@ -39,11 +39,11 @@ API keys are stored only in the local SQLite database (`~/.lapwing/gateway.db`, 
 
 ## Step 2 — Test the provider and load its models
 
-Use the provider's **Test** action in the dashboard to run a one-off connectivity probe and fetch its model list. Lapwing never polls providers in the background — health is learned from your real traffic and from tests you trigger, which keeps you clear of vendor anti-bot systems.
+Use the provider's **Test** action in the dashboard to run a one-off connectivity probe and fetch its model list. OpenLapwing never polls providers in the background — health is learned from your real traffic and from tests you trigger, which keeps you clear of vendor anti-bot systems.
 
 ## Step 3 — Connect your coding agents
 
-In the dashboard's **Agents** page, Lapwing detects installed agents (Claude Code, Codex, OpenCode, Pi, Antigravity CLI, Hermes Agent, OpenClaw) and offers two modes:
+In the dashboard's **Agents** page, OpenLapwing detects installed agents (Claude Code, Codex, OpenCode, Pi, Antigravity CLI, Hermes Agent, OpenClaw) and offers two modes:
 
 - **Take over (Gateway Mode)** — the agent's config is patched to talk to the local gateway, so it can use any connected provider and protocol. Patching is non-destructive: only connection fields change; your plugins, hooks, MCP servers, and comments stay untouched, and the untouched original is archived before the first write.
 - **Protocol-Matched Direct Mode** — when an upstream natively speaks the agent's own protocol, the agent connects to that provider directly, bypassing the gateway.
@@ -56,7 +56,7 @@ Routing chains give you virtual model IDs — for example `coding-primary` — b
 
 - **Priority failover**: requests try the first target; on a `429` or upstream error they move to the next.
 - **Round-robin**: requests balance across targets.
-- **Smart auto pool**: Lapwing scores available targets and picks for you.
+- **Smart auto pool**: OpenLapwing scores available targets and picks for you.
 
 Chains appear as models in `/v1/models`, so any agent or tool can select them like a normal model. Combined with **prompt-cache sticky affinity** (sessions are fingerprinted so follow-up requests stick to the same upstream and keep prompt caches warm), chains are how you ride out one provider's quota exhaustion without touching your agents.
 
@@ -80,5 +80,5 @@ To move machines, export a password-encrypted `.lapwing-backup` file (PBKDF2-SHA
 ## Safety model
 
 - The gateway listens on **localhost only**; admin and config endpoints sit behind the localhost/auth guard.
-- Requests go **only** to the providers you configured, with your own keys. Lapwing does not relay traffic through third-party servers and never reverse-proxies consumer subscriptions (Claude Pro/Max, ChatGPT Plus/Pro, Copilot) — only documented official APIs.
+- Requests go **only** to the providers you configured, with your own keys. OpenLapwing does not relay traffic through third-party servers and never reverse-proxies consumer subscriptions (Claude Pro/Max, ChatGPT Plus/Pro, Copilot) — only documented official APIs.
 - There is **no background health polling** of upstream inference endpoints.

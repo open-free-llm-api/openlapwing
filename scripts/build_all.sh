@@ -5,7 +5,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR"
 
 echo "=========================================="
-echo "Building Lapwing release artifacts (macOS / Windows / Linux)"
+echo "Building OpenLapwing release artifacts (macOS / Windows / Linux)"
 echo "=========================================="
 
 chmod +x scripts/build_app.sh scripts/build_windows.sh scripts/build_linux.sh

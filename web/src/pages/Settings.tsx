@@ -744,7 +744,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const platformLabel = [formatHostOS(runtimeInfo.host_os), runtimeInfo.host_arch].filter(Boolean).join(' / ') || '-'
   const handleCopyAboutInfo = async () => {
     const parts = [
-      `Lapwing ${formattedVersion}`,
+      `OpenLapwing ${formattedVersion}`,
       runtimeInfo.commit ? `commit=${runtimeInfo.commit}` : '',
       platformLabel !== '-' ? `platform=${platformLabel}` : '',
       runtimeInfo.go_version ? `runtime=${runtimeInfo.go_version}` : '',
@@ -2110,12 +2110,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <img
                     src="/icon.png"
-                    alt="Lapwing"
-                    className="w-10 h-10 rounded-xl shadow-md shadow-violet-500/20 shrink-0 object-cover"
+                    alt="OpenLapwing"
+                    className="w-10 h-10 rounded-xl shadow-xs shadow-slate-900/10 shrink-0 object-cover"
                   />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-sm font-bold text-label-slate-900 tracking-tight">Lapwing</h4>
+                      <h4 className="text-sm font-bold text-label-slate-900 tracking-tight">
+                        Open<span className="text-brand-accent">Lapwing</span>
+                      </h4>
                       <span className="px-2 py-0.5 rounded-full bg-violet-50 border border-violet-200/80 text-label-violet-700 font-mono text-[11px] font-semibold">
                         {formattedVersion}
                       </span>
@@ -2238,7 +2240,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         type="button"
                         onClick={() =>
                           void api.openExternal(
-                            localUpdateInfo.release_url || 'https://github.com/open-free-llm-api/lapwing/releases'
+                            localUpdateInfo.release_url || 'https://github.com/open-free-llm-api/openlapwing/releases'
                           )
                         }
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-white/80 hover:bg-white text-label-rose-700 text-xs font-medium transition-colors cursor-pointer"
@@ -2327,7 +2329,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => void api.openExternal('https://github.com/open-free-llm-api/lapwing')}
+                      onClick={() => void api.openExternal('https://github.com/open-free-llm-api/openlapwing')}
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-semibold text-label-slate-800 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <Star className="w-3.5 h-3.5 text-amber-500" />

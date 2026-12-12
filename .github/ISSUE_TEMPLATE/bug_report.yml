@@ -1,5 +1,5 @@
 name: Bug Report / 问题反馈
-description: Report a bug or unexpected behavior in Lapwing / 反馈 Lapwing 的异常或 Bug
+description: Report a bug or unexpected behavior in OpenLapwing / 反馈 OpenLapwing 的异常或 Bug
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -26,7 +26,7 @@ body:
       label: Steps to Reproduce / 复现步骤
       description: Minimal steps to reproduce the issue. / 能够稳定复现的最简步骤。
       placeholder: |
-        1. Open Lapwing and go to '...'
+        1. Launch OpenLapwing and go to '...'
         2. Click on '...'
         3. See error '...'
     validations:
@@ -35,7 +35,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Lapwing Version / Lapwing 版本
+      label: OpenLapwing Version / OpenLapwing 版本
       description: Found in Settings → About (e.g., v0.1.0, desktop or headless CLI). / 可在「系统设置 → 关于」查看并复制版本信息。
       placeholder: v0.1.0 (Desktop)
     validations:

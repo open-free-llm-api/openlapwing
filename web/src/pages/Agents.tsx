@@ -1238,7 +1238,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
         ]
       : gatewayHasApiKey
       ? [
-          `- API Key：本机网关已开启访问密钥，请先向我索取 Lapwing 网关 API Key 再进行测试与配置，不要随意猜测（OpenAI 传 Authorization: Bearer，Anthropic 传 x-api-key，Gemini 传 x-goog-api-key）。`,
+          `- API Key：本机网关已开启访问密钥，请先向我索取 OpenLapwing 网关 API Key 再进行测试与配置，不要随意猜测（OpenAI 传 Authorization: Bearer，Anthropic 传 x-api-key，Gemini 传 x-goog-api-key）。`,
         ]
       : [
           `- API Key：本机网关未开启鉴权；若客户端强制要求非空 API Key，填写 "lapwing-local" 即可。`,
@@ -1253,7 +1253,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
         ]
       : gatewayHasApiKey
       ? [
-          `- API Key: Local gateway API key auth is enabled. Ask me for my Lapwing gateway API key before testing or writing config—do not guess (use Authorization: Bearer for OpenAI, x-api-key for Anthropic, x-goog-api-key for Gemini).`,
+          `- API Key: Local gateway API key auth is enabled. Ask me for my OpenLapwing gateway API key before testing or writing config—do not guess (use Authorization: Bearer for OpenAI, x-api-key for Anthropic, x-goog-api-key for Gemini).`,
         ]
       : [
           `- API Key: Local gateway auth is disabled. If your client requires a non-empty API key, use "lapwing-local".`,
@@ -1261,7 +1261,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
 
     return effectiveCustomPromptLang === 'zh'
       ? [
-          `请将你当前所在的 AI Agent（或本地开发工具）的 LLM API 配置接入到我本机运行的 Lapwing 本地网关。`,
+          `请将你当前所在的 AI Agent（或本地开发工具）的 LLM API 配置接入到我本机运行的 OpenLapwing 本地网关。`,
           ``,
           `【本地网关信息】`,
           `- 网关地址：${customPromptBaseURL}`,
@@ -1272,7 +1272,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
           `  4. Google Gemini Native：Base URL ${customPromptBaseURL}（POST ${customPromptBaseURL}/v1beta/models/${selectedCustomModel}:generateContent）${protoStatusNote('gemini_native', true)}`,
           `- 首选模型：${selectedCustomModel}${
             selectedCustomModel === 'auto'
-              ? '（Lapwing 智能路由，自动挑选可用模型并故障转移，直接将 "auto" 作为 model 字段传入即可）'
+              ? '（OpenLapwing 智能路由，自动挑选可用模型并故障转移，直接将 "auto" 作为 model 字段传入即可）'
               : ''
           }`,
           ...(customPromptSampleModelsLine
@@ -1293,7 +1293,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
           `   - 选用的协议与端点、配置的模型、修改的文件路径、备份路径（及还原方法），以及是否需要重启才能生效。`,
         ].join('\n')
       : [
-          `Please configure your AI Agent / local client to use my local Lapwing AI gateway for LLM requests.`,
+          `Please configure your AI Agent / local client to use my local OpenLapwing AI gateway for LLM requests.`,
           ``,
           `[Local Gateway Details]`,
           `- Gateway URL: ${customPromptBaseURL}`,
@@ -1304,7 +1304,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
           `  4. Google Gemini Native: Base URL ${customPromptBaseURL} (POST ${customPromptBaseURL}/v1beta/models/${selectedCustomModel}:generateContent)${protoStatusNote('gemini_native', false)}`,
           `- Preferred Model: ${selectedCustomModel}${
             selectedCustomModel === 'auto'
-              ? ' (Lapwing smart router: automatically picks an available model with failover—pass "auto" literally as the model ID)'
+              ? ' (OpenLapwing smart router: automatically picks an available model with failover—pass "auto" literally as the model ID)'
               : ''
           }`,
           ...(customPromptSampleModelsLine

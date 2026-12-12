@@ -1,10 +1,10 @@
 # AGENTS.md — Guidelines for Coding Agents
 
-This file is the canonical guide for AI coding agents (Codex, Claude Code, OpenCode, Pi, Antigravity CLI, Cursor, etc.) and human contributors working on **Lapwing**.
+This file is the canonical guide for AI coding agents (Codex, Claude Code, OpenCode, Pi, Antigravity CLI, Cursor, etc.) and human contributors working on **OpenLapwing**.
 
 ## Project Overview
 
-**Lapwing** is a lightweight, pure-Go (zero-CGO) local multi-protocol AI gateway and native desktop manager for coding agents (Claude Code, Codex, OpenCode, Pi, Antigravity CLI `agy`, Hermes Agent, and OpenClaw).
+**OpenLapwing** is a lightweight, pure-Go (zero-CGO) local multi-protocol AI gateway and native desktop manager for coding agents (Claude Code, Codex, OpenCode, Pi, Antigravity CLI `agy`, Hermes Agent, and OpenClaw).
 
 - **Binaries**:
   - `cmd/server` — Official headless CLI gateway server (`lapwing`)
@@ -27,7 +27,7 @@ This file is the canonical guide for AI coding agents (Codex, Claude Code, OpenC
    - Provider API keys, GCP Service Account JSON, and gateway master keys must live strictly in SQLite (`~/.lapwing/gateway.db`, `0600` permissions), never written back to `config.toml`.
    - Never commit real API keys, project IDs, personal home paths, or `.db` files.
 2. **Official APIs only & passive health tracking**:
-   - Lapwing only talks to documented official/third-party API endpoints with user-owned credentials. Never add consumer-subscription OAuth hijacking or reverse-proxying.
+   - OpenLapwing only talks to documented official/third-party API endpoints with user-owned credentials. Never add consumer-subscription OAuth hijacking or reverse-proxying.
    - Never add background timers that poll upstream inference endpoints for health checks; update health passively from real traffic or on explicit manual Test actions.
 3. **Fail-closed, non-destructive agent config writes**:
    - Always validate existing agent config files before writing; fail closed on malformed files without mutating them.

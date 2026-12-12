@@ -1,8 +1,8 @@
-# Lapwing 无头 CLI 配置指南
+# OpenLapwing 无头 CLI 配置指南
 
 [English](cli-guide.md) · **简体中文** · [返回 README](../README_ZH.md)
 
-Lapwing 无头 CLI 服务端（`lapwing`）内嵌了与原生桌面端（`lapwing-desktop`）完全一致的多协议 AI 网关、SQLite 密钥库、Coding Agent 配置管理器和 React Web 控制台——以纯 Go、零 CGO 单文件形式交付，开箱即用于 Linux 服务器、SSH 会话、macOS 终端与容器环境。
+OpenLapwing 无头 CLI 服务端（`lapwing`）内嵌了与原生桌面端（`lapwing-desktop`）完全一致的多协议 AI 网关、SQLite 密钥库、Coding Agent 配置管理器和 React Web 控制台——以纯 Go、零 CGO 单文件形式交付，开箱即用于 Linux 服务器、SSH 会话、macOS 终端与容器环境。
 
 ---
 
@@ -10,7 +10,7 @@ Lapwing 无头 CLI 服务端（`lapwing`）内嵌了与原生桌面端（`lapwin
 
 ```bash
 # Linux (x86_64) — 下载并启动
-curl -fSL -o lapwing https://github.com/open-free-llm-api/lapwing/releases/latest/download/lapwing-cli-linux-x64
+curl -fSL -o lapwing https://github.com/open-free-llm-api/openlapwing/releases/latest/download/lapwing-cli-linux-x64
 chmod +x lapwing
 ./lapwing
 ```
@@ -23,14 +23,14 @@ chmod +x lapwing
 - `~/.lapwing/backups/` — Agent 首次接管前的原始配置归档与渠道快照备份（`0700`）
 
 > [!NOTE]
-> **在没有本地代理的服务器上直连上游**：如果 `config.toml` 未设置 `proxy_url` 且未设置 `HTTP_PROXY_URL` 环境变量，Lapwing 默认将 `proxy_url` 设为 `http://127.0.0.1:7890`。在没有 7890 端口本地代理的 Linux 服务器 / VPS 上，请在 `~/.lapwing/config.toml` 中显式设置 `proxy_url = ""`（或调用 `POST /api/config` 提交 `{"proxy_url": ""}`），使网关直连上游（或自动回退到系统标准的 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量）。
+> **在没有本地代理的服务器上直连上游**：如果 `config.toml` 未设置 `proxy_url` 且未设置 `HTTP_PROXY_URL` 环境变量，OpenLapwing 默认将 `proxy_url` 设为 `http://127.0.0.1:7890`。在没有 7890 端口本地代理的 Linux 服务器 / VPS 上，请在 `~/.lapwing/config.toml` 中显式设置 `proxy_url = ""`（或调用 `POST /api/config` 提交 `{"proxy_url": ""}`），使网关直连上游（或自动回退到系统标准的 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量）。
 
 ### 命令行参数
 
 | 参数 | 说明 |
 | :--- | :--- |
 | `-c <path>`, `--config <path>` | 指定 `config.toml` 路径（默认为 `~/.lapwing/config.toml`，或由 `GATEWAY_CONFIG` 指定的路径）。 |
-| `-v`, `--version` | 打印 `Lapwing v<version> (<os>/<arch>)` 并退出。 |
+| `-v`, `--version` | 打印 `OpenLapwing v<version> (<os>/<arch>)` 并退出。 |
 
 示例：
 
@@ -61,7 +61,7 @@ chmod +x lapwing
 
 ## 配置渠道（Providers）与 API Key 的 4 种方式
 
-初始化完成后，Lapwing 将所有渠道密钥严格保存在 `~/.lapwing/gateway.db`（`config.toml` 中不保存明文密钥）。请根据你的使用环境选择以下 4 种方式之一：
+初始化完成后，OpenLapwing 将所有渠道密钥严格保存在 `~/.lapwing/gateway.db`（`config.toml` 中不保存明文密钥）。请根据你的使用环境选择以下 4 种方式之一：
 
 ---
 
@@ -79,7 +79,7 @@ ssh -L 8399:127.0.0.1:8399 user@your-server
 然后在本地浏览器打开 `http://127.0.0.1:8399/` 即可像桌面端一样可视化配置渠道、路由链与 Agent。
 
 > [!IMPORTANT]
-> **为何必须通过 SSH 隧道访问控制台（本机管理守卫）**：Lapwing 对 Web 控制台（`/`）及所有 `/api/*` 管理接口强制执行回环地址校验（`127.0.0.1` / `::1`），并辅以 `Host` 头 DNS 重绑定防护与同源 `Origin` 校验。来自非本机的管理请求一律返回 HTTP `403 Forbidden`——**即使开启了 `allow_lan = true` 也不例外**。切勿将管理接口反向代理或暴露到公网，始终使用 SSH 端口转发。
+> **为何必须通过 SSH 隧道访问控制台（本机管理守卫）**：OpenLapwing 对 Web 控制台（`/`）及所有 `/api/*` 管理接口强制执行回环地址校验（`127.0.0.1` / `::1`），并辅以 `Host` 头 DNS 重绑定防护与同源 `Origin` 校验。来自非本机的管理请求一律返回 HTTP `403 Forbidden`——**即使开启了 `allow_lan = true` 也不例外**。切勿将管理接口反向代理或暴露到公网，始终使用 SSH 端口转发。
 
 ---
 
@@ -177,7 +177,7 @@ curl -sS -X POST http://127.0.0.1:8399/api/config \
 - **传入 `providers` 会整体替换列表，省略则保留现有列表**：请求体中包含 `providers` 时会替换已保存的全部渠道，因此请同时提交需要保留的全部渠道及按优先级排序的 `active_providers`。若仅需修改设备设置（如 `proxy_url`、`default_model`、`affinity_policy`、`telemetry_enabled`），直接省略 `providers` 即可保留现有渠道不变。
 - **编辑同名渠道时留空密钥可保留原密钥**：当 `providers` 中某一项的 `name` 与已保存渠道匹配（忽略大小写）时，传入 `"api_key": ""` 或脱敏占位符（`••••`）会**自动保留 SQLite 中原有密钥**，不会清空；同理，对已保存的 `auth_type: "credentials_json"` 渠道传入空字符串或脱敏值也会保留原有凭证 JSON。
 - **本机 GCP ADC 辅助接口**：若服务器已登录 `gcloud auth application-default login`，可通过 `GET /api/providers/gcp-local-adc` 探测或通过 `POST /api/providers/gcp-local-adc` 读取本机 ADC 凭证。
-- **免认证本地模型服务**：对接 Ollama、LM Studio 等本地 `openai_compatible` 端点时，将 `"api_key"` 置为空字符串 `""` 即可（空密钥时 Lapwing 不附加 `Authorization` 请求头）。
+- **免认证本地模型服务**：对接 Ollama、LM Studio 等本地 `openai_compatible` 端点时，将 `"api_key"` 置为空字符串 `""` 即可（空密钥时 OpenLapwing 不附加 `Authorization` 请求头）。
 
 #### 2. 查看配置、测试渠道与拉取模型列表
 
@@ -280,10 +280,10 @@ curl -sS -X DELETE 'http://127.0.0.1:8399/api/routes?id=coding-primary'
 
 ### 方式三：加密备份迁移（`.lapwing-backup`）
 
-如果你已在 **Lapwing 桌面端** 配好了所有渠道与路由链，可以通过密码加密备份（PBKDF2-SHA256 + AES-256-GCM）一键迁移到服务器：
+如果你已在 **OpenLapwing 桌面端** 配好了所有渠道与路由链，可以通过密码加密备份（PBKDF2-SHA256 + AES-256-GCM）一键迁移到服务器：
 
 1. **在桌面端导出加密备份**：
-   - 在 Lapwing 桌面端打开 **设置 → 备份与恢复 → 导出备份**，勾选 **包含 API 密钥 / 凭证**，并设置密码（包含密钥时密码至少 4 个字符）。
+   - 在 OpenLapwing 桌面端打开 **设置 → 备份与恢复 → 导出备份**，勾选 **包含 API 密钥 / 凭证**，并设置密码（包含密钥时密码至少 4 个字符）。
    - *（或通过 API 导出）*：
      ```bash
      curl -sS -X POST http://127.0.0.1:8399/api/backup/export \
@@ -335,7 +335,7 @@ curl -sS -X DELETE 'http://127.0.0.1:8399/api/routes?id=coding-primary'
 
 > [!WARNING]
 > **仅限首次启动一次性迁移（`SyncStoreOnBoot` / `providers_migrated = "1"`）**：
-> 在全新 `~/.lapwing/gateway.db` 的**首次启动**时，Lapwing 会自动将 `config.toml` 中的 `[[providers]]`、`active_providers` 与顶层 `api_key` 迁移至 SQLite（`0600` 权限），在 `~/.lapwing/backups/config.pre-sqlite.toml.bak` 留存一份迁移前备份，在 SQLite 写入 `providers_migrated = "1"` 标记，并**自动将所有 `[[providers]]`、`active_providers` 与 `api_key` 从 `config.toml` 中清除**。
+> 在全新 `~/.lapwing/gateway.db` 的**首次启动**时，OpenLapwing 会自动将 `config.toml` 中的 `[[providers]]`、`active_providers` 与顶层 `api_key` 迁移至 SQLite（`0600` 权限），在 `~/.lapwing/backups/config.pre-sqlite.toml.bak` 留存一份迁移前备份，在 SQLite 写入 `providers_migrated = "1"` 标记，并**自动将所有 `[[providers]]`、`active_providers` 与 `api_key` 从 `config.toml` 中清除**。
 >
 > **首次启动之后**（`providers_migrated == "1"`），SQLite 即成为渠道与密钥的唯一事实来源（SSOT）。之后再手动往 `config.toml` 里添加或修改 `[[providers]]` / `api_key`，**下次启动时会被直接忽略并清除**！初始化完成后，请始终使用 **方式一（Web 控制台）**、**方式二（`POST /api/config`）** 或 **方式三（加密备份）** 管理渠道。
 
@@ -415,7 +415,7 @@ chmod 600 ~/.lapwing/config.toml
 
 ## 作为后台服务运行
 
-Lapwing 优雅处理 `SIGINT` 与 `SIGTERM`（5 秒内完成关闭 SQLite、停止遥测并自动还原已接管的 Agent 配置）。也可以通过本机接口 `POST http://127.0.0.1:8399/api/gateway/stop` 触发优雅停机。
+OpenLapwing 优雅处理 `SIGINT` 与 `SIGTERM`（5 秒内完成关闭 SQLite、停止遥测并自动还原已接管的 Agent 配置）。也可以通过本机接口 `POST http://127.0.0.1:8399/api/gateway/stop` 触发优雅停机。
 
 ### 方案 A：`systemd` 用户级服务（Linux 推荐）
 
@@ -423,7 +423,7 @@ Lapwing 优雅处理 `SIGINT` 与 `SIGTERM`（5 秒内完成关闭 SQLite、停�
 
 ```ini
 [Unit]
-Description=Lapwing Local Multi-Protocol AI Gateway
+Description=OpenLapwing Local Multi-Protocol AI Gateway
 After=network-online.target
 Wants=network-online.target
 
@@ -463,7 +463,7 @@ journalctl --user -u lapwing -f
 
 ```ini
 [Unit]
-Description=Lapwing Local Multi-Protocol AI Gateway
+Description=OpenLapwing Local Multi-Protocol AI Gateway
 After=network-online.target
 Wants=network-online.target
 
@@ -494,7 +494,7 @@ sudo systemctl enable --now lapwing
 适用于无 `systemd` 的临时远程服务器或容器：
 
 ```bash
-# 在后台 tmux 会话中启动 Lapwing
+# 在后台 tmux 会话中启动 OpenLapwing
 tmux new-session -d -s lapwing '/usr/local/bin/lapwing'
 
 # 连接查看实时日志（按 Ctrl+B 后按 D 退出前台而不终止服务）
@@ -508,5 +508,5 @@ curl -sS -X POST http://127.0.0.1:8399/api/gateway/stop
 
 ## 匿名遥测与隐私保护
 
-Lapwing 包含可选的匿名用量遥测（绝不采集提示词、API 密钥或 Base URL），可通过 `GET http://127.0.0.1:8399/api/telemetry/preview` 实时预览完整上报 JSON（也可使用 `LAPWING_TELEMETRY_DEBUG=1` 干跑调试，或调用 `POST /api/telemetry/reset-id` 重置本地随机 UUIDv4）。
+OpenLapwing 包含可选的匿名用量遥测（绝不采集提示词、API 密钥或 Base URL），可通过 `GET http://127.0.0.1:8399/api/telemetry/preview` 实时预览完整上报 JSON（也可使用 `LAPWING_TELEMETRY_DEBUG=1` 干跑调试，或调用 `POST /api/telemetry/reset-id` 重置本地随机 UUIDv4）。
 如需彻底关闭遥测，请在 `~/.lapwing/config.toml` 中设置 `telemetry_enabled = false`，或设置环境变量 `DO_NOT_TRACK=1` / `LAPWING_TELEMETRY=0`。

@@ -26,7 +26,7 @@ func main() {
 	flag.Parse()
 
 	if *showVer || *showVerLong {
-		fmt.Printf("Lapwing v%s (%s/%s)\n", server.FullVersion(), runtime.GOOS, runtime.GOARCH)
+		fmt.Printf("OpenLapwing v%s (%s/%s)\n", server.FullVersion(), runtime.GOOS, runtime.GOARCH)
 		return
 	}
 

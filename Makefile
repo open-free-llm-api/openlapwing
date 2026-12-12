@@ -21,7 +21,7 @@ endif
 all: build
 
 help:
-	@echo "Lapwing build targets:"
+	@echo "OpenLapwing build targets:"
 	@echo "  make desktop        - Build native desktop app (with embedded frontend) into $(BIN_DIR)/"
 	@echo "  make run-desktop    - Build and run native desktop app (window + system tray)"
 	@echo "  make dev            - Start backend server and run Vite dev server (localhost:5173)"
