@@ -22,8 +22,6 @@ import {
   Zap,
   Loader2,
   SlidersHorizontal,
-  Save,
-  ShieldCheck,
   Search,
   ExternalLink,
   Clock,
@@ -35,7 +33,16 @@ import {
   ArrowUpDown,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import i18n from '../i18n'
+import {
+  ProviderModelSelector,
+  getModelCategoryInfo,
+  isFreeModelId,
+  splitModelNamesInput,
+  type ModelCategoryInfo,
+  type ModelSelectorItem,
+  type ModelBatchToggleMode,
+} from '../components/ProviderModelSelector'
+export { getModelCategoryInfo, type ModelCategoryInfo }
 import {
   GcpIcon,
   AiStudioIcon,
@@ -54,117 +61,6 @@ import { CustomSelect } from '../components/CustomSelect'
 import { Checkbox } from '../components/Checkbox'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatProviderLabel } from '../utils/providerDisplay'
-
-export interface ModelCategoryInfo {
-  type: 'chat' | 'tts' | 'transcribe' | 'image' | 'music' | 'robotics' | 'computer_use' | 'omni' | 'other'
-  label: string
-  badge: string
-  isChat: boolean
-  desc: string
-  badgeStyle: string
-}
-
-export function getModelCategoryInfo(name: string): ModelCategoryInfo {
-  const nl = name.toLowerCase()
-  if (nl.includes('transcribe')) {
-    return {
-      type: 'transcribe',
-      label: i18n.t('providers.cat_transcribe_label'),
-      badge: i18n.t('providers.cat_transcribe_badge'),
-      isChat: false,
-      desc: i18n.t('providers.cat_transcribe_desc'),
-      badgeStyle: 'bg-sky-50 text-label-sky-700 border-sky-200/80',
-    }
-  }
-  if (nl.includes('-tts') || nl.endsWith('-tts') || nl.includes('tts-preview')) {
-    return {
-      type: 'tts',
-      label: i18n.t('providers.cat_tts_label'),
-      badge: i18n.t('providers.cat_tts_badge'),
-      isChat: false,
-      desc: i18n.t('providers.cat_tts_desc'),
-      badgeStyle: 'bg-purple-50 text-label-purple-700 border-purple-200/80',
-    }
-  }
-  if (nl.includes('lyria')) {
-    return {
-      type: 'music',
-      label: i18n.t('providers.cat_music_label'),
-      badge: i18n.t('providers.cat_music_badge'),
-      isChat: false,
-      desc: i18n.t('providers.cat_music_desc'),
-      badgeStyle: 'bg-pink-50 text-label-pink-700 border-pink-200/80',
-    }
-  }
-  if (nl.includes('omni')) {
-    return {
-      type: 'omni',
-      label: i18n.t('providers.cat_omni_label'),
-      badge: i18n.t('providers.cat_omni_badge'),
-      isChat: true,
-      desc: i18n.t('providers.cat_omni_desc'),
-      badgeStyle: 'bg-indigo-50 text-label-indigo-700 border-indigo-200/80',
-    }
-  }
-  if (nl.includes('fable') || nl.includes('claude')) {
-    return {
-      type: 'chat',
-      label: i18n.t('providers.cat_claude_label'),
-      badge: i18n.t('providers.cat_claude_badge'),
-      isChat: true,
-      desc: i18n.t('providers.cat_claude_desc'),
-      badgeStyle: 'bg-amber-50 text-label-amber-700 border-amber-200/80',
-    }
-  }
-  if (nl.includes('image') || nl.includes('banana') || nl.includes('imagen')) {
-    return {
-      type: 'image',
-      label: i18n.t('providers.cat_image_label'),
-      badge: i18n.t('providers.cat_image_badge'),
-      isChat: false,
-      desc: i18n.t('providers.cat_image_desc'),
-      badgeStyle: 'bg-emerald-50 text-label-emerald-700 border-emerald-200/80',
-    }
-  }
-  if (nl.includes('robotics')) {
-    return {
-      type: 'robotics',
-      label: i18n.t('providers.cat_robotics_label'),
-      badge: i18n.t('providers.cat_robotics_badge'),
-      isChat: false,
-      desc: i18n.t('providers.cat_robotics_desc'),
-      badgeStyle: 'bg-amber-50 text-label-amber-700 border-amber-200/80',
-    }
-  }
-  if (nl.includes('computer-use')) {
-    return {
-      type: 'computer_use',
-      label: i18n.t('providers.cat_computer_use_label'),
-      badge: i18n.t('providers.cat_computer_use_badge'),
-      isChat: false,
-      desc: i18n.t('providers.cat_computer_use_desc'),
-      badgeStyle: 'bg-indigo-50 text-label-indigo-700 border-indigo-200/80',
-    }
-  }
-  if (nl.includes('embedding')) {
-    return {
-      type: 'other',
-      label: i18n.t('providers.cat_embedding_label'),
-      badge: 'Embedding',
-      isChat: false,
-      desc: i18n.t('providers.cat_embedding_desc'),
-      badgeStyle: 'bg-slate-100 text-label-slate-700 border-slate-200/80',
-    }
-  }
-  return {
-    type: 'chat',
-    label: i18n.t('providers.cat_chat_label'),
-    badge: 'Chat',
-    isChat: true,
-    desc: i18n.t('providers.cat_chat_desc'),
-    badgeStyle: 'bg-violet-50 text-label-violet-700 border-violet-200/80',
-  }
-}
 
 const normalizeFormProviderType = (rawType?: string): string => {
   const t = (rawType || '').trim().toLowerCase()
@@ -204,6 +100,52 @@ const isLocalNoAuthEndpoint = (rawUrl?: string) => {
   } catch {
     return false
   }
+}
+
+const isHardAuthProbeError = (raw?: string): boolean => {
+  const msg = (raw || '').toLowerCase()
+  return (
+    msg.includes('401') ||
+    msg.includes('unauthorized') ||
+    msg.includes('unauthenticated') ||
+    msg.includes('invalid api key') ||
+    msg.includes('invalid_api_key') ||
+    msg.includes('incorrect api key') ||
+    msg.includes('api key not valid') ||
+    msg.includes('api_key_invalid') ||
+    msg.includes('invalid x-api-key') ||
+    msg.includes('authentication') ||
+    msg.includes('invalid_grant') ||
+    msg.includes('credentials')
+  )
+}
+
+const isAuthProbeError = (raw?: string): boolean => {
+  const msg = (raw || '').toLowerCase()
+  return (
+    isHardAuthProbeError(raw) ||
+    msg.includes('403') ||
+    msg.includes('forbidden') ||
+    msg.includes('permission_denied') ||
+    msg.includes('permission denied')
+  )
+}
+
+const isQuotaOrRateLimitProbeError = (raw?: string): boolean => {
+  const msg = (raw || '').toLowerCase()
+  return (
+    msg.includes('429') ||
+    msg.includes('402') ||
+    msg.includes('rate_limit') ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('freeusagelimiterror') ||
+    msg.includes('usage limit') ||
+    msg.includes('quota') ||
+    msg.includes('insufficient_balance') ||
+    msg.includes('insufficient balance') ||
+    msg.includes('payment required')
+  )
 }
 
 const toFreeLLMPathSlug = (raw: string) =>
@@ -488,6 +430,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
+  const [isInlineEditing, setIsInlineEditing] = useState(false)
+  const inlineEditProviderRef = useRef<string>('')
+  const inlineApiKeyInputRef = useRef<HTMLInputElement | null>(null)
+  const discardActionRef = useRef<'add_modal' | 'inline_edit' | 'close_drawer'>('add_modal')
   const [modalMode, setModalMode] = useState<'add' | 'edit'>('add')
   const [isSaving, setIsSaving] = useState(false)
   const [showKey, setShowKey] = useState(false)
@@ -495,7 +441,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const showToast = useCallback((text: string, type: 'success' | 'error' | 'info' = 'success') => {
-    if (onNotify && !isAddModalOpen) {
+    if (onNotify && !isAddModalOpen && !isInlineEditing) {
       onNotify(text, type)
       return
     }
@@ -507,7 +453,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       setToastMsg(null)
       toastTimerRef.current = null
     }, 3500)
-  }, [onNotify, isAddModalOpen])
+  }, [onNotify, isAddModalOpen, isInlineEditing])
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
@@ -528,8 +474,22 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   const [formCredentialsJSON, setFormCredentialsJSON] = useState('')
   const [formProjectID, setFormProjectID] = useState('')
   const [formLocation, setFormLocation] = useState('')
-  const [formModels, setFormModels] = useState('deepseek-chat, deepseek-reasoner')
+  const [formModels, setFormModels] = useState('')
+  const [formEnabled, setFormEnabled] = useState(true)
   const [isRevealingCreds, setIsRevealingCreds] = useState(false)
+  const [isVerifyingAuth, setIsVerifyingAuth] = useState(false)
+  const [verifiedAuth, setVerifiedAuth] = useState<{ fingerprint: string; kind: 'healthy' | 'quota_limited' } | null>(null)
+  const [saveAuthFailure, setSaveAuthFailure] = useState<{ kind: 'auth' | 'transient'; error: string } | null>(null)
+  const initialEditAuthRef = useRef<{
+    type: string
+    authType: 'api_key' | 'credentials_json'
+    baseUrl: string
+    apiKey: string
+    credentialsJson: string
+    projectId: string
+    location: string
+  } | null>(null)
+  const authVerifyAbortRef = useRef<AbortController | null>(null)
   const [localGcpAdc, setLocalGcpAdc] = useState<{
     found: boolean
     type?: string
@@ -551,30 +511,132 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     cardBatchAbortRef.current = null
     setCardBatchTesting(false)
     setCardBatchProgress(null)
+    setCardModelStatus((prev) => {
+      let changed = false
+      const next = { ...prev }
+      Object.keys(next).forEach((m) => {
+        if (next[m]?.status === 'testing') {
+          changed = true
+          next[m] = { ...next[m], status: 'idle' }
+        }
+      })
+      return changed ? next : prev
+    })
   }, [])
 
   const cancelModalBatchProbe = useCallback(() => {
     modalBatchRunRef.current += 1
     modalBatchAbortRef.current?.abort()
     modalBatchAbortRef.current = null
+    authVerifyAbortRef.current?.abort()
+    authVerifyAbortRef.current = null
     setIsBatchTesting(false)
+    setIsVerifyingAuth(false)
     setModalBatchProgress(null)
+    setModelPills((prev) =>
+      prev.some((p) => p.status === 'testing')
+        ? prev.map((p) => (p.status === 'testing' ? { ...p, status: 'idle' } : p))
+        : prev
+    )
   }, [])
 
+  const currentAuthFingerprint = useMemo(
+    () =>
+      JSON.stringify([
+        formType,
+        formAuthType,
+        formBaseURL.trim(),
+        formApiKey.trim(),
+        formCredentialsJSON.trim(),
+        formProjectID.trim(),
+        formLocation.trim(),
+      ]),
+    [formType, formAuthType, formBaseURL, formApiKey, formCredentialsJSON, formProjectID, formLocation]
+  )
+  const currentVerifiedAuthKind =
+    verifiedAuth && verifiedAuth.fingerprint === currentAuthFingerprint ? verifiedAuth.kind : null
+  const isCurrentAuthVerified = currentVerifiedAuthKind !== null
+
+  const markAuthVerified = useCallback((fingerprint: string, kind: 'healthy' | 'quota_limited') => {
+    setVerifiedAuth((prev) => {
+      if (prev && prev.fingerprint === fingerprint && prev.kind === 'healthy') {
+        return prev
+      }
+      return { fingerprint, kind }
+    })
+    setSaveAuthFailure(null)
+  }, [])
+
+  const isFormActive = isAddModalOpen || isInlineEditing
+  const prevAuthFingerprintRef = useRef<string>('')
+  useEffect(() => {
+    setSaveAuthFailure(null)
+    if (!isFormActive) {
+      prevAuthFingerprintRef.current = ''
+      return
+    }
+    if (prevAuthFingerprintRef.current && prevAuthFingerprintRef.current !== currentAuthFingerprint) {
+      setVerifiedAuth((prev) => (prev && prev.fingerprint === currentAuthFingerprint ? prev : null))
+      if (isAddModalOpen) {
+        setModelPills((prev) =>
+          prev.some((p) => p.status !== 'idle' || p.probedInSession || p.error || p.latency !== undefined)
+            ? prev.map((p) => ({
+                ...p,
+                status: 'idle',
+                latency: undefined,
+                error: undefined,
+                probedInSession: false,
+                probedAuthFingerprint: undefined,
+              }))
+            : prev
+        )
+        setModalBatchProgress(null)
+        setModalSelectorResetNonce((n) => n + 1)
+      }
+    }
+    prevAuthFingerprintRef.current = currentAuthFingerprint
+  }, [isFormActive, isAddModalOpen, currentAuthFingerprint])
+
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [focusApiKeyOnEdit, setFocusApiKeyOnEdit] = useState(false)
   const [newModelInput, setNewModelInput] = useState('')
   const draftValues = JSON.stringify([formName, formLabel, formType, formAuthType, formBaseURL,
-    formApiKey, formCredentialsJSON, formProjectID, formLocation, formModels, newModelInput])
+    formApiKey, formCredentialsJSON, formProjectID, formLocation, formModels, newModelInput, formEnabled])
   const originalDraft = useRef('')
   React.useLayoutEffect(() => {
-    if (!isAddModalOpen) { originalDraft.current = ''; return }
+    if (!isFormActive) { originalDraft.current = ''; return }
     if (!originalDraft.current) originalDraft.current = draftValues
-  }, [isAddModalOpen, draftValues])
+  }, [isFormActive, draftValues])
+
+  useEffect(() => {
+    if (!isInlineEditing || !focusApiKeyOnEdit) return
+    const raf = requestAnimationFrame(() => {
+      inlineApiKeyInputRef.current?.focus()
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [isInlineEditing, focusApiKeyOnEdit, selectedId])
+
+  const closeInlineEdit = useCallback(() => {
+    secretFetchSeqRef.current++
+    inlineEditProviderRef.current = ''
+    setConfirmDiscard(false)
+    setFocusApiKeyOnEdit(false)
+    setSaveAuthFailure(null)
+    setVerifiedAuth(null)
+    initialEditAuthRef.current = null
+    cancelModalBatchProbe()
+    setIsInlineEditing(false)
+  }, [cancelModalBatchProbe])
 
   const closeAddModal = useCallback(() => {
     secretFetchSeqRef.current++
     setConfirmDiscard(false)
+    setFocusApiKeyOnEdit(false)
+    setSaveAuthFailure(null)
+    setVerifiedAuth(null)
+    initialEditAuthRef.current = null
     cancelModalBatchProbe()
+    setModalSelectorResetNonce((n) => n + 1)
     setIsAddModalOpen(false)
   }, [cancelModalBatchProbe])
 
@@ -587,22 +649,122 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
   interface ModelPill {
     name: string
-    status: 'idle' | 'testing' | 'success' | 'error'
+    status: 'idle' | 'testing' | 'success' | 'error' | 'skipped'
     latency?: number
     error?: string
+    selected?: boolean
+    probedInSession?: boolean
+    probedAuthFingerprint?: string
   }
 
-  const [modelPills, setModelPills] = useState<ModelPill[]>([
-    { name: 'deepseek-chat', status: 'idle' },
-    { name: 'deepseek-reasoner', status: 'idle' }
-  ])
+  const isPillSelected = (p: ModelPill): boolean => p.selected !== false
+
+  const [modelPills, setModelPills] = useState<ModelPill[]>([])
+  const [modalSelectorResetNonce, setModalSelectorResetNonce] = useState(0)
   const [modelViewMode, setModelViewMode] = useState<'pills' | 'text'>('pills')
   const [isBatchTesting, setIsBatchTesting] = useState(false)
 
+  const selectedModelPills = useMemo(() => modelPills.filter(isPillSelected), [modelPills])
+  const selectedTestedAllUnavailable = useMemo(() => {
+    if (modelViewMode !== 'pills' || newModelInput.trim() || selectedModelPills.length === 0) return false
+    const tested = selectedModelPills.filter((p) => p.status === 'success' || p.status === 'error')
+    if (tested.length > 0 && tested.every((p) => p.status === 'error')) {
+      return !selectedModelPills.some((p) => p.status === 'success')
+    }
+    const chatPills = selectedModelPills.filter((p) => getModelCategoryInfo(p.name).isChat)
+    if (chatPills.length > 0 && chatPills.every((p) => p.status === 'error')) {
+      return true
+    }
+    return false
+  }, [modelViewMode, newModelInput, selectedModelPills])
+  const canEnableProvider = !selectedTestedAllUnavailable
+  const effectiveFormEnabled = canEnableProvider && formEnabled
+
+  const modalSelectorItems: ModelSelectorItem[] = useMemo(
+    () =>
+      modelPills.map((p) => ({
+        name: p.name,
+        status: p.status,
+        enabled: isPillSelected(p),
+        latency: p.latency,
+        error: p.error,
+      })),
+    [modelPills]
+  )
+
+  const updateModalSelection = (nextPills: ModelPill[]) => {
+    setModelPills(nextPills)
+    setModalBatchProgress(null)
+    setFormModels(nextPills.filter(isPillSelected).map((p) => p.name).join(', '))
+  }
+
+  const handleTogglePillSelected = (name: string) => {
+    if (isBatchTesting) return
+    const next = modelPills.map((p) =>
+      p.name === name ? { ...p, selected: !isPillSelected(p) } : p
+    )
+    updateModalSelection(next)
+  }
+
+  const handleModalBatchToggle = (mode: ModelBatchToggleMode, visibleModelNames: string[]) => {
+    if (isBatchTesting || modelPills.length === 0) return
+    const visibleSet = new Set(visibleModelNames)
+    const next = modelPills.map((p) => {
+      let nextSelected = isPillSelected(p)
+      if (mode === 'only_filtered') {
+        nextSelected = visibleSet.has(p.name)
+      } else if (mode === 'only_free') {
+        nextSelected = isFreeModelId(p.name)
+      } else if (mode === 'only_paid') {
+        nextSelected = !isFreeModelId(p.name)
+      } else if (mode === 'enable_filtered') {
+        if (visibleSet.has(p.name)) nextSelected = true
+      } else if (mode === 'disable_filtered') {
+        if (visibleSet.has(p.name)) nextSelected = false
+      } else if (mode === 'enable_all') {
+        nextSelected = true
+      } else if (mode === 'disable_all') {
+        nextSelected = false
+      }
+      return nextSelected !== isPillSelected(p) ? { ...p, selected: nextSelected } : p
+    })
+    updateModalSelection(next)
+  }
+
+  const handleDisableFailedModalPills = () => {
+    if (isBatchTesting) return
+    const next = modelPills.map((p) => (p.status === 'error' ? { ...p, selected: false } : p))
+    updateModalSelection(next)
+  }
+
+  const handleRemoveModalPill = (name: string) => {
+    if (isBatchTesting) return
+    if (modelPills.length <= 1) {
+      showToast(t('providers.toast_keep_at_least_one_model'), 'info')
+      return
+    }
+    const next = modelPills.filter((p) => p.name !== name)
+    updateModalSelection(next)
+  }
+
   const requestCloseEditor = () => {
-    if (isSaving || isBatchTesting) return
-    if (draftValues !== originalDraft.current) setConfirmDiscard(true)
-    else closeAddModal()
+    if (isSaving || isBatchTesting || isVerifyingAuth) return
+    if (draftValues !== originalDraft.current) {
+      discardActionRef.current = 'add_modal'
+      setConfirmDiscard(true)
+    } else {
+      closeAddModal()
+    }
+  }
+
+  const requestCloseInlineEdit = () => {
+    if (isSaving || isVerifyingAuth) return
+    if (isInlineEditing && draftValues !== originalDraft.current) {
+      discardActionRef.current = 'inline_edit'
+      setConfirmDiscard(true)
+    } else {
+      closeInlineEdit()
+    }
   }
   const [rawConfig, setRawConfig] = useState<GatewayConfig | null>(null)
   const [liveProviderHealth, setLiveProviderHealth] = useState<Record<string, ProviderHealth>>({})
@@ -622,7 +784,6 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       }
     >
   >({})
-  const [modelCategoryFilter, setModelCategoryFilter] = useState<'all' | 'chat' | 'special'>('all')
   const [sourceFilter, setSourceFilter] = useState<'all' | 'local' | 'cloud'>('all')
   const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'available' | 'unavailable'>('all')
   const [sortMode, setSortMode] = useState<'name' | 'priority'>('name')
@@ -641,14 +802,16 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     })
   }, [])
   const bulkAbortRef = useRef(false)
-  const [cardStatusFilter, setCardStatusFilter] = useState<'all' | 'available' | 'unavailable'>('available')
-  const [cardSearchKeyword, setCardSearchKeyword] = useState('')
   const [cardBatchTesting, setCardBatchTesting] = useState(false)
   const cardFetchSequence = useRef(0)
   const cardFetchedExtraModelsRef = useRef<{ provider: string; models: string[] }>({ provider: '', models: [] })
+  const cardRemovedModelsRef = useRef<{ provider: string; models: Set<string> }>({ provider: '', models: new Set() })
+  const cardHydratedProviderRef = useRef<string>('')
+  const [cardNewModelInput, setCardNewModelInput] = useState('')
   const [cardFetching, setCardFetching] = useState(false)
   const [cardSaving, setCardSaving] = useState(false)
-  batchBusyRef.current = cardBatchTesting || bulkTesting || isBatchTesting
+  const [cardHasUnsavedChanges, setCardHasUnsavedChanges] = useState(false)
+  batchBusyRef.current = cardBatchTesting || bulkTesting || isBatchTesting || isVerifyingAuth
   const [cardBatchProgress, setCardBatchProgress] = useState<{
     total: number
     completed: number
@@ -662,49 +825,33 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     unavailable: number
   } | null>(null)
 
-  const cardModelData = useMemo(() => {
-    const all = Object.keys(cardModelStatus)
-    const chat = all.filter((m) => getModelCategoryInfo(m).isChat)
-    const special = all.filter((m) => !getModelCategoryInfo(m).isChat)
+  const cardSelectorItems: ModelSelectorItem[] = useMemo(
+    () =>
+      Object.entries(cardModelStatus).map(([name, item]) => ({
+        name,
+        status: item.status,
+        enabled: item.enabled,
+        latency: item.latency,
+        error: item.error,
+      })),
+    [cardModelStatus]
+  )
 
-    const isAvailableModel = (item?: { status: string; enabled: boolean }) =>
-      item ? item.enabled && item.status !== 'error' : true
-
-    const available = all.filter((m) => isAvailableModel(cardModelStatus[m]))
-
-    const unavailable = all.filter((m) => !isAvailableModel(cardModelStatus[m]))
-
-    const filtered = all.filter((m) => {
-      if (modelCategoryFilter === 'chat' && !getModelCategoryInfo(m).isChat) return false
-      if (modelCategoryFilter === 'special' && getModelCategoryInfo(m).isChat) return false
-
-      const item = cardModelStatus[m]
-      if (cardStatusFilter === 'available') {
-        if (!isAvailableModel(item)) return false
-      } else if (cardStatusFilter === 'unavailable') {
-        if (isAvailableModel(item)) return false
-      }
-
-      if (cardSearchKeyword.trim()) {
-        const kw = cardSearchKeyword.trim().toLowerCase()
-        if (!m.toLowerCase().includes(kw)) return false
-      }
-
-      return true
-    })
-
-    return { all, chat, special, available, unavailable, filtered }
-  }, [cardModelStatus, modelCategoryFilter, cardStatusFilter, cardSearchKeyword])
-
-  // Abort stale batch probe and reset status filter on provider change; keep filter on config-only updates.
+  // Abort stale batch probe and reset provider-scoped refs on provider change.
   useEffect(() => {
     cancelCardBatchProbe()
-    setCardStatusFilter('available')
+    if (inlineEditProviderRef.current !== selectedId) {
+      closeInlineEdit()
+    }
+    setCardHasUnsavedChanges(false)
+    setCardNewModelInput('')
     cardFetchSequence.current++
     cardFetchedExtraModelsRef.current = { provider: '', models: [] }
+    cardRemovedModelsRef.current = { provider: selectedId, models: new Set() }
     cardDirtyEnabledRef.current = { provider: selectedId, overrides: {} }
+    cardHydratedProviderRef.current = ''
     setCardFetching(false)
-  }, [selectedId, cancelCardBatchProbe])
+  }, [selectedId, cancelCardBatchProbe, closeInlineEdit])
 
   useEffect(() => {
     if (rawConfig && selectedId && (!rawConfig.providers || !rawConfig.providers.some((item) => item.name === selectedId))) {
@@ -718,38 +865,71 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         cardFetchedExtraModelsRef.current.provider === prov.name
           ? cardFetchedExtraModelsRef.current.models
           : []
+      const removedModels =
+        cardRemovedModelsRef.current.provider === prov.name
+          ? cardRemovedModelsRef.current.models
+          : new Set<string>()
       const dirtyOverrides =
         cardDirtyEnabledRef.current.provider === prov.name
           ? cardDirtyEnabledRef.current.overrides
           : {}
-      const mergedList = Array.from(new Set([...prov.models, ...extraModels]))
-      const next: Record<
-        string,
-        {
-          status: 'idle' | 'testing' | 'success' | 'error' | 'skipped'
-          latency?: number
-          error?: string
-          enabled: boolean
-        }
-      > = {}
-      mergedList.forEach((m) => {
-        const saved = prov.model_status?.[m]
-        const hasDirty = Object.prototype.hasOwnProperty.call(dirtyOverrides, m)
-        next[m] = {
-          status: saved
-            ? !saved.available
-              ? 'error'
-              : (saved.latency_ms && saved.latency_ms > 0) || (saved.updated_at && saved.updated_at > 0)
+      const mergedList = Array.from(new Set([...prov.models, ...extraModels])).filter(
+        (m) => !removedModels.has(m)
+      )
+      const isSameProviderRefresh = cardHydratedProviderRef.current === prov.name
+      cardHydratedProviderRef.current = prov.name
+      setCardModelStatus((prev) => {
+        const next: Record<
+          string,
+          {
+            status: 'idle' | 'testing' | 'success' | 'error' | 'skipped'
+            latency?: number
+            error?: string
+            enabled: boolean
+          }
+        > = {}
+        mergedList.forEach((m) => {
+          const saved = prov.model_status?.[m]
+          const prevItem = isSameProviderRefresh ? prev[m] : undefined
+          const hasDirty = Object.prototype.hasOwnProperty.call(dirtyOverrides, m)
+          const isLegacyDisabled = Boolean(saved && !saved.available && !saved.error && !saved.disabled)
+          const isCloudDeprecated = Boolean(saved && !saved.available && saved.error?.startsWith('cloud_deprecated:'))
+          let restoredStatus: 'idle' | 'testing' | 'success' | 'error' | 'skipped' = saved
+            ? saved.available
+              ? (saved.latency_ms && saved.latency_ms > 0) || (saved.updated_at && saved.updated_at > 0)
                 ? 'success'
                 : 'idle'
-            : 'idle',
-          latency: saved?.latency_ms,
-          error: saved?.error,
-          enabled: hasDirty ? dirtyOverrides[m] : saved !== undefined ? saved.available : true,
-        }
+              : saved.error
+                ? 'error'
+                : 'idle'
+            : 'idle'
+          let restoredError = saved?.error
+          if (prevItem?.status === 'testing') {
+            restoredStatus = 'testing'
+            restoredError = prevItem.error
+          } else if (prevItem?.status === 'skipped' && restoredStatus === 'idle') {
+            restoredStatus = 'skipped'
+            restoredError = prevItem.error
+          } else if (prevItem?.status === 'error' && !saved) {
+            restoredStatus = 'error'
+            restoredError = prevItem.error
+          }
+          const restoredEnabled = hasDirty
+            ? dirtyOverrides[m]
+            : saved !== undefined
+              ? !saved.disabled && !isLegacyDisabled && !isCloudDeprecated
+              : true
+          next[m] = {
+            status: restoredStatus,
+            latency: saved?.latency_ms,
+            error: restoredError,
+            enabled: restoredEnabled,
+          }
+        })
+        return next
       })
-      setCardModelStatus(next)
     } else {
+      cardHydratedProviderRef.current = ''
       setCardModelStatus({})
     }
   }, [selectedId, rawConfig])
@@ -831,23 +1011,27 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
   const hasZeroAvailableModelsAfterTest = (
     models: string[],
-    modelStatus?: Record<string, { available: boolean }>
+    modelStatus?: Record<string, { available: boolean; disabled?: boolean }>
   ): boolean => {
     if (!models.length || !modelStatus || Object.keys(modelStatus).length === 0) return false
-    let totalChat = 0
-    let testedChat = 0
-    let testedAll = 0
+    let enabledTotal = 0
+    let enabledChat = 0
+    let testedEnabledChat = 0
+    let testedEnabledAll = 0
     for (const m of models) {
       const st = modelStatus[m]
-      if (st && st.available) return false
-      if (st) testedAll++
+      if (st && st.available && !st.disabled) return false
+      if (st && st.disabled) continue
+      enabledTotal++
+      if (st) testedEnabledAll++
       if (getModelCategoryInfo(m).isChat) {
-        totalChat++
+        enabledChat++
         if (!st) return false
-        testedChat++
+        testedEnabledChat++
       }
     }
-    return totalChat > 0 ? testedChat === totalChat : testedAll === models.length
+    if (enabledTotal === 0) return true
+    return enabledChat > 0 ? testedEnabledChat === enabledChat : testedEnabledAll === enabledTotal
   }
 
   const applyLocalModelProbeStatus = useCallback(
@@ -866,6 +1050,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     const prov = rawConfig?.providers?.find((p) => p.name === selectedId) || rawConfig?.providers?.[0]
     if (!prov) return
     const targetProviderName = prov.name
+    const isModelEnabled = cardModelStatus[modelName]?.enabled !== false
 
     const cat = getModelCategoryInfo(modelName)
     if (!cat.isChat) {
@@ -904,16 +1089,13 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         persist: true,
       })
       if (res.status !== 'skipped') {
-        if (cardDirtyEnabledRef.current.provider === targetProviderName) {
-          delete cardDirtyEnabledRef.current.overrides[modelName]
-        }
         applyLocalModelProbeStatus(targetProviderName, modelName, {
           available: res.status === 'healthy',
           latencyMs: res.latency_ms,
           error: res.error,
           updatedAt: res.updated_at,
         })
-        if (res.status === 'healthy') {
+        if (res.status === 'healthy' && isModelEnabled) {
           setConnectionTests((prev) =>
             prev[targetProviderName]?.ok === false ? { ...prev, [targetProviderName]: { busy: false, message: '' } } : prev
           )
@@ -940,7 +1122,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           status: res.status === 'healthy' ? 'success' : res.status === 'skipped' ? 'skipped' : 'error',
           latency: res.latency_ms,
           error: res.error,
-          enabled: res.status === 'healthy' ? true : res.status === 'skipped' ? (prev[modelName]?.enabled ?? true) : false,
+          enabled: prev[modelName]?.enabled ?? true,
         },
       }))
     } catch (err: any) {
@@ -956,23 +1138,16 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     }
   }
 
-  const handleCardBatchTestAll = async () => {
+  const handleCardBatchTestAll = async (targetModels: string[]) => {
     const prov = rawConfig?.providers?.find((p) => p.name === selectedId) || rawConfig?.providers?.[0]
     if (!prov) return
     const allModels = Object.keys(cardModelStatus)
-    if (allModels.length === 0) return
-
-    cardBatchAbortRef.current?.abort()
-    const runId = ++cardBatchRunRef.current
-    const controller = new AbortController()
-    cardBatchAbortRef.current = controller
-
-    setCardBatchTesting(true)
+    if (targetModels.length === 0) return
 
     const chatModels: string[] = []
     const specialModels: string[] = []
 
-    allModels.forEach((m) => {
+    targetModels.forEach((m) => {
       const cat = getModelCategoryInfo(m)
       if (cat.isChat) {
         chatModels.push(m)
@@ -980,6 +1155,24 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         specialModels.push(m)
       }
     })
+    if (chatModels.length === 0) return
+
+    const enabledChatSet = new Set(
+      allModels.filter((m) => getModelCategoryInfo(m).isChat && cardModelStatus[m]?.enabled !== false)
+    )
+    const initialEnabledMap: Record<string, boolean> = {}
+    allModels.forEach((m) => {
+      initialEnabledMap[m] = cardModelStatus[m]?.enabled !== false
+    })
+    const probedEnabledChatCount = chatModels.filter((m) => enabledChatSet.has(m)).length
+    const isPartialProbe = enabledChatSet.size === 0 || probedEnabledChatCount < enabledChatSet.size
+
+    cardBatchAbortRef.current?.abort()
+    const runId = ++cardBatchRunRef.current
+    const controller = new AbortController()
+    cardBatchAbortRef.current = controller
+
+    setCardBatchTesting(true)
 
     setCardBatchProgress({
       total: chatModels.length,
@@ -1009,7 +1202,11 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     let testedCount = 0
     let availableCount = 0
     let unavailableCount = 0
+    let enabledAvailableCount = 0
+    let enabledAvailableMinLatency = 0
+    let lastEnabledError = ''
     const batchUpdates: Record<string, { available: boolean; latencyMs?: number; error?: string; updatedAt?: number }> = {}
+    const probedOutcomes: Record<string, 'healthy' | 'error'> = {}
 
     const isVertex = isVertexProviderType(prov.type)
     for (let i = 0; i < chatModels.length; i++) {
@@ -1025,6 +1222,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         }
       }
       const m = chatModels[i]
+      const isEnabledModel = enabledChatSet.has(m)
       let probeOutcome: 'healthy' | 'error' | 'skipped' = 'error'
       try {
         const res = await api.testModel(
@@ -1056,13 +1254,21 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           return
         }
         probeOutcome = res.status
+        if (probeOutcome === 'healthy' && isEnabledModel) {
+          enabledAvailableCount++
+          if (res.latency_ms && (enabledAvailableMinLatency === 0 || res.latency_ms < enabledAvailableMinLatency)) {
+            enabledAvailableMinLatency = res.latency_ms
+          }
+        } else if (probeOutcome === 'error' && isEnabledModel && res.error) {
+          lastEnabledError = res.error
+        }
         setCardModelStatus((prev) => ({
           ...prev,
           [m]: {
             status: res.status === 'healthy' ? 'success' : res.status === 'skipped' ? 'skipped' : 'error',
             latency: res.latency_ms,
             error: res.error,
-            enabled: res.status === 'healthy' ? true : res.status === 'skipped' ? (prev[m]?.enabled ?? true) : false,
+            enabled: prev[m]?.enabled ?? true,
           },
         }))
       } catch (err: any) {
@@ -1071,12 +1277,16 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           return
         }
         probeOutcome = 'error'
+        const errMsg = err.message || String(err)
+        if (isEnabledModel) {
+          lastEnabledError = errMsg
+        }
         setCardModelStatus((prev) => ({
           ...prev,
           [m]: {
+            ...(prev[m] || { enabled: true }),
             status: 'error',
-            error: err.message || String(err),
-            enabled: false,
+            error: errMsg,
           },
         }))
       }
@@ -1088,9 +1298,11 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       if (probeOutcome === 'healthy') {
         testedCount++
         availableCount++
+        probedOutcomes[m] = 'healthy'
       } else if (probeOutcome === 'error') {
         testedCount++
         unavailableCount++
+        probedOutcomes[m] = 'error'
       }
       setCardBatchProgress({
         total: chatModels.length,
@@ -1105,16 +1317,64 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     }
     cardBatchAbortRef.current = null
     setCardBatchTesting(false)
+    setCardBatchProgress(null)
+    let selectionChanged = false
+    const probedEntries = Object.entries(probedOutcomes)
+    if (availableCount > 0 && probedEntries.length > 0) {
+      if (cardDirtyEnabledRef.current.provider !== prov.name) {
+        cardDirtyEnabledRef.current = { provider: prov.name, overrides: {} }
+      }
+      probedEntries.forEach(([mName, outcome]) => {
+        const nextEnabled = outcome === 'healthy'
+        if (initialEnabledMap[mName] !== nextEnabled) {
+          selectionChanged = true
+          cardDirtyEnabledRef.current.overrides[mName] = nextEnabled
+        }
+      })
+      if (selectionChanged) {
+        setCardModelStatus((prev) => {
+          const next = { ...prev }
+          probedEntries.forEach(([mName, outcome]) => {
+            const cur = next[mName]
+            if (!cur) return
+            const nextEnabled = outcome === 'healthy'
+            if (cur.enabled !== nextEnabled) {
+              next[mName] = { ...cur, enabled: nextEnabled }
+            }
+          })
+          return next
+        })
+        setCardHasUnsavedChanges(true)
+      }
+    }
     applyLocalModelProbeStatuses(prov.name, batchUpdates)
     let autoDisabled = false
-    if (availableCount > 0) {
+    if (enabledAvailableCount > 0) {
       setConnectionTests((prev) =>
         prev[prov.name]?.ok === false ? { ...prev, [prov.name]: { busy: false, message: '' } } : prev
       )
+      setLiveProviderHealth((prev) => ({
+        ...prev,
+        [prov.name]: {
+          ...(prev[prov.name] || { name: prov.name, type: prov.type, active: true, success_rate: 100 }),
+          status: 'healthy',
+          last_error: '',
+          last_latency_ms: enabledAvailableMinLatency || prev[prov.name]?.last_latency_ms || 0,
+        },
+      }))
       clearRowTestResult(prov.name)
-    } else if (testedCount > 0) {
+    } else if (availableCount === 0 && probedEnabledChatCount > 0 && !isPartialProbe) {
+      setLiveProviderHealth((prev) => ({
+        ...prev,
+        [prov.name]: {
+          ...(prev[prov.name] || { name: prov.name, type: prov.type, active: false, success_rate: 0 }),
+          status: 'degraded',
+          last_error: lastEnabledError || prev[prov.name]?.last_error || '',
+        },
+      }))
       autoDisabled = await disableProviderOnServer(prov.name)
     }
+    void onConfigSaved?.()
     if (autoDisabled) {
       showToast(
         t('providers.toast_batch_done_disabled', {
@@ -1122,6 +1382,18 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           total: testedCount,
         }),
         'error'
+      )
+    } else if (selectionChanged) {
+      showToast(
+        unavailableCount > 0
+          ? t('providers.toast_batch_done_auto_select_save', {
+              avail: availableCount,
+              unavail: unavailableCount,
+            })
+          : t('providers.toast_batch_done_auto_selected_only_save', {
+              avail: availableCount,
+            }),
+        'success'
       )
     } else {
       showToast(
@@ -1149,8 +1421,18 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       })
       if (sequence !== cardFetchSequence.current || selectedIdRef.current !== prov.name) return
       if (res && res.models && res.models.length > 0) {
-        const mergedModels = Array.from(new Set([...prov.models, ...res.models]))
+        const existingExtras =
+          cardFetchedExtraModelsRef.current.provider === prov.name
+            ? cardFetchedExtraModelsRef.current.models
+            : []
+        const mergedModels = Array.from(new Set([...prov.models, ...existingExtras, ...res.models]))
         cardFetchedExtraModelsRef.current = { provider: prov.name, models: mergedModels }
+        if (cardRemovedModelsRef.current.provider === prov.name) {
+          res.models.forEach((m) => cardRemovedModelsRef.current.models.delete(m))
+        }
+        if (mergedModels.length > prov.models.length) {
+          setCardHasUnsavedChanges(true)
+        }
         setCardModelStatus((prev) => {
           const next = { ...prev }
           mergedModels.forEach((m) => {
@@ -1172,6 +1454,68 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     }
   }
 
+  const handleCardAddModels = () => {
+    const prov = rawConfig?.providers?.find((p) => p.name === selectedId) || rawConfig?.providers?.[0]
+    if (!prov || cardBatchTesting) return
+    const names = splitModelNamesInput(cardNewModelInput)
+    if (names.length === 0) return
+
+    const existingExtras =
+      cardFetchedExtraModelsRef.current.provider === prov.name
+        ? cardFetchedExtraModelsRef.current.models
+        : []
+    cardFetchedExtraModelsRef.current = {
+      provider: prov.name,
+      models: Array.from(new Set([...existingExtras, ...names])),
+    }
+    if (cardRemovedModelsRef.current.provider === prov.name) {
+      names.forEach((m) => cardRemovedModelsRef.current.models.delete(m))
+    }
+    if (cardDirtyEnabledRef.current.provider !== prov.name) {
+      cardDirtyEnabledRef.current = { provider: prov.name, overrides: {} }
+    }
+    names.forEach((m) => {
+      cardDirtyEnabledRef.current.overrides[m] = true
+    })
+
+    setCardModelStatus((prev) => {
+      const next = { ...prev }
+      names.forEach((m) => {
+        next[m] = prev[m] ? { ...prev[m], enabled: true } : { status: 'idle', enabled: true }
+      })
+      return next
+    })
+    setCardHasUnsavedChanges(true)
+    setCardNewModelInput('')
+  }
+
+  const handleCardRemoveModel = (modelName: string) => {
+    const prov = rawConfig?.providers?.find((p) => p.name === selectedId) || rawConfig?.providers?.[0]
+    if (!prov || cardBatchTesting) return
+    if (Object.keys(cardModelStatus).length <= 1) {
+      showToast(t('providers.toast_keep_at_least_one_model'), 'info')
+      return
+    }
+    if (cardRemovedModelsRef.current.provider !== prov.name) {
+      cardRemovedModelsRef.current = { provider: prov.name, models: new Set() }
+    }
+    cardRemovedModelsRef.current.models.add(modelName)
+    if (cardFetchedExtraModelsRef.current.provider === prov.name) {
+      cardFetchedExtraModelsRef.current.models = cardFetchedExtraModelsRef.current.models.filter(
+        (m) => m !== modelName
+      )
+    }
+    if (cardDirtyEnabledRef.current.provider === prov.name) {
+      delete cardDirtyEnabledRef.current.overrides[modelName]
+    }
+    setCardModelStatus((prev) => {
+      const next = { ...prev }
+      delete next[modelName]
+      return next
+    })
+    setCardHasUnsavedChanges(true)
+  }
+
   const handleCardSaveStatus = async () => {
     if (cardBatchTesting) {
       showToast(t('providers.toast_wait_card_batch'), 'info')
@@ -1181,29 +1525,50 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     if (!prov) return
     setCardSaving(true)
     try {
-      const modelKeys = Object.keys(cardModelStatus)
+      const pendingNewModels = splitModelNamesInput(cardNewModelInput)
+      const modelKeys = Array.from(new Set([...Object.keys(cardModelStatus), ...pendingNewModels]))
       const modelsToSave = modelKeys.length > 0 ? modelKeys : prov.models
       const statusMap: Record<string, any> = {}
+      const nowTs = Math.floor(Date.now() / 1000)
       modelsToSave.forEach((m) => {
         const item = cardModelStatus[m]
         const prevSaved = prov.model_status?.[m]
         if (item && !item.enabled) {
+          const wasHealthy =
+            item.status === 'success' ||
+            (item.status !== 'error' && Boolean(prevSaved?.available))
+          const hasRealProbeTs =
+            item.status === 'success' ||
+            item.status === 'error' ||
+            Boolean(prevSaved && (prevSaved.available || prevSaved.error || (prevSaved.latency_ms ?? 0) > 0))
           statusMap[m] = {
-            available: false,
-            latency_ms: item.latency,
-            error: item.error,
-            updated_at: Math.floor(Date.now() / 1000),
+            available: wasHealthy,
+            disabled: true,
+            latency_ms: item.latency ?? prevSaved?.latency_ms,
+            error: wasHealthy ? undefined : (item.error ?? prevSaved?.error),
+            updated_at: hasRealProbeTs ? (prevSaved?.updated_at || nowTs) : undefined,
           }
         } else if (item && item.status === 'success') {
           statusMap[m] = {
             available: true,
             latency_ms: item.latency,
-            updated_at: prevSaved?.updated_at || Math.floor(Date.now() / 1000),
+            updated_at: prevSaved?.updated_at || nowTs,
+          }
+        } else if (item && item.status === 'error') {
+          statusMap[m] = {
+            available: false,
+            latency_ms: item.latency ?? prevSaved?.latency_ms,
+            error: item.error || prevSaved?.error || 'probe failed',
+            updated_at: prevSaved?.updated_at || nowTs,
           }
         } else if (prevSaved && prevSaved.available) {
-          statusMap[m] = prevSaved
+          statusMap[m] = {
+            available: true,
+            latency_ms: prevSaved.latency_ms,
+            updated_at: prevSaved.updated_at || nowTs,
+          }
         }
-        // Leave untested (idle) models absent from model_status so they are not
+        // Leave untested (idle) enabled models absent from model_status so they are not
         // falsely marked verified and admitted into the auto pool without probing.
       })
       const saveRes = await api.saveProviderModelsStatus({
@@ -1212,7 +1577,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         model_status: statusMap,
       })
       cardFetchedExtraModelsRef.current = { provider: '', models: [] }
+      cardRemovedModelsRef.current = { provider: prov.name, models: new Set() }
       cardDirtyEnabledRef.current = { provider: prov.name, overrides: {} }
+      setCardNewModelInput('')
+      setCardHasUnsavedChanges(false)
       clearRowTestResult(prov.name)
       await loadConfigData(true)
       showToast(
@@ -1246,6 +1614,67 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         },
       }
     })
+    setCardHasUnsavedChanges(true)
+  }
+
+  const handleCardBatchToggle = (mode: ModelBatchToggleMode, visibleModelNames: string[]) => {
+    if (cardBatchTesting) return
+    const allModels = Object.keys(cardModelStatus)
+    if (allModels.length === 0) return
+    const filteredSet = new Set(visibleModelNames)
+    const freeCount = allModels.filter((m) => isFreeModelId(m)).length
+    const paidCount = allModels.length - freeCount
+
+    setCardModelStatus((prev) => {
+      const next = { ...prev }
+      if (selectedIdRef.current && cardDirtyEnabledRef.current.provider !== selectedIdRef.current) {
+        cardDirtyEnabledRef.current = { provider: selectedIdRef.current, overrides: {} }
+      }
+      allModels.forEach((m) => {
+        const cur = prev[m] || { status: 'idle' as const, enabled: true }
+        let nextEnabled = cur.enabled
+        if (mode === 'only_filtered') {
+          nextEnabled = filteredSet.has(m)
+        } else if (mode === 'only_free') {
+          nextEnabled = isFreeModelId(m)
+        } else if (mode === 'only_paid') {
+          nextEnabled = !isFreeModelId(m)
+        } else if (mode === 'enable_filtered') {
+          if (filteredSet.has(m)) nextEnabled = true
+        } else if (mode === 'disable_filtered') {
+          if (filteredSet.has(m)) nextEnabled = false
+        } else if (mode === 'enable_all') {
+          nextEnabled = true
+        } else if (mode === 'disable_all') {
+          nextEnabled = false
+        }
+        if (nextEnabled !== cur.enabled) {
+          next[m] = { ...cur, enabled: nextEnabled }
+          if (selectedIdRef.current) {
+            cardDirtyEnabledRef.current.overrides[m] = nextEnabled
+          }
+        }
+      })
+      return next
+    })
+
+    setCardHasUnsavedChanges(true)
+
+    if (mode === 'only_filtered') {
+      showToast(t('providers.toast_batch_only_enabled', { count: visibleModelNames.length }), 'success')
+    } else if (mode === 'only_free') {
+      showToast(t('providers.toast_batch_only_enabled', { count: freeCount }), 'success')
+    } else if (mode === 'only_paid') {
+      showToast(t('providers.toast_batch_only_enabled', { count: paidCount }), 'success')
+    } else if (mode === 'enable_filtered') {
+      showToast(t('providers.toast_batch_enabled_count', { count: visibleModelNames.length }), 'success')
+    } else if (mode === 'disable_filtered') {
+      showToast(t('providers.toast_batch_disabled_count', { count: visibleModelNames.length }), 'info')
+    } else if (mode === 'enable_all') {
+      showToast(t('providers.toast_batch_enabled_count', { count: allModels.length }), 'success')
+    } else if (mode === 'disable_all') {
+      showToast(t('providers.toast_batch_disabled_count', { count: allModels.length }), 'info')
+    }
   }
 
   const handleCardDisableAllFailed = () => {
@@ -1264,6 +1693,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       })
       return next
     })
+    setCardHasUnsavedChanges(true)
     showToast(t('providers.toast_disable_failed_ok'), 'success')
   }
 
@@ -1278,7 +1708,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     )
     setModelPills((prev) => {
       const existingMap = new Map(prev.map((p) => [p.name, p]))
-      return names.map((n) => existingMap.get(n) || { name: n, status: 'idle' as const })
+      return names.map((n) => {
+        const existing = existingMap.get(n)
+        return existing ? { ...existing, selected: true } : { name: n, status: 'idle' as const, selected: true }
+      })
     })
   }
 
@@ -1293,7 +1726,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     )
     setModelPills((prev) => {
       const existingMap = new Map(prev.map((p) => [p.name, p]))
-      return names.map((n) => existingMap.get(n) || { name: n, status: 'idle' as const })
+      return names.map((n) => {
+        const existing = existingMap.get(n)
+        return existing ? { ...existing, selected: true } : { name: n, status: 'idle' as const, selected: true }
+      })
     })
     setFormModels(names.join(', '))
   }
@@ -1348,6 +1784,20 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     try {
       const res = await api.getProviderSecret(formName)
       if (res && typeof res.credentials_json === 'string' && res.credentials_json.trim()) {
+        if (initialEditAuthRef.current && isMaskedSecretValue(initialEditAuthRef.current.credentialsJson)) {
+          initialEditAuthRef.current.credentialsJson = res.credentials_json.trim()
+        }
+        if (originalDraft.current) {
+          try {
+            const baseline = JSON.parse(originalDraft.current)
+            if (isMaskedSecretValue(baseline[6])) {
+              baseline[6] = res.credentials_json
+              originalDraft.current = JSON.stringify(baseline)
+            }
+          } catch {
+            // Ignore malformed baseline snapshot
+          }
+        }
         setFormCredentialsJSON(res.credentials_json)
       }
     } catch (err: any) {
@@ -1358,7 +1808,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   }
 
   useEffect(() => {
-    if (!isAddModalOpen || !isVertexProviderType(formType)) {
+    if (!isFormActive || !isVertexProviderType(formType)) {
       setLocalGcpAdc(null)
       return
     }
@@ -1376,7 +1826,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     return () => {
       cancelled = true
     }
-  }, [isAddModalOpen, formType])
+  }, [isFormActive, formType])
 
   const handleImportLocalGcpAdc = async () => {
     if (isImportingLocalAdc) return
@@ -1438,6 +1888,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   }
 
   const handleOpenAdd = () => {
+    closeInlineEdit()
+    setSelectedId('')
     cancelModalBatchProbe()
     secretFetchSeqRef.current += 1
     setModalMode('add')
@@ -1456,11 +1908,15 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     setFormCredentialsJSON('')
     setFormProjectID('')
     setFormLocation('')
-    setFormModels('deepseek-chat, deepseek-reasoner')
-    setModelPills([
-      { name: 'deepseek-chat', status: 'idle' },
-      { name: 'deepseek-reasoner', status: 'idle' }
-    ])
+    setFormModels('')
+    setFormEnabled(true)
+    setModelViewMode('pills')
+    setModelPills([])
+    setFocusApiKeyOnEdit(false)
+    setSaveAuthFailure(null)
+    setVerifiedAuth(null)
+    initialEditAuthRef.current = null
+    setModalSelectorResetNonce((n) => n + 1)
     setIsAddModalOpen(true)
   }
 
@@ -1473,20 +1929,20 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
   useEffect(() => {
     if (openEditNonce && openEditNonce > 0) {
-      // Wait for rawConfig to finish loading before opening the editor; otherwise
-      // handleOpenEdit falls back to blank defaults and could overwrite base_url/models.
+      // Wait for rawConfig to finish loading before opening inline editor; otherwise
+      // handleOpenEdit falls back to blank defaults and could overwrite base_url.
       if (!rawConfig) return
-      // Close the drawer first: two modal dialogs mounting in the same
-      // commit stack in tree order, and the drawer would end up above the
-      // edit form, leaving it unclickable. One modal at a time.
       const targetId = selectedIdRef.current || initialSelectedId || ''
-      setSelectedId('')
-      handleOpenEdit(targetId || undefined)
+      if (targetId) {
+        handleOpenEdit(targetId)
+      }
       onEditNonceConsumed?.()
     }
   }, [openEditNonce, rawConfig, initialSelectedId, onEditNonceConsumed])
 
   const handleOpenAddSameType = (sourceId: string) => {
+    closeInlineEdit()
+    setSelectedId('')
     cancelModalBatchProbe()
     secretFetchSeqRef.current += 1
     const src = rawConfig?.providers?.find((p) => p.name === sourceId)
@@ -1508,9 +1964,15 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     setFormCredentialsJSON('')
     setFormProjectID('')
     setFormLocation(src?.location || '')
-    const models = src?.models?.length ? src.models : ['gemini-2.5-pro', 'gemini-2.5-flash']
-    setFormModels(models.join(', '))
-    setModelPills(models.map((m) => ({ name: m, status: 'idle' as const })))
+    setFormModels('')
+    setFormEnabled(true)
+    setModelViewMode('pills')
+    setModelPills([])
+    setFocusApiKeyOnEdit(false)
+    setSaveAuthFailure(null)
+    setVerifiedAuth(null)
+    initialEditAuthRef.current = null
+    setModalSelectorResetNonce((n) => n + 1)
     setIsAddModalOpen(true)
   }
 
@@ -1520,7 +1982,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       setModelPills((prev) =>
         prev.map((p) =>
           p.name === modelName
-            ? { ...p, status: 'idle', error: cat.desc }
+            ? { ...p, status: 'skipped', error: cat.desc }
             : p
         )
       )
@@ -1528,36 +1990,71 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       return
     }
 
+    const probeFingerprint = currentAuthFingerprint
     setModelPills((prev) =>
       prev.map((p) => (p.name === modelName ? { ...p, status: 'testing', error: undefined } : p))
     )
 
     try {
       const res = await api.testModel(buildModalTestParams(modelName))
+      if (res.status === 'healthy') {
+        markAuthVerified(probeFingerprint, 'healthy')
+      } else if (res.status === 'error') {
+        if (isAuthProbeError(res.error)) {
+          setVerifiedAuth((prev) =>
+            prev?.fingerprint === probeFingerprint && prev.kind !== 'healthy' ? null : prev
+          )
+        } else if (isQuotaOrRateLimitProbeError(res.error)) {
+          markAuthVerified(probeFingerprint, 'quota_limited')
+        }
+      }
       setModelPills((prev) =>
         prev.map((p) =>
           p.name === modelName
             ? {
               ...p,
-              status: res.status === 'healthy' ? 'success' : res.status === 'skipped' ? 'idle' : 'error',
+              status: res.status === 'healthy' ? 'success' : res.status === 'skipped' ? 'skipped' : 'error',
               latency: res.latency_ms,
               error: res.error,
+              probedInSession: res.status !== 'skipped',
+              probedAuthFingerprint: res.status !== 'skipped' ? probeFingerprint : p.probedAuthFingerprint,
             }
             : p
         )
       )
     } catch (err: any) {
+      const errMsg = err.message || String(err)
+      if (isAuthProbeError(errMsg)) {
+        setVerifiedAuth((prev) =>
+          prev?.fingerprint === probeFingerprint && prev.kind !== 'healthy' ? null : prev
+        )
+      } else if (isQuotaOrRateLimitProbeError(errMsg)) {
+        markAuthVerified(probeFingerprint, 'quota_limited')
+      }
       setModelPills((prev) =>
         prev.map((p) =>
-          p.name === modelName ? { ...p, status: 'error', error: err.message || String(err) } : p
+          p.name === modelName
+            ? { ...p, status: 'error', error: errMsg, probedInSession: true, probedAuthFingerprint: probeFingerprint }
+            : p
         )
       )
     }
   }
 
-  const handleBatchTestAll = async () => {
-    if (modelPills.length === 0) return
+  const handleBatchTestAll = async (targetModelNames: string[]) => {
+    if (targetModelNames.length === 0) return
 
+    const targetNameSet = new Set(targetModelNames)
+    const chatModelNames = targetModelNames.filter((m) => getModelCategoryInfo(m).isChat)
+    if (chatModelNames.length === 0) return
+
+    const initialPillOrder = modelPills.map((p) => p.name)
+    const initialPillSelectedMap: Record<string, boolean> = {}
+    modelPills.forEach((p) => {
+      initialPillSelectedMap[p.name] = isPillSelected(p)
+    })
+
+    const probeFingerprint = currentAuthFingerprint
     modalBatchAbortRef.current?.abort()
     const runId = ++modalBatchRunRef.current
     const controller = new AbortController()
@@ -1565,10 +2062,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
     setIsBatchTesting(true)
 
-    const chatPills = modelPills.filter((p) => getModelCategoryInfo(p.name).isChat)
-
     setModalBatchProgress({
-      total: chatPills.length,
+      total: chatModelNames.length,
       completed: 0,
       available: 0,
       unavailable: 0,
@@ -1576,39 +2071,55 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
     setModelPills((prev) =>
       prev.map((p) => {
+        if (!targetNameSet.has(p.name)) return p
         const cat = getModelCategoryInfo(p.name)
         if (cat.isChat) {
           return { ...p, status: 'testing', error: undefined }
         }
-        return { ...p, status: 'idle', error: cat.desc }
+        return { ...p, status: 'skipped', error: cat.desc }
       })
     )
 
     let completedCount = 0
+    let testedCount = 0
     let availableCount = 0
     let unavailableCount = 0
+    const probedOutcomes: Record<string, 'healthy' | 'error'> = {}
 
     const isVertex = isVertexProviderType(formType)
-    for (let i = 0; i < chatPills.length; i++) {
+    for (let i = 0; i < chatModelNames.length; i++) {
       if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
       if (isVertex && i > 0) {
         await sleepWithSignal(1000, controller.signal)
         if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
       }
-      const item = chatPills[i]
+      const modelName = chatModelNames[i]
       let probeOutcome: 'healthy' | 'error' | 'skipped' = 'error'
       try {
-        const res = await api.testModel(buildModalTestParams(item.name), { signal: controller.signal })
+        const res = await api.testModel(buildModalTestParams(modelName), { signal: controller.signal })
         if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
         probeOutcome = res.status
+        if (res.status === 'healthy') {
+          markAuthVerified(probeFingerprint, 'healthy')
+        } else if (res.status === 'error') {
+          if (isAuthProbeError(res.error)) {
+            setVerifiedAuth((prev) =>
+              prev?.fingerprint === probeFingerprint && prev.kind !== 'healthy' ? null : prev
+            )
+          } else if (isQuotaOrRateLimitProbeError(res.error)) {
+            markAuthVerified(probeFingerprint, 'quota_limited')
+          }
+        }
         setModelPills((prev) =>
           prev.map((p) =>
-            p.name === item.name
+            p.name === modelName
               ? {
                 ...p,
-                status: res.status === 'healthy' ? 'success' : res.status === 'skipped' ? 'idle' : 'error',
+                status: res.status === 'healthy' ? 'success' : res.status === 'skipped' ? 'skipped' : 'error',
                 latency: res.latency_ms,
                 error: res.error,
+                probedInSession: res.status !== 'skipped',
+                probedAuthFingerprint: res.status !== 'skipped' ? probeFingerprint : p.probedAuthFingerprint,
               }
               : p
           )
@@ -1616,21 +2127,35 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       } catch (err: any) {
         if (runId !== modalBatchRunRef.current || controller.signal.aborted || err?.name === 'AbortError') return
         probeOutcome = 'error'
+        const errMsg = err.message || String(err)
+        if (isAuthProbeError(errMsg)) {
+          setVerifiedAuth((prev) =>
+            prev?.fingerprint === probeFingerprint && prev.kind !== 'healthy' ? null : prev
+          )
+        } else if (isQuotaOrRateLimitProbeError(errMsg)) {
+          markAuthVerified(probeFingerprint, 'quota_limited')
+        }
         setModelPills((prev) =>
           prev.map((p) =>
-            p.name === item.name ? { ...p, status: 'error', error: err.message || String(err) } : p
+            p.name === modelName
+              ? { ...p, status: 'error', error: errMsg, probedInSession: true, probedAuthFingerprint: probeFingerprint }
+              : p
           )
         )
       }
       if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
       completedCount++
       if (probeOutcome === 'healthy') {
+        testedCount++
         availableCount++
+        probedOutcomes[modelName] = 'healthy'
       } else if (probeOutcome === 'error') {
+        testedCount++
         unavailableCount++
+        probedOutcomes[modelName] = 'error'
       }
       setModalBatchProgress({
-        total: chatPills.length,
+        total: chatModelNames.length,
         completed: completedCount,
         available: availableCount,
         unavailable: unavailableCount,
@@ -1639,37 +2164,72 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
     modalBatchAbortRef.current = null
     setIsBatchTesting(false)
-    showToast(
-      t('providers.toast_batch_done', {
-        total: chatPills.length,
-        avail: availableCount,
-        unavail: unavailableCount,
-      }),
-      availableCount > 0 ? 'success' : 'error'
-    )
-  }
-
-  const handleRemoveFailedModels = () => {
-    const keep = modelPills.filter((p) => p.status !== 'error')
-    setModelPills(keep)
-    setFormModels(keep.map((p) => p.name).join(', '))
-    showToast(t('providers.toast_removed_failed_pills', { count: keep.length }), 'success')
-  }
-
-  const handleRemoveSinglePill = (nameToRemove: string) => {
-    const next = modelPills.filter((p) => p.name !== nameToRemove)
-    setModelPills(next)
-    setFormModels(next.map((p) => p.name).join(', '))
+    setModalBatchProgress(null)
+    let selectionChanged = false
+    if (availableCount > 0 && Object.keys(probedOutcomes).length > 0) {
+      const nextSelectedNames: string[] = []
+      initialPillOrder.forEach((name) => {
+        const outcome = probedOutcomes[name]
+        const prevSel = initialPillSelectedMap[name] !== false
+        const nextSel = outcome ? outcome === 'healthy' : prevSel
+        if (nextSel !== prevSel) {
+          selectionChanged = true
+        }
+        if (nextSel) {
+          nextSelectedNames.push(name)
+        }
+      })
+      if (selectionChanged) {
+        setModelPills((prev) =>
+          prev.map((p) => {
+            const outcome = probedOutcomes[p.name]
+            if (!outcome) return p
+            const nextSel = outcome === 'healthy'
+            return isPillSelected(p) !== nextSel ? { ...p, selected: nextSel } : p
+          })
+        )
+        setFormModels(nextSelectedNames.join(', '))
+      }
+    }
+    if (selectionChanged) {
+      showToast(
+        unavailableCount > 0
+          ? t('providers.toast_batch_done_auto_select', {
+              avail: availableCount,
+              unavail: unavailableCount,
+            })
+          : t('providers.toast_batch_done_auto_selected_only', {
+              avail: availableCount,
+            }),
+        'success'
+      )
+    } else {
+      showToast(
+        t('providers.toast_batch_done', {
+          total: testedCount,
+          avail: availableCount,
+          unavail: unavailableCount,
+        }),
+        availableCount > 0 ? 'success' : 'error'
+      )
+    }
   }
 
   const handleAddCustomPill = () => {
-    const trimmed = newModelInput.trim()
-    if (!trimmed) return
-    if (!modelPills.some((p) => p.name === trimmed)) {
-      const next = [...modelPills, { name: trimmed, status: 'idle' as const }]
-      setModelPills(next)
-      setFormModels(next.map((p) => p.name).join(', '))
-    }
+    const names = splitModelNamesInput(newModelInput)
+    if (names.length === 0) return
+    const existingMap = new Map(modelPills.map((p) => [p.name, p]))
+    const next: ModelPill[] = [...modelPills]
+    names.forEach((name) => {
+      const idx = next.findIndex((p) => p.name === name)
+      if (idx >= 0) {
+        next[idx] = { ...next[idx], selected: true }
+      } else if (!existingMap.has(name)) {
+        next.push({ name, status: 'idle', selected: true })
+      }
+    })
+    setModelPills(next)
+    setFormModels(next.filter(isPillSelected).map((p) => p.name).join(', '))
     setNewModelInput('')
   }
 
@@ -1689,8 +2249,16 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         api_key: apiKeyToSend,
       })
       if (res && res.models && res.models.length > 0) {
-        setFormModels(res.models.join(', '))
-        setModelPills(res.models.map((m) => ({ name: m, status: 'idle' })))
+        setModelViewMode('pills')
+        setModalSelectorResetNonce((n) => n + 1)
+        setModalBatchProgress(null)
+        const existingMap = new Map(modelPills.map((p) => [p.name, p]))
+        const mergedNames = Array.from(new Set([...res.models, ...modelPills.map((p) => p.name)]))
+        const nextPills: ModelPill[] = mergedNames.map((m) => {
+          const existing = existingMap.get(m)
+          return existing ? existing : { name: m, status: 'idle', selected: true }
+        })
+        updateModalSelection(nextPills)
         showToast(t('providers.toast_fetch_pills_ok', { count: res.count }), 'success')
       } else {
         showToast(t('providers.toast_fetch_empty'), 'error')
@@ -1706,35 +2274,76 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     }
   }
 
-  const handleOpenEdit = (targetId?: string) => {
+  const handleOpenEdit = (targetId?: string, opts?: { focusApiKey?: boolean }) => {
     cancelModalBatchProbe()
     const seq = ++secretFetchSeqRef.current
     const id = targetId || selectedProvider?.id || ''
+    if (!id) return
     const p = rawConfig?.providers?.find((item) => item.name === id)
+    const isMissingKeyProvider = Boolean(
+      p &&
+        !isVertexProviderType(p.type) &&
+        !(p.api_key || '').trim() &&
+        !isLocalNoAuthEndpoint(p.base_url || '')
+    )
+    const isMissingCredsProvider = Boolean(
+      p &&
+        (isVertexProviderType(p.type)
+          ? !(inferProviderAuthType(p) === 'credentials_json' ? p.credentials_json : p.api_key)?.trim()
+          : isMissingKeyProvider)
+    )
+    inlineEditProviderRef.current = id
+    originalDraft.current = ''
+    setIsAddModalOpen(false)
+    setSelectedId(id)
+    setActiveTab('overview')
     setModalMode('edit')
     setShowEndpointConfig(true)
     setShowKey(false)
     setCopiedModalKey(false)
     setNewModelInput('')
+    setFocusApiKeyOnEdit(Boolean(opts?.focusApiKey || isMissingKeyProvider))
+    setSaveAuthFailure(null)
+    setVerifiedAuth(null)
+    setModalSelectorResetNonce((n) => n + 1)
     if (p) {
       const initialKey = p.api_key || ''
+      const normalizedType = normalizeFormProviderType(p.type)
+      const inferredAuthType = inferProviderAuthType(p)
+      const activeListForEdit = rawConfig?.active_providers
+      const isCurrentlyActive =
+        activeListForEdit == null
+          ? true
+          : activeListForEdit.some((n) => n.toLowerCase() === p.name.toLowerCase())
+      setFormEnabled(isMissingCredsProvider ? true : isCurrentlyActive)
+      initialEditAuthRef.current = {
+        type: normalizedType,
+        authType: inferredAuthType,
+        baseUrl: (p.base_url || '').trim(),
+        apiKey: initialKey.trim(),
+        credentialsJson: (p.credentials_json || '').trim(),
+        projectId: (p.project_id || '').trim(),
+        location: (p.location || '').trim(),
+      }
       setFormName(p.name)
       setFormLabel(p.label || '')
-      setFormType(normalizeFormProviderType(p.type))
-      setFormAuthType(inferProviderAuthType(p))
+      setFormType(normalizedType)
+      setFormAuthType(inferredAuthType)
       setFormBaseURL(p.base_url || '')
       setFormApiKey(initialKey)
       setFormCredentialsJSON(p.credentials_json || '')
       setFormProjectID(p.project_id || '')
       setFormLocation(p.location || '')
       setIsRevealingCreds(false)
-      const models = p.models || []
-      setFormModels(models.join(', '))
-      setModelPills(models.map((m) => ({ name: m, status: 'idle' })))
+      setFormModels('')
+      setModelPills([])
       api
         .getProviderSecret(p.name)
         .then((res) => {
           if (seq === secretFetchSeqRef.current && res && typeof res.api_key === 'string') {
+            if (initialEditAuthRef.current) {
+              initialEditAuthRef.current.apiKey = res.api_key.trim()
+            }
             if (originalDraft.current) {
               const baseline = JSON.parse(originalDraft.current)
               baseline[5] = res.api_key
@@ -1745,6 +2354,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         })
         .catch(() => { })
     } else {
+      initialEditAuthRef.current = null
+      setFormEnabled(true)
       setFormName(id)
       setFormLabel('')
       setFormType('openai_chat')
@@ -1758,7 +2369,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       setFormModels('')
       setModelPills([])
     }
-    setIsAddModalOpen(true)
+    setIsInlineEditing(true)
   }
 
   const getEffectiveActiveList = (cfg: GatewayConfig): string[] => {
@@ -1796,6 +2407,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         setTestResult('')
       }
       setDeleteConfirmName(null)
+      closeInlineEdit()
       setIsAddModalOpen(false)
       showToast(t('providers.delete_success', { name: providerName }), 'success')
     } catch (err: any) {
@@ -1972,11 +2584,18 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   }, [openMenuId, updateMenuPosition])
 
   const formatLastTested = useCallback(
-    (modelStatus?: Record<string, { available: boolean; updated_at?: number }>) => {
+    (
+      modelStatus?: Record<
+        string,
+        { available: boolean; disabled?: boolean; latency_ms?: number; error?: string; updated_at?: number }
+      >
+    ) => {
       if (!modelStatus) return t('providers.status_untested')
       let latestTs = 0
       Object.values(modelStatus).forEach((st) => {
-        if (st && typeof st.updated_at === 'number' && st.updated_at > latestTs) {
+        if (!st || typeof st.updated_at !== 'number') return
+        if (st.disabled && !st.available && !st.error && !(st.latency_ms && st.latency_ms > 0)) return
+        if (st.updated_at > latestTs) {
           latestTs = st.updated_at
         }
       })
@@ -2034,8 +2653,9 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       }
 
       const availableModelsCount = p.models?.filter((m) => {
-        if (p.model_status?.[m] !== undefined) {
-          return p.model_status[m].available
+        const st = p.model_status?.[m]
+        if (st !== undefined) {
+          return st.available && !st.disabled
         }
         return true
       }).length || 0
@@ -2100,7 +2720,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
             .map(([, st]) => st)
         : []
       const nonDeprecatedStatusEntries = statusEntries.filter(
-        (st) => !(st.available === false && st.error?.startsWith('cloud_deprecated:'))
+        (st) => !st.disabled && !(st.available === false && st.error?.startsWith('cloud_deprecated:'))
       )
       const runtimeHealth = liveProviderHealth[p.name]
       let derivedStatus: 'normal' | 'error' | 'untested' = 'untested'
@@ -2145,7 +2765,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     })
   }, [rawConfig, liveProviderHealth, t, formatLastTested])
 
-  const closeDetailDrawer = () => {
+  const finalizeCloseDetailDrawer = () => {
+    closeInlineEdit()
     const shouldRestoreFocus = lastRowWasKeyboard.current
     lastRowWasKeyboard.current = false
     setSelectedId('')
@@ -2154,6 +2775,15 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         lastRow.current?.focus({ preventScroll: true })
       })
     }
+  }
+  const closeDetailDrawer = () => {
+    if (isSaving || isVerifyingAuth) return
+    if (isInlineEditing && draftValues !== originalDraft.current) {
+      discardActionRef.current = 'close_drawer'
+      setConfirmDiscard(true)
+      return
+    }
+    finalizeCloseDetailDrawer()
   }
   const selectedProvider = selectedId ? providers.find((p) => p.id === selectedId) : undefined
 
@@ -2214,7 +2844,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                 status: ok ? 'success' : 'error',
                 latency: res.latency_ms,
                 error: res.error,
-                enabled: ok ? true : false,
+                enabled: prev[res.model!]?.enabled ?? true,
               },
             }
           })
@@ -2312,7 +2942,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
   // Apply preset and auto-allocate a unique ID (e.g. gcp, gcp-2, gcp-3).
   const applyPreset = (preset: ProviderPresetId) => {
-    if (isSaving || isBatchTesting) return
+    if (isSaving || isBatchTesting || isVerifyingAuth) return
     const hadUserInput = Boolean(
       formApiKey.trim() ||
         formCredentialsJSON.trim() ||
@@ -2329,65 +2959,58 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     setFormCredentialsJSON('')
     setFormProjectID('')
     setFormLocation('')
-    const setPresetModels = (csv: string) => {
-      setFormModels(csv)
-      const list = csv.split(',').map((s) => s.trim()).filter(Boolean)
-      setModelPills(list.map((m) => ({ name: m, status: 'idle' as const })))
-    }
+    setModalSelectorResetNonce((n) => n + 1)
+    setModalBatchProgress(null)
+    setSaveAuthFailure(null)
+    setVerifiedAuth(null)
+    setFormModels('')
+    setFormEnabled(true)
+    setModelPills([])
     switch (preset) {
       case 'deepseek':
         setFormName(nextUniqueProviderName('deepseek'))
         setFormType('openai_chat')
         setFormBaseURL('https://api.deepseek.com/v1')
-        setPresetModels('deepseek-chat, deepseek-reasoner')
         break
       case 'anthropic':
         setFormName(nextUniqueProviderName('anthropic'))
         setFormType('anthropic')
         setFormBaseURL('https://api.anthropic.com')
-        setPresetModels('claude-sonnet-4-6, claude-haiku-4-5')
         break
       case 'openai_chat':
         setFormName(nextUniqueProviderName('openai-chat'))
         setFormType('openai_chat')
         setFormBaseURL('https://api.openai.com/v1')
-        setPresetModels('gpt-4o, gpt-4o-mini, o1, o3-mini')
         break
       case 'openai_responses':
         setFormName(nextUniqueProviderName('openai-responses'))
         setFormType('openai_responses')
         setFormBaseURL('https://api.openai.com/v1')
-        setPresetModels('gpt-4o, gpt-4o-mini, o1, o3-mini')
         break
       case 'openrouter':
         setFormName(nextUniqueProviderName('openrouter'))
         setFormType('openai_chat')
         setFormBaseURL('https://openrouter.ai/api/v1')
-        setPresetModels('anthropic/claude-3.5-sonnet, meta-llama/llama-3.3-70b-instruct')
         break
       case 'groq':
         setFormName(nextUniqueProviderName('groq'))
         setFormType('openai_chat')
         setFormBaseURL('https://api.groq.com/openai/v1')
-        setPresetModels('llama-3.3-70b-versatile, openai/gpt-oss-120b')
         break
       case 'opencode':
         setFormName(nextUniqueProviderName('opencode'))
         setFormType('openai_chat')
         setFormBaseURL('https://opencode.ai/zen/v1')
-        setPresetModels('big-pickle, deepseek-v4.1-flash-free')
         break
       case 'opencode_go':
         setFormName(nextUniqueProviderName('opencode-go'))
         setFormType('openai_chat')
         setFormBaseURL('https://opencode.ai/inference/go/openai/v1')
-        setPresetModels('deepseek-v4.1-flash, glm-5.3, kimi-k3.1-pro, minimax-m4')
         break
       case 'aistudio':
         setFormName(nextUniqueProviderName('aistudio'))
         setFormType('google_ai_studio')
         setFormBaseURL('https://generativelanguage.googleapis.com')
-        setPresetModels('gemini-2.5-flash, gemini-2.5-pro')
         break
       case 'vertex':
         setFormName(nextUniqueProviderName('gcp'))
@@ -2396,27 +3019,28 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         setFormCredentialsJSON('')
         setFormLocation('')
         setFormBaseURL('https://aiplatform.googleapis.com')
-        setPresetModels('gemini-2.5-pro, gemini-2.5-flash')
         break
       case 'nvidia':
         setFormName(nextUniqueProviderName('nvidia'))
         setFormType('openai_chat')
         setFormBaseURL('https://integrate.api.nvidia.com/v1')
-        setPresetModels('meta/llama-3.3-70b-instruct, deepseek-ai/deepseek-r1')
         break
       case 'custom':
         setFormName('')
         setFormType('openai_chat')
         setFormBaseURL('')
-        setPresetModels('')
         break
     }
   }
 
-  const handleSaveUpstream = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const saveUpstream = async (opts?: { forceDisabled?: boolean }) => {
+    const forceDisabled = Boolean(opts?.forceDisabled)
     if (isBatchTesting) {
       showToast(t('providers.toast_wait_batch_test'), 'info')
+      return
+    }
+    if (isVerifyingAuth || isSaving) {
+      showToast(t('providers.toast_wait_auth_verify'), 'info')
       return
     }
     if (!formName.trim()) {
@@ -2466,72 +3090,345 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       }
     }
 
+    setSaveAuthFailure(null)
     setIsSaving(true)
     try {
       const current = (await api.getConfig()).config || rawConfig
       if (!current) {
         throw new Error(t('common.err_read_config'))
       }
+      const pendingNewNames = splitModelNamesInput(newModelInput)
       const rawModelText = newModelInput.trim()
         ? `${formModels}, ${newModelInput.trim()}`
         : formModels
-      const modelList = Array.from(
-        new Set(
-          rawModelText
-            .split(/[,\uFF0C\s]+/)
-            .map((m) => m.trim())
-            .filter(Boolean)
-        )
-      )
-
-      const buildMergedModelStatus = (prevStatus?: Record<string, any>) => {
-        const merged: Record<string, any> = { ...(prevStatus || {}) }
-        const nowTs = Math.floor(Date.now() / 1000)
-        modelPills.forEach((pill) => {
-          if (pill.status === 'success') {
-            merged[pill.name] = {
-              available: true,
-              latency_ms: pill.latency,
-              updated_at: nowTs,
-            }
-          } else if (pill.status === 'error') {
-            merged[pill.name] = {
-              available: false,
-              error: pill.error,
-              updated_at: nowTs,
-            }
+      const modelList = splitModelNamesInput(rawModelText)
+      if (modalMode === 'add') {
+        if (modelViewMode === 'pills') {
+          if (modelPills.length === 0 && pendingNewNames.length === 0) {
+            showToast(t('providers.toast_models_required_before_save'), 'error')
+            return
           }
-        })
-        return Object.keys(merged).length > 0 ? merged : undefined
+          if (modelPills.length > 0 && selectedModelPills.length === 0 && pendingNewNames.length === 0) {
+            showToast(t('providers.toast_select_at_least_one_model'), 'error')
+            return
+          }
+        } else if (modelList.length === 0) {
+          showToast(t('providers.toast_models_required_before_save'), 'error')
+          return
+        }
       }
 
       const isAiStudioForm = isAiStudioProviderType(formType)
+      const targetExisting = modalMode === 'edit'
+        ? (current.providers || []).find((p) => p.name === formName.trim())
+        : undefined
+      const isLocalEndpoint = !isVertex && !isAiStudioForm && isLocalNoAuthEndpoint(formBaseURL.trim())
+
       if (modalMode === 'edit') {
-        const targetExisting = (current.providers || []).find((p) => p.name === formName.trim())
-        const isLocalEditEndpoint = !isVertex && !isAiStudioForm && isLocalNoAuthEndpoint(formBaseURL.trim())
-        if (!isCredsMode && !isLocalEditEndpoint && !formApiKey.trim() && !(targetExisting?.api_key || '').trim()) {
+        if (!isCredsMode && !isLocalEndpoint && !formApiKey.trim() && !(targetExisting?.api_key || '').trim()) {
           showToast(t('providers.toast_api_key_required'), 'error')
-          setIsSaving(false)
+          return
+        }
+      } else {
+        if (!isCredsMode && !isLocalEndpoint && !formApiKey.trim()) {
+          showToast(t('providers.toast_api_key_required'), 'error')
+          return
+        }
+        const exists = (current.providers || []).some((p) => p.name.toLowerCase() === formName.trim().toLowerCase())
+        if (exists) {
+          showToast(t('providers.toast_provider_exists', { name: formName.trim() }), 'error')
+          return
+        }
+      }
+
+      const targetLowerName = (targetExisting?.name || '').trim().toLowerCase()
+      const targetIsVertex = targetExisting
+        ? isVertexProviderType(targetExisting.type) || targetLowerName === 'gcp' || targetLowerName.startsWith('gcp-')
+        : false
+      const targetIsAiStudio = targetExisting ? isAiStudioProviderType(targetExisting.type) : false
+      const hadCredsBefore = targetExisting
+        ? targetIsVertex
+          ? inferProviderAuthType(targetExisting) === 'credentials_json'
+            ? Boolean((targetExisting.credentials_json || '').trim())
+            : Boolean((targetExisting.api_key || '').trim())
+          : (!targetIsAiStudio && isLocalNoAuthEndpoint(targetExisting.base_url || '')) || Boolean((targetExisting.api_key || '').trim())
+        : false
+
+      const initialAuth = initialEditAuthRef.current
+      const editAuthChanged =
+        modalMode === 'edit' &&
+        Boolean(
+          !initialAuth ||
+            normalizeFormProviderType(formType) !== initialAuth.type ||
+            formAuthType !== initialAuth.authType ||
+            (!isCredsMode && formBaseURL.trim() !== initialAuth.baseUrl) ||
+            (!isCredsMode && formApiKey.trim() !== '' && formApiKey.trim() !== initialAuth.apiKey) ||
+            (isCredsMode && credsTrimmed !== initialAuth.credentialsJson) ||
+            (isVertex && resolvedProjectId !== initialAuth.projectId) ||
+            (isVertex && formLocation.trim() !== initialAuth.location)
+        )
+      const needsAuthVerification =
+        !forceDisabled && (modalMode === 'add' || !hadCredsBefore || editAuthChanged)
+
+      const selectedCandidateModels =
+        modalMode === 'edit'
+          ? (() => {
+              const existingModels = targetExisting?.models || []
+              const enabledExisting = existingModels.filter((m) => {
+                const st = targetExisting?.model_status?.[m]
+                if (!st) return true
+                const isLegacyDis = !st.available && !st.error && !st.disabled
+                const isCloudDep = !st.available && Boolean(st.error?.startsWith('cloud_deprecated:'))
+                return !st.disabled && !isLegacyDis && !isCloudDep
+              })
+              return enabledExisting.length > 0 ? enabledExisting : existingModels
+            })()
+          : modelViewMode === 'pills'
+            ? Array.from(new Set([...selectedModelPills.map((p) => p.name), ...pendingNewNames]))
+            : modelList
+
+      const freshProbes: Record<string, { status: 'success' | 'error'; latency?: number; error?: string }> = {}
+      let effectiveVerifiedKind: 'healthy' | 'quota_limited' | null = currentVerifiedAuthKind
+      if (needsAuthVerification && !effectiveVerifiedKind) {
+        const chatCandidates = selectedCandidateModels.filter((m) => getModelCategoryInfo(m).isChat)
+        if (chatCandidates.length === 0) {
+          setSaveAuthFailure({
+            kind: 'transient',
+            error: t('providers.auth_verify_no_chat_model'),
+          })
           return
         }
 
-        const targetLowerName = (targetExisting?.name || '').trim().toLowerCase()
-        const targetIsVertex = targetExisting
-          ? isVertexProviderType(targetExisting.type) || targetLowerName === 'gcp' || targetLowerName.startsWith('gcp-')
-          : false
-        const targetIsAiStudio = targetExisting ? isAiStudioProviderType(targetExisting.type) : false
-        const hadCredsBefore = targetExisting
-          ? targetIsVertex
-            ? inferProviderAuthType(targetExisting) === 'credentials_json'
-              ? Boolean((targetExisting.credentials_json || '').trim())
-              : Boolean((targetExisting.api_key || '').trim())
-            : (!targetIsAiStudio && isLocalNoAuthEndpoint(targetExisting.base_url || '')) || Boolean((targetExisting.api_key || '').trim())
-          : false
+        const probeFingerprint = currentAuthFingerprint
+        const pillMap = new Map(modelPills.map((p) => [p.name, p]))
+        const alreadyProbedChat =
+          modalMode === 'add'
+            ? chatCandidates
+                .map((m) => pillMap.get(m))
+                .filter((p): p is ModelPill =>
+                  Boolean(p && p.probedInSession && p.probedAuthFingerprint === probeFingerprint)
+                )
+            : []
+        const priorHealthy = alreadyProbedChat.find((p) => p.status === 'success')
+        const priorQuotaHit = alreadyProbedChat.find(
+          (p) => p.status === 'error' && isQuotaOrRateLimitProbeError(p.error)
+        )
+        const priorHardAuthErr = alreadyProbedChat.find(
+          (p) => p.status === 'error' && isHardAuthProbeError(p.error)
+        )
+        const unprobedCandidates = chatCandidates.filter((m) => {
+          if (modalMode !== 'add') return true
+          const p = pillMap.get(m)
+          return !(p && p.probedInSession && p.probedAuthFingerprint === probeFingerprint)
+        })
 
-        const mergedEditStatus = buildMergedModelStatus(targetExisting?.model_status)
-        const finalEditModels = modelList.length > 0 ? modelList : (targetExisting?.models || [])
-        const ranModalProbes = modelPills.some((p) => p.status === 'success' || p.status === 'error')
-        const zeroAvailAfterEdit = ranModalProbes && hasZeroAvailableModelsAfterTest(finalEditModels, mergedEditStatus)
+        if (priorHealthy) {
+          markAuthVerified(probeFingerprint, 'healthy')
+          effectiveVerifiedKind = 'healthy'
+        } else if (priorQuotaHit) {
+          markAuthVerified(probeFingerprint, 'quota_limited')
+          effectiveVerifiedKind = 'quota_limited'
+        } else if (priorHardAuthErr) {
+          setSaveAuthFailure({
+            kind: 'auth',
+            error: priorHardAuthErr.error || t('providers.status_unavail'),
+          })
+          return
+        } else if (unprobedCandidates.length === 0) {
+          const allAuthErr =
+            alreadyProbedChat.length > 0 &&
+            alreadyProbedChat.every((p) => p.status === 'error' && isAuthProbeError(p.error))
+          const lastPriorErr =
+            alreadyProbedChat.find((p) => p.status === 'error' && p.error)?.error || t('providers.status_unavail')
+          setSaveAuthFailure({
+            kind: allAuthErr ? 'auth' : 'transient',
+            error: lastPriorErr,
+          })
+          return
+        } else {
+          authVerifyAbortRef.current?.abort()
+          const controller = new AbortController()
+          authVerifyAbortRef.current = controller
+          setIsVerifyingAuth(true)
+
+          let hitHardAuthError = false
+          let authErrorCount = 0
+          let attemptErrorCount = 0
+          let lastError = ''
+          const maxAttempts = Math.min(unprobedCandidates.length, 3)
+
+          try {
+            for (let i = 0; i < maxAttempts; i++) {
+              if (controller.signal.aborted) return
+              const candidate = unprobedCandidates[i]
+              if (modalMode === 'add') {
+                setModelPills((prev) =>
+                  prev.map((p) => (p.name === candidate ? { ...p, status: 'testing', error: undefined } : p))
+                )
+              }
+              try {
+                const res = await api.testModel(buildModalTestParams(candidate), { signal: controller.signal })
+                if (controller.signal.aborted) return
+                if (res.status === 'healthy') {
+                  freshProbes[candidate] = { status: 'success', latency: res.latency_ms }
+                  if (modalMode === 'add') {
+                    setModelPills((prev) =>
+                      prev.map((p) =>
+                        p.name === candidate
+                          ? {
+                              ...p,
+                              status: 'success',
+                              latency: res.latency_ms,
+                              error: undefined,
+                              probedInSession: true,
+                              probedAuthFingerprint: probeFingerprint,
+                            }
+                          : p
+                      )
+                    )
+                  }
+                  markAuthVerified(probeFingerprint, 'healthy')
+                  effectiveVerifiedKind = 'healthy'
+                  break
+                }
+                if (res.status === 'error') {
+                  lastError = res.error || t('providers.status_unavail')
+                  attemptErrorCount++
+                  freshProbes[candidate] = { status: 'error', latency: res.latency_ms, error: lastError }
+                  if (modalMode === 'add') {
+                    setModelPills((prev) =>
+                      prev.map((p) =>
+                        p.name === candidate
+                          ? {
+                              ...p,
+                              status: 'error',
+                              latency: res.latency_ms,
+                              error: lastError,
+                              probedInSession: true,
+                              probedAuthFingerprint: probeFingerprint,
+                            }
+                          : p
+                      )
+                    )
+                  }
+                  if (isHardAuthProbeError(lastError)) {
+                    hitHardAuthError = true
+                    authErrorCount++
+                    break
+                  }
+                  if (isAuthProbeError(lastError)) {
+                    authErrorCount++
+                    continue
+                  }
+                  if (isQuotaOrRateLimitProbeError(lastError)) {
+                    markAuthVerified(probeFingerprint, 'quota_limited')
+                    effectiveVerifiedKind = 'quota_limited'
+                    break
+                  }
+                } else if (modalMode === 'add') {
+                  setModelPills((prev) =>
+                    prev.map((p) => (p.name === candidate ? { ...p, status: 'idle', error: res.error } : p))
+                  )
+                }
+              } catch (err: any) {
+                if (controller.signal.aborted || err?.name === 'AbortError') return
+                lastError = err?.message || String(err)
+                attemptErrorCount++
+                freshProbes[candidate] = { status: 'error', error: lastError }
+                if (modalMode === 'add') {
+                  setModelPills((prev) =>
+                    prev.map((p) =>
+                      p.name === candidate
+                        ? {
+                            ...p,
+                            status: 'error',
+                            error: lastError,
+                            probedInSession: true,
+                            probedAuthFingerprint: probeFingerprint,
+                          }
+                        : p
+                    )
+                  )
+                }
+                if (isHardAuthProbeError(lastError)) {
+                  hitHardAuthError = true
+                  authErrorCount++
+                  break
+                }
+                if (isAuthProbeError(lastError)) {
+                  authErrorCount++
+                  continue
+                }
+                if (isQuotaOrRateLimitProbeError(lastError)) {
+                  markAuthVerified(probeFingerprint, 'quota_limited')
+                  effectiveVerifiedKind = 'quota_limited'
+                  break
+                }
+              }
+            }
+          } finally {
+            if (authVerifyAbortRef.current === controller) {
+              authVerifyAbortRef.current = null
+            }
+            setIsVerifyingAuth(false)
+          }
+
+          if (!effectiveVerifiedKind) {
+            const isAuthFailure =
+              hitHardAuthError || (attemptErrorCount > 0 && authErrorCount === attemptErrorCount)
+            setSaveAuthFailure({
+              kind: isAuthFailure ? 'auth' : 'transient',
+              error: lastError || t('providers.status_unavail'),
+            })
+            return
+          }
+        }
+      }
+
+      if (modalMode === 'edit') {
+        const nowTs = Math.floor(Date.now() / 1000)
+        const existingModels = targetExisting?.models || []
+        const hasFreshProbes = Object.keys(freshProbes).length > 0
+        let updatedEditModelStatus: Record<string, any> | undefined = targetExisting?.model_status
+
+        if (editAuthChanged || hasFreshProbes) {
+          const rebuilt: Record<string, any> = {}
+          const existingSet = new Set(existingModels)
+          if (targetExisting?.model_status) {
+            Object.entries(targetExisting.model_status).forEach(([m, prev]) => {
+              if (existingSet.size > 0 && !existingSet.has(m)) return
+              if (editAuthChanged) {
+                // Credentials or endpoint changed: keep user's deselection choice while
+                // dropping stale probe errors/latencies from the previous credentials.
+                if (prev.disabled) {
+                  rebuilt[m] = { available: false, disabled: true }
+                }
+              } else {
+                rebuilt[m] = prev
+              }
+            })
+          }
+          Object.entries(freshProbes).forEach(([mName, fresh]) => {
+            const prevDisabled = Boolean(targetExisting?.model_status?.[mName]?.disabled)
+            if (fresh.status === 'success') {
+              rebuilt[mName] = {
+                available: true,
+                ...(prevDisabled ? { disabled: true } : {}),
+                latency_ms: fresh.latency,
+                updated_at: nowTs,
+              }
+            } else {
+              rebuilt[mName] = {
+                available: false,
+                ...(prevDisabled ? { disabled: true } : {}),
+                error: fresh.error,
+                updated_at: nowTs,
+              }
+            }
+          })
+          // Always send an object ({} when cleared) so the server does not restore stale ModelStatus.
+          updatedEditModelStatus = rebuilt
+        }
 
         const updatedProviders = (current.providers || []).map((p) => {
           if (p.name === formName.trim()) {
@@ -2545,8 +3442,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
               location: isVertex ? (formLocation.trim() || undefined) : undefined,
               api_key: isCredsMode ? '' : (formApiKey.trim() ? formApiKey.trim() : p.api_key),
               credentials_json: isCredsMode ? credsTrimmed : undefined,
-              models: modelList.length > 0 ? modelList : p.models,
-              model_status: mergedEditStatus,
+              model_status: updatedEditModelStatus,
             }
           }
           return p
@@ -2554,19 +3450,23 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
         const hasCredsAfter = isCredsMode
           ? Boolean(credsTrimmed)
-          : isLocalEditEndpoint || Boolean(formApiKey.trim() || (targetExisting?.api_key || '').trim())
+          : isLocalEndpoint || Boolean(formApiKey.trim() || (targetExisting?.api_key || '').trim())
 
-        // Auto-enable when transitioning from unconfigured (no credentials) to configured,
-        // while preserving manual disabled state on already-configured providers;
-        // if all tested models are unavailable, disable the provider directly.
         const baseActive = getEffectiveActiveList(current)
-        const updatedActive = zeroAvailAfterEdit
-          ? baseActive.filter((n) => n.toLowerCase() !== formName.trim().toLowerCase())
-          : !hadCredsBefore &&
-              hasCredsAfter &&
-              !baseActive.some((n) => n.toLowerCase() === formName.trim().toLowerCase())
-            ? [...baseActive, formName.trim()]
-            : current.active_providers
+        const wasActive = baseActive.some((n) => n.toLowerCase() === formName.trim().toLowerCase())
+        const wasDisabledByFailedModels =
+          !wasActive && hasZeroAvailableModelsAfterTest(existingModels, targetExisting?.model_status)
+        const shouldEnableAfterEdit =
+          !forceDisabled &&
+          hasCredsAfter &&
+          (wasActive ||
+            !hadCredsBefore ||
+            (editAuthChanged && effectiveVerifiedKind === 'healthy' && wasDisabledByFailedModels))
+        const updatedActive = shouldEnableAfterEdit
+          ? wasActive
+            ? current.active_providers
+            : [...baseActive, formName.trim()]
+          : baseActive.filter((n) => n.toLowerCase() !== formName.trim().toLowerCase())
 
         const newConfig: GatewayConfig = {
           ...current,
@@ -2575,35 +3475,89 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         }
 
         await api.saveConfig(newConfig)
-        cardFetchedExtraModelsRef.current = { provider: '', models: [] }
         clearRowTestResult(formName.trim())
         await loadConfigData(true)
         setNewModelInput('')
-        setIsAddModalOpen(false)
+        setSaveAuthFailure(null)
+        setVerifiedAuth(null)
+        initialEditAuthRef.current = null
+        inlineEditProviderRef.current = ''
+        setIsInlineEditing(false)
         showToast(
-          zeroAvailAfterEdit
-            ? t('providers.toast_save_status_disabled', { name: formName.trim() })
+          forceDisabled
+            ? t('providers.toast_saved_as_disabled', { name: formName.trim() })
             : t('providers.toast_update_success', { name: formName.trim() }),
-          zeroAvailAfterEdit ? 'info' : 'success'
+          forceDisabled ? 'info' : 'success'
         )
       } else {
-        const isLocalAddEndpoint = !isVertex && !isAiStudioForm && isLocalNoAuthEndpoint(formBaseURL.trim())
-        if (!isCredsMode && !isLocalAddEndpoint && !formApiKey.trim()) {
-          showToast(t('providers.toast_api_key_required'), 'error')
-          setIsSaving(false)
-          return
-        }
+        const nowTs = Math.floor(Date.now() / 1000)
+        const preserveUnselectedInAdd = modelViewMode === 'pills' && modelPills.length > 0
+        const finalAddModels = preserveUnselectedInAdd
+          ? Array.from(new Set([...modelPills.map((pill) => pill.name), ...pendingNewNames]))
+          : selectedCandidateModels
+        const allowedAddSet = new Set(finalAddModels)
+        const mergedAdd: Record<string, any> = {}
+        const sourcePills = preserveUnselectedInAdd ? modelPills : selectedModelPills
+        sourcePills.forEach((pill) => {
+          if (!allowedAddSet.has(pill.name)) return
+          const fresh = freshProbes[pill.name]
+          const effStatus = fresh ? fresh.status : pill.status
+          const effLatency = fresh ? fresh.latency : pill.latency
+          const effError = fresh ? fresh.error : pill.error
+          const probedNow = Boolean(fresh || pill.probedInSession)
+          if (preserveUnselectedInAdd && !isPillSelected(pill)) {
+            const wasHealthy = effStatus === 'success'
+            mergedAdd[pill.name] = {
+              available: wasHealthy,
+              disabled: true,
+              latency_ms: effLatency,
+              error: wasHealthy ? undefined : effError,
+              updated_at: probedNow ? nowTs : undefined,
+            }
+          } else if (effStatus === 'success') {
+            mergedAdd[pill.name] = {
+              available: true,
+              latency_ms: effLatency,
+              updated_at: nowTs,
+            }
+          } else if (effStatus === 'error') {
+            mergedAdd[pill.name] = {
+              available: false,
+              error: effError,
+              updated_at: nowTs,
+            }
+          }
+        })
+        Object.entries(freshProbes).forEach(([mName, fresh]) => {
+          if (!allowedAddSet.has(mName) || mergedAdd[mName]) return
+          if (fresh.status === 'success') {
+            mergedAdd[mName] = {
+              available: true,
+              latency_ms: fresh.latency,
+              updated_at: nowTs,
+            }
+          } else {
+            mergedAdd[mName] = {
+              available: false,
+              error: fresh.error,
+              updated_at: nowTs,
+            }
+          }
+        })
+        const mergedAddStatus = Object.keys(mergedAdd).length > 0 ? mergedAdd : undefined
 
-        const exists = (current.providers || []).some((p) => p.name.toLowerCase() === formName.trim().toLowerCase())
-        if (exists) {
-          showToast(t('providers.toast_provider_exists', { name: formName.trim() }), 'error')
-          setIsSaving(false)
-          return
-        }
-
-        const mergedAddStatus = buildMergedModelStatus(undefined)
-        const finalAddModels = modelList.length > 0 ? modelList : ['default-model']
-        const zeroAvailOnAdd = hasZeroAvailableModelsAfterTest(finalAddModels, mergedAddStatus)
+        const selectedAddStatuses = selectedCandidateModels.map((m) => {
+          if (freshProbes[m]) return freshProbes[m].status
+          const st = mergedAddStatus?.[m]
+          if (!st) return 'idle'
+          return st.available ? 'success' : 'error'
+        })
+        const testedAddStatuses = selectedAddStatuses.filter((s) => s === 'success' || s === 'error')
+        const allTestedAddUnavailable =
+          testedAddStatuses.length > 0 && testedAddStatuses.every((s) => s === 'error')
+        const zeroAvailOnAdd =
+          allTestedAddUnavailable || hasZeroAvailableModelsAfterTest(finalAddModels, mergedAddStatus)
+        const shouldSaveDisabled = forceDisabled || !formEnabled || zeroAvailOnAdd
         const newProvider: ProviderConfig = {
           name: formName.trim(),
           ...(formLabel.trim() ? { label: formLabel.trim() } : {}),
@@ -2620,7 +3574,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
         const updatedProviders = [...(current.providers || []), newProvider]
         const baseActive = getEffectiveActiveList(current)
-        const updatedActive = zeroAvailOnAdd
+        const updatedActive = shouldSaveDisabled
           ? baseActive.filter((n) => n.toLowerCase() !== newProvider.name.toLowerCase())
           : baseActive.some((n) => n.toLowerCase() === newProvider.name.toLowerCase())
             ? baseActive
@@ -2637,12 +3591,16 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         await loadConfigData(true)
         setSelectedId(newProvider.name)
         setNewModelInput('')
+        setSaveAuthFailure(null)
+        setVerifiedAuth(null)
         setIsAddModalOpen(false)
         showToast(
-          zeroAvailOnAdd
-            ? t('providers.toast_save_status_disabled', { name: newProvider.name })
-            : t('providers.toast_add_success', { name: newProvider.name }),
-          zeroAvailOnAdd ? 'info' : 'success'
+          forceDisabled || (!formEnabled && !zeroAvailOnAdd)
+            ? t('providers.toast_saved_as_disabled', { name: newProvider.name })
+            : zeroAvailOnAdd
+              ? t('providers.toast_save_status_disabled', { name: newProvider.name })
+              : t('providers.toast_add_success', { name: newProvider.name }),
+          shouldSaveDisabled ? 'info' : 'success'
         )
       }
       setFormName('')
@@ -2653,6 +3611,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       setFormProjectID('')
       setFormLocation('')
       setFormModels('')
+      setModelPills([])
+      setModalSelectorResetNonce((n) => n + 1)
     } catch (err: any) {
       showToast(t('providers.toast_save_failed', { error: err.message || t('providers.gateway_error_hint') }), 'error')
     } finally {
@@ -2660,9 +3620,14 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     }
   }
 
+  const handleSaveUpstream = (e: React.FormEvent) => {
+    e.preventDefault()
+    void saveUpstream()
+  }
+
   return (
     <div className="space-y-5 pb-8 relative">
-      {toastMsg && !isAddModalOpen && (
+      {toastMsg && !isAddModalOpen && !selectedProvider && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] max-w-lg w-auto pointer-events-none animate-in fade-in slide-in-from-top-2 duration-200">
           <div
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-2xl border text-xs font-semibold backdrop-blur-md ${toastMsg.type === 'error'
@@ -3195,7 +4160,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                                 {p.hasCredentials === false && (
                                   <button
                                     type="button"
-                                    onClick={() => handleOpenEdit(p.id)}
+                                    onClick={() => handleOpenEdit(p.id, { focusApiKey: !p.isGcp })}
                                     className="px-1.5 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-label-amber-700 border border-amber-200/80 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap"
                                   >
                                     {p.isGcp ? t('providers.badge_configure_credentials') : t('providers.badge_missing_key')}
@@ -3377,7 +4342,6 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedId(menuProv.id)
                     handleOpenEdit(menuProv.id)
                     setOpenMenuId(null)
                   }}
@@ -3411,8 +4375,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           label={selectedProvider.name}
           onDismiss={closeDetailDrawer}
         >
-          <div className="relative h-full bg-panel border-l border-slate-200/80 p-6 shadow-2xl space-y-4 overflow-y-auto animate-in fade-in slide-in-from-right-4 duration-200">
-            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-100">
+          <div className="relative h-full bg-panel border-l border-slate-200/80 shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-right-4 duration-200">
+            {/* Fixed Sticky Drawer Header */}
+            <div className="shrink-0 px-6 pt-5 pb-0 border-b border-slate-100 bg-panel space-y-3">
+              <div className="flex items-start justify-between gap-4">
               <div className="min-w-0 flex-1 flex items-center gap-2.5 flex-wrap">
                 <span className="shrink-0">{selectedProvider.icon}</span>
                 <h3 className="text-base font-bold text-label-slate-900 break-words min-w-0">{selectedProvider.name}</h3>
@@ -3478,52 +4444,115 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <label
-                  className="relative inline-flex items-center cursor-pointer shrink-0"
-                  title={
-                    selectedProvider.hasCredentials === false
-                      ? t('providers.toast_need_api_key_before_enable')
-                      : selectedProvider.enabled !== false
-                        ? t('providers.tip_disable_account')
-                        : t('providers.tip_enable_account')
-                  }
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedProvider.hasCredentials !== false && selectedProvider.enabled !== false}
-                    disabled={isSaving}
-                    onChange={(e) => handleToggleProviderEnabled(selectedProvider.id, e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className={`w-8 h-4.5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-500 ${selectedProvider.hasCredentials === false ? 'opacity-50' : ''}`}></div>
-                </label>
-                <button
-                  onClick={() => handleOpenEdit(selectedProvider.id)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-label-slate-700 hover:bg-slate-50 transition-all shadow-xs cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
-                >
-                  <Edit2 className="w-3.5 h-3.5 text-label-slate-500 shrink-0" />
-                  <span>{t('providers.btn_edit')}</span>
-                </button>
-                <button
-                  onClick={() => handleTestConnection()}
-                  data-tour="provider-test"
-                  disabled={testing}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
-                >
-                  <Wifi className="w-3.5 h-3.5 shrink-0" />
-                  <span>{testing ? t('common.testing') : t('providers.btn_test_conn')}</span>
-                </button>
+                {isInlineEditing ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isSaving || isVerifyingAuth}
+                      onClick={requestCloseInlineEdit}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-panel text-xs font-medium text-label-slate-600 hover:bg-slate-50 hover:text-label-slate-800 transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50 animate-in fade-in duration-150"
+                    >
+                      {t('common.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving || isVerifyingAuth}
+                      onClick={() => void saveUpstream()}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50 animate-in fade-in duration-150"
+                    >
+                      {isVerifyingAuth ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <span>{t('providers.modal_verifying_auth')}</span>
+                        </>
+                      ) : isSaving ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <span>{t('common.saving')}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                          <span>{t('providers.modal_save_edit')}</span>
+                        </>
+                      )}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <label
+                      className="relative inline-flex items-center cursor-pointer shrink-0"
+                      title={
+                        selectedProvider.hasCredentials === false
+                          ? t('providers.toast_need_api_key_before_enable')
+                          : selectedProvider.enabled !== false
+                            ? t('providers.tip_disable_account')
+                            : t('providers.tip_enable_account')
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedProvider.hasCredentials !== false && selectedProvider.enabled !== false}
+                        disabled={isSaving}
+                        onChange={(e) => handleToggleProviderEnabled(selectedProvider.id, e.target.checked)}
+                        className="sr-only peer"
+                      />
+                      <div className={`w-8 h-4.5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-500 ${selectedProvider.hasCredentials === false ? 'opacity-50' : ''}`}></div>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isSaving || isVerifyingAuth}
+                      onClick={() => handleOpenEdit(selectedProvider.id)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-label-slate-700 hover:bg-slate-50 transition-all shadow-xs cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      <Edit2 className="w-3.5 h-3.5 text-label-slate-500 shrink-0" />
+                      <span>{t('providers.btn_edit')}</span>
+                    </button>
+                    <button
+                      onClick={() => handleTestConnection()}
+                      data-tour="provider-test"
+                      disabled={testing || isSaving || isVerifyingAuth}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      <Wifi className="w-3.5 h-3.5 shrink-0" />
+                      <span>{testing ? t('common.testing') : t('providers.btn_test_conn')}</span>
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   data-initial-focus
+                  disabled={isSaving || isVerifyingAuth}
                   onClick={closeDetailDrawer}
                   aria-label={t('common.close')}
-                  className="p-1.5 rounded-lg text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                  className="p-1.5 rounded-lg text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
+
+            {toastMsg && (
+              <div
+                role={toastMsg.type === 'error' ? 'alert' : 'status'}
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium animate-in fade-in duration-150 ${
+                  toastMsg.type === 'error'
+                    ? 'border-rose-200 bg-rose-50/90 text-label-rose-800'
+                    : toastMsg.type === 'info'
+                      ? 'border-amber-200 bg-amber-50/90 text-label-amber-900'
+                      : 'border-emerald-200 bg-emerald-50/90 text-label-emerald-800'
+                }`}
+              >
+                {toastMsg.type === 'error' ? (
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 text-label-rose-600" />
+                ) : toastMsg.type === 'info' ? (
+                  <Info className="w-3.5 h-3.5 shrink-0 text-label-amber-600" />
+                ) : (
+                  <Check className="w-3.5 h-3.5 shrink-0 text-label-emerald-600" />
+                )}
+                <span className="flex-1 min-w-0">{toastMsg.text}</span>
+              </div>
+            )}
 
             {testResult && (() => {
               const isErr = connectionTests[selectedId]?.ok === false
@@ -3554,509 +4583,720 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
               )
             })()}
 
-            <div className="flex items-center gap-4 border-b border-slate-100 text-xs font-medium text-label-slate-500 pb-2">
-              <button
-                onClick={() => setActiveTab('overview')}
-                className={`pb-1 transition-colors cursor-pointer ${activeTab === 'overview'
-                  ? 'text-label-violet-600 font-bold border-b-2 border-violet-600'
-                  : 'hover:text-label-slate-800'
-                  }`}
-              >
-                {t('providers.tab_overview')}
-              </button>
-              <button
-                onClick={() => setActiveTab('logs')}
-                className={`pb-1 transition-colors cursor-pointer ${activeTab === 'logs'
-                  ? 'text-label-violet-600 font-bold border-b-2 border-violet-600'
-                  : 'hover:text-label-slate-800'
-                  }`}
-              >
-                {t('providers.tab_logs')}
-              </button>
+              <div className="flex items-center gap-5 text-xs font-medium text-label-slate-500 -mb-px">
+                <button
+                  onClick={() => setActiveTab('overview')}
+                  className={`pb-2.5 transition-colors cursor-pointer ${activeTab === 'overview'
+                    ? 'text-label-violet-600 font-semibold border-b-2 border-violet-600'
+                    : 'hover:text-label-slate-800 border-b-2 border-transparent'
+                    }`}
+                >
+                  {t('providers.tab_overview')}
+                </button>
+                <button
+                  onClick={() => setActiveTab('logs')}
+                  className={`pb-2.5 transition-colors cursor-pointer ${activeTab === 'logs'
+                    ? 'text-label-violet-600 font-semibold border-b-2 border-violet-600'
+                    : 'hover:text-label-slate-800 border-b-2 border-transparent'
+                    }`}
+                >
+                  {t('providers.tab_logs')}
+                </button>
+              </div>
             </div>
 
+            {/* Scrollable Drawer Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
             {activeTab === 'overview' && (
-              <div className="space-y-5 pt-1">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-y-3.5 gap-x-8 text-xs">
-                <div className="flex items-center justify-between py-1 border-b border-slate-50">
-                  <span className="text-label-slate-400 font-medium">{t('providers.lbl_type')}</span>
-                  <span className="font-semibold text-label-slate-800">{selectedProvider.name.split(' (')[0]}</span>
-                </div>
+              <div className="space-y-5">
+              {(() => {
+                const protocolOptions = [
+                  { value: 'openai_chat', label: t('providers.modal_type_openai_chat') },
+                  { value: 'openai_responses', label: t('providers.modal_type_openai_responses') },
+                  { value: 'anthropic', label: t('providers.modal_type_anthropic') },
+                  { value: 'google_ai_studio', label: t('providers.modal_type_google_ai_studio') },
+                  { value: 'gcp_vertex_ai', label: t('providers.modal_type_gcp_vertex_ai') },
+                  { value: 'openai_compatible', label: t('providers.modal_type_openai_compatible') },
+                ]
+                const activeType = isInlineEditing ? formType : normalizeFormProviderType(selectedProvider.rawType)
+                const activeIsVertex = isVertexProviderType(activeType)
+                const activeAuthType = isInlineEditing
+                  ? formAuthType
+                  : selectedProvider.authType || 'api_key'
+                const activeIsVertexCreds = activeIsVertex && activeAuthType === 'credentials_json'
+                const protocolDisplayLabel =
+                  protocolOptions.find((opt) => opt.value === activeType)?.label ||
+                  selectedProvider.rawType ||
+                  'OpenAI API'
+                const editingRaw = rawConfig?.providers?.find((pr) => pr.name === selectedProvider.id)
+                const keyGuideUrl = isInlineEditing
+                  ? resolveFreeLLMProviderUrl(
+                      {
+                        cloudId: editingRaw?.cloud_id,
+                        source: editingRaw?.source,
+                        name: formName,
+                        baseUrl: formBaseURL,
+                        type: formType,
+                      },
+                      'get_key'
+                    )
+                  : selectedProvider.getApiKeyUrl
 
-                <div className="flex items-center justify-between gap-2 py-1 border-b border-slate-50">
-                  <span className="text-label-slate-400 font-medium shrink-0">{t('providers.lbl_auth_method')}</span>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`font-medium truncate ${selectedProvider.missingApiKey ? 'text-label-amber-700' : 'text-label-slate-800'
-                        }`}
-                    >
-                      {selectedProvider.authMethod}
-                    </span>
-                    {selectedProvider.missingApiKey && selectedProvider.getApiKeyUrl && (
-                      <button
-                        type="button"
-                        onClick={() => void api.openExternal(selectedProvider.getApiKeyUrl!)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-50 hover:bg-violet-100 border border-violet-200/80 text-[11px] font-semibold text-label-violet-700 transition-colors shrink-0 cursor-pointer"
-                      >
-                        <span>{t('providers.btn_get_api_key')}</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                </div>
+                return (
+                  <form
+                    id="provider-inline-edit-form"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      if (isInlineEditing) void saveUpstream()
+                    }}
+                    onKeyDown={(e) => {
+                      if (isInlineEditing && e.key === 'Escape') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        requestCloseInlineEdit()
+                      }
+                    }}
+                    noValidate
+                    className={`rounded-xl border divide-y divide-slate-200/60 text-xs overflow-hidden transition-[background-color,border-color,box-shadow] duration-200 ease-out ${
+                      isInlineEditing
+                        ? 'bg-panel border-violet-300/80 shadow-xs ring-2 ring-violet-500/10'
+                        : 'bg-slate-50/45 border-slate-200/75'
+                    }`}
+                  >
+                    <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
 
-                {selectedProvider.providerGuideUrl && (
-                  <div className="flex items-center justify-between gap-2 py-1 border-b border-slate-50">
-                    <span className="text-label-slate-400 font-medium shrink-0">{t('providers.lbl_provider_guide')}</span>
-                    <button
-                      type="button"
-                      onClick={() => void api.openExternal(selectedProvider.providerGuideUrl!)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-label-violet-600 hover:text-label-violet-800 transition-colors cursor-pointer truncate"
-                    >
-                      <span className="truncate">{t('providers.btn_view_provider_guide')}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </button>
-                  </div>
-                )}
-
-                {selectedProvider.isGcp ? (
-                  <>
-                    <div className="flex items-center justify-between py-1 border-b border-slate-50">
-                      <span className="text-label-slate-400 font-medium">{t('providers.lbl_project_id')}</span>
-                      <span className="font-mono text-label-slate-800">{selectedProvider.projectId || 'auto'}</span>
-                    </div>
-                    <div className="flex items-center justify-between py-1 border-b border-slate-50">
-                      <div>
-                        <span className="text-label-slate-400 font-medium block">{t('providers.lbl_location')}</span>
-                        <span className="text-[10px] text-label-slate-400">{t('providers.lbl_location_sub')}</span>
-                      </div>
-                      <span className="font-mono text-label-slate-800">{selectedProvider.location || 'global'}</span>
-                    </div>
-                  </>
-                ) : selectedProvider.isAiStudio ? (
-                  <div className="flex items-center justify-between py-1 border-b border-slate-50">
-                    <span className="text-label-slate-400 font-medium">{t('providers.lbl_network')}</span>
-                    <span className="font-medium text-label-slate-700 bg-slate-100 px-2 py-0.5 rounded text-[11px]">
-                      {t('providers.val_global_anycast')}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between py-1 border-b border-slate-50">
-                    <span className="text-label-slate-400 font-medium">{t('providers.lbl_wire_protocol')}</span>
-                    <span className="font-mono text-label-slate-700 bg-slate-100 px-2 py-0.5 rounded text-[11px]">
-                      {selectedProvider.rawType || 'OpenAI API'}
-                    </span>
-                  </div>
-                )}
-
-                <div className="md:col-span-2 flex items-center justify-between py-1">
-                  <span className="text-label-slate-400 font-medium">{t('providers.lbl_api_url')}</span>
-                  <span className="font-mono text-label-violet-600 bg-violet-50/60 px-2 py-0.5 rounded text-[11px]">
-                    {selectedProvider.apiUrl}
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-4 pt-4 border-t border-slate-100 text-xs">
-                {(() => {
-                  const verifiedChatCount = cardModelData.chat.filter(
-                    (m) => cardModelStatus[m]?.status === 'success' && cardModelStatus[m]?.enabled
-                  ).length
-                  const totalChatCount = cardModelData.chat.length
-                  return (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <h4 className="text-xs font-bold text-label-slate-900">
-                          {t('providers.tab_models')}
-                        </h4>
-                        <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-label-slate-600 font-mono text-[10px] font-semibold">
-                          {selectedProvider.modelsCount}
-                        </span>
-                      </div>
-                      {totalChatCount > 0 && (
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium border ${
-                            verifiedChatCount > 0 && selectedProvider.enabled
-                              ? 'bg-emerald-50 text-label-emerald-700 border-emerald-200/80'
-                              : 'bg-amber-50 text-label-amber-800 border-amber-200/80'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              verifiedChatCount > 0 && selectedProvider.enabled ? 'bg-emerald-500' : 'bg-amber-500'
-                            }`}
-                          />
-                          <span>
-                            {verifiedChatCount > 0
-                              ? selectedProvider.enabled
-                                ? t('providers.badge_auto_pool_verified', {
-                                    verified: verifiedChatCount,
-                                    total: totalChatCount,
-                                  })
-                                : t('providers.badge_auto_pool_provider_disabled', {
-                                    verified: verifiedChatCount,
-                                    total: totalChatCount,
-                                  })
-                              : t('providers.badge_auto_pool_unverified', { total: totalChatCount })}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                  )
-                })()}
-                <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-100">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div className="flex items-center gap-1 bg-slate-100/80 p-0.5 rounded-xl border border-slate-200/60">
-                      <button
-                        type="button"
-                        onClick={() => setModelCategoryFilter('all')}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${modelCategoryFilter === 'all'
-                          ? 'bg-panel text-label-slate-900 shadow-2xs font-semibold'
-                          : 'text-label-slate-500 hover:text-label-slate-700'
-                          }`}
-                      >
-                        {t('providers.filter_all_count', { count: cardModelData.all.length })}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setModelCategoryFilter('chat')}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${modelCategoryFilter === 'chat'
-                          ? 'bg-panel text-label-violet-700 shadow-2xs font-semibold'
-                          : 'text-label-slate-500 hover:text-label-slate-700'
-                          }`}
-                      >
-                        <span>{t('providers.filter_chat')}</span>
-                        <span className="text-[10px] opacity-75 font-mono">({cardModelData.chat.length})</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setModelCategoryFilter('special')}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${modelCategoryFilter === 'special'
-                          ? 'bg-panel text-label-sky-700 shadow-2xs font-semibold'
-                          : 'text-label-slate-500 hover:text-label-slate-700'
-                          }`}
-                      >
-                        <span>{t('providers.filter_special')}</span>
-                        <span className="text-[10px] opacity-75 font-mono">({cardModelData.special.length})</span>
-                      </button>
-                    </div>
-
-                    <span className="text-[11px] text-label-slate-400">
-                      {t('providers.models_toggle_hint')}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleCardFetchModels}
-                      disabled={cardFetching}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 text-label-slate-700 hover:bg-slate-50 text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
-                      title={t('providers.tip_refetch_models')}
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${cardFetching ? 'animate-spin text-label-violet-600' : 'text-label-slate-500'}`} />
-                      <span>{cardFetching ? t('providers.modal_fetching') : t('providers.btn_refetch_models')}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleCardBatchTestAll}
-                      disabled={cardBatchTesting || cardModelData.all.length === 0}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 text-label-violet-700 border border-violet-200/80 text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
-                      title={t('providers.tip_batch_probe')}
-                    >
-                      {cardBatchTesting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-label-violet-600" />
-                      ) : (
-                        <Zap className="w-3.5 h-3.5 text-label-violet-600 fill-violet-600" />
-                      )}
-                      <span>{cardBatchTesting ? t('providers.btn_batch_probing') : t('providers.btn_batch_probe')}</span>
-                    </button>
-
-                    {Object.values(cardModelStatus).some((v) => v.status === 'error' && v.enabled) && (
-                      <button
-                        type="button"
-                        onClick={handleCardDisableAllFailed}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-label-rose-700 border border-rose-200 text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95"
-                        title={t('providers.tip_disable_failed')}
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5 text-label-rose-600" />
-                        <span>{t('providers.btn_disable_failed')}</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={handleCardSaveStatus}
-                      disabled={cardSaving || cardBatchTesting}
-                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-50"
-                      title={cardBatchTesting ? t('providers.tip_save_status_busy') : t('providers.tip_save_status')}
-                    >
-                      {cardSaving ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : cardBatchTesting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Save className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {cardSaving
-                          ? t('common.saving')
-                          : cardBatchTesting
-                            ? t('providers.modal_testing_wait')
-                            : t('providers.btn_save_status')}
+                    {/* Row 1: Display Name */}
+                    <div className="flex items-center gap-3 px-3.5 min-h-[40px] py-1.5">
+                      <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500">
+                        {t('providers.col_name')}
                       </span>
-                    </button>
+                      <div className="flex-1 min-w-0 flex items-center gap-2">
+                        {isInlineEditing ? (
+                          <input
+                            type="text"
+                            placeholder={selectedProvider.id}
+                            value={formLabel}
+                            onChange={(e) => setFormLabel(e.target.value)}
+                            className="w-full h-7 px-2.5 rounded-lg border border-slate-200/90 bg-slate-50/50 focus:bg-panel text-xs font-medium text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors animate-in fade-in duration-150"
+                          />
+                        ) : (
+                          <>
+                            <span className="font-semibold text-label-slate-800 truncate">
+                              {selectedProvider.name}
+                            </span>
+                            {selectedProvider.label && selectedProvider.label !== selectedProvider.id && (
+                              <span className="font-mono text-[10.5px] text-label-slate-400 truncate shrink-0">
+                                {selectedProvider.id}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
 
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-label-slate-400" />
-                      <input
-                        type="text"
-                        data-search-input="true"
-                        placeholder={t('providers.search_model_short')}
-                        value={cardSearchKeyword}
-                        onChange={(e) => setCardSearchKeyword(e.target.value)}
-                        className="pl-7 pr-7 py-1.5 rounded-xl border border-slate-200 bg-panel text-xs text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-1 focus:ring-violet-500 focus:border-violet-500 transition-all w-32 sm:w-40 shadow-2xs"
-                      />
-                      {cardSearchKeyword && (
+                    {/* Row 2: Protocol */}
+                    <div className="flex items-center gap-3 px-3.5 min-h-[40px] py-1.5">
+                      <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500">
+                        {t('providers.lbl_wire_protocol')}
+                      </span>
+                      <div className="flex-1 min-w-0 flex items-center gap-2">
+                        {isInlineEditing ? (
+                          <CustomSelect
+                            value={formType}
+                            searchable={false}
+                            className="w-full animate-in fade-in duration-150"
+                            triggerClassName="h-7 !py-0 !px-2.5 !rounded-lg bg-slate-50/50 border-slate-200/90 text-xs"
+                            options={protocolOptions}
+                            onChange={(next) => {
+                              setFormType(next)
+                              if (next === 'google_ai_studio' && (!formBaseURL || formBaseURL.includes('deepseek') || formBaseURL.includes('openai.com') || formBaseURL.includes('anthropic.com'))) {
+                                setFormBaseURL('https://generativelanguage.googleapis.com')
+                              } else if (next === 'gcp_vertex_ai') {
+                                setFormBaseURL('https://aiplatform.googleapis.com')
+                              } else if (next === 'anthropic' && formBaseURL.includes('opencode.ai/inference/go/openai/v1')) {
+                                setFormBaseURL('https://opencode.ai/inference/go/anthropic/v1')
+                              } else if ((next === 'openai_chat' || next === 'openai_responses' || next === 'openai_compatible') && formBaseURL.includes('opencode.ai/inference/go/anthropic/v1')) {
+                                setFormBaseURL('https://opencode.ai/inference/go/openai/v1')
+                              } else if (next === 'anthropic' && (!formBaseURL || formBaseURL.includes('deepseek') || formBaseURL.includes('openai.com') || formBaseURL.includes('googleapis.com'))) {
+                                setFormBaseURL('https://api.anthropic.com')
+                              }
+                            }}
+                          />
+                        ) : (
+                          <>
+                            <span className="text-label-slate-700 font-medium truncate">
+                              {protocolDisplayLabel}
+                            </span>
+                            {selectedProvider.isAiStudio && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-slate-200/60 text-label-slate-600 text-[10px] font-medium shrink-0">
+                                {t('providers.val_global_anycast')}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Vertex AI Specific Rows (Auth Mode, Project ID, Location) */}
+                    {activeIsVertex && (
+                      <>
+                        <div className="flex items-start sm:items-center gap-3 px-3.5 min-h-[40px] py-1.5">
+                          <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500 pt-1 sm:pt-0">
+                            {t('providers.auth_type_label')}
+                          </span>
+                          <div className="flex-1 min-w-0 space-y-1.5">
+                            {isInlineEditing ? (
+                              <>
+                                <div
+                                  role="tablist"
+                                  aria-label={t('providers.auth_type_label')}
+                                  className="grid grid-cols-2 p-[2px] h-7 rounded-lg bg-slate-200/75 dark:bg-canvas/90 ring-1 ring-inset ring-black/[0.05] dark:ring-white/[0.06] select-none animate-in fade-in duration-150"
+                                >
+                                  <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={formAuthType === 'api_key'}
+                                    onClick={() => setFormAuthType('api_key')}
+                                    className={`w-full h-full rounded-[6px] text-[11.5px] font-medium leading-none transition-all duration-150 cursor-pointer ${
+                                      formAuthType === 'api_key'
+                                        ? 'bg-white dark:bg-slate-100 text-label-slate-900 shadow-2xs'
+                                        : 'text-label-slate-500 dark:text-zinc-400 hover:text-label-slate-800 dark:hover:text-zinc-200'
+                                    }`}
+                                  >
+                                    {t('providers.auth_type_api_key')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={formAuthType === 'credentials_json'}
+                                    onClick={() => setFormAuthType('credentials_json')}
+                                    className={`w-full h-full rounded-[6px] text-[11.5px] font-medium leading-none transition-all duration-150 cursor-pointer ${
+                                      formAuthType === 'credentials_json'
+                                        ? 'bg-white dark:bg-slate-100 text-label-slate-900 shadow-2xs'
+                                        : 'text-label-slate-500 dark:text-zinc-400 hover:text-label-slate-800 dark:hover:text-zinc-200'
+                                    }`}
+                                  >
+                                    {t('providers.auth_type_credentials_json')}
+                                  </button>
+                                </div>
+                                {localGcpAdc?.found && (formAuthType !== 'credentials_json' || formCredentialsJSON.trim() === '') && (
+                                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-50/70 border border-emerald-200/70 text-[11px] text-label-emerald-800">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <Sparkles className="w-3.5 h-3.5 text-label-emerald-600 shrink-0" />
+                                      <span className="truncate font-medium">
+                                        {t('providers.local_adc_detected', {
+                                          path: localGcpAdc.display_path || 'gcloud',
+                                        })}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={handleImportLocalGcpAdc}
+                                      disabled={isImportingLocalAdc}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-panel hover:bg-emerald-100/70 text-label-emerald-700 border border-emerald-200 text-[10.5px] font-semibold transition-all cursor-pointer shrink-0 disabled:opacity-50"
+                                    >
+                                      {isImportingLocalAdc && <Loader2 className="w-3 h-3 animate-spin" />}
+                                      <span>{t('providers.local_adc_import_btn')}</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <span className="font-medium text-label-slate-800">
+                                {activeAuthType === 'credentials_json'
+                                  ? t('providers.auth_type_credentials_json')
+                                  : t('providers.auth_type_api_key')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3 px-3.5 min-h-[40px] py-1.5">
+                          <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500">
+                            {t('providers.lbl_project_id')}
+                            {isInlineEditing && formAuthType === 'credentials_json' && (
+                              <span className="text-label-rose-500 ml-0.5">*</span>
+                            )}
+                          </span>
+                          <div className="flex-1 min-w-0">
+                            {isInlineEditing ? (
+                              <input
+                                id="inline-provider-project-id"
+                                type="text"
+                                placeholder={t('providers.project_id_placeholder')}
+                                value={formProjectID}
+                                onChange={(e) => setFormProjectID(e.target.value)}
+                                className="w-full h-7 px-2.5 rounded-lg border border-slate-200/90 bg-slate-50/50 focus:bg-panel font-mono text-[11.5px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors animate-in fade-in duration-150"
+                              />
+                            ) : (
+                              <span className="font-mono text-[11.5px] text-label-slate-700 select-text">
+                                {selectedProvider.projectId || 'auto'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3 px-3.5 min-h-[40px] py-1.5">
+                          <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500">
+                            {t('providers.lbl_location')}
+                          </span>
+                          <div className="flex-1 min-w-0">
+                            {isInlineEditing ? (
+                              <input
+                                id="inline-provider-location"
+                                type="text"
+                                placeholder={t('providers.location_placeholder')}
+                                value={formLocation}
+                                onChange={(e) => setFormLocation(e.target.value)}
+                                className="w-full h-7 px-2.5 rounded-lg border border-slate-200/90 bg-slate-50/50 focus:bg-panel font-mono text-[11.5px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors animate-in fade-in duration-150"
+                              />
+                            ) : (
+                              <span className="font-mono text-[11.5px] text-label-slate-700 select-text">
+                                {selectedProvider.location || 'global'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    {/* Row 3: API Endpoint (read-only derived host for Vertex Service Account) */}
+                    <div className="flex items-center gap-3 px-3.5 min-h-[40px] py-1.5">
+                      <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500">
+                        {t('providers.lbl_api_url')}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        {isInlineEditing && !activeIsVertexCreds ? (
+                          <input
+                            type="text"
+                            placeholder="https://api.deepseek.com/v1"
+                            value={formBaseURL}
+                            onChange={(e) => setFormBaseURL(e.target.value)}
+                            className="w-full h-7 px-2.5 rounded-lg border border-slate-200/90 bg-slate-50/50 focus:bg-panel font-mono text-[11.5px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors animate-in fade-in duration-150"
+                          />
+                        ) : (
+                          <span
+                            className="block font-mono text-[11.5px] text-label-violet-700 truncate select-text"
+                            title={activeIsVertexCreds ? vertexHostForLocation(isInlineEditing ? formLocation : selectedProvider.location) : selectedProvider.apiUrl}
+                          >
+                            {activeIsVertexCreds
+                              ? vertexHostForLocation(isInlineEditing ? formLocation : selectedProvider.location)
+                              : selectedProvider.apiUrl}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Row 4: Credentials (API Key or Vertex Service Account JSON) */}
+                    <div
+                      className={`flex gap-3 px-3.5 min-h-[40px] py-1.5 ${
+                        isInlineEditing && activeIsVertexCreds ? 'items-start py-2.5' : 'items-center'
+                      }`}
+                    >
+                      <span
+                        className={`w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500 ${
+                          isInlineEditing && activeIsVertexCreds ? 'pt-1' : ''
+                        }`}
+                      >
+                        {activeIsVertexCreds ? t('providers.credentials_json_label') : t('providers.lbl_auth_method')}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        {isInlineEditing ? (
+                          activeIsVertexCreds ? (
+                            <div className="space-y-1.5 animate-in fade-in duration-150">
+                              <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                <div className="flex items-center gap-1.5">
+                                  {isCurrentAuthVerified && (
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium ${
+                                        currentVerifiedAuthKind === 'quota_limited'
+                                          ? 'bg-sky-50 border-sky-200/80 text-label-sky-700'
+                                          : 'bg-emerald-50 border-emerald-200/80 text-label-emerald-700'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                          currentVerifiedAuthKind === 'quota_limited' ? 'bg-sky-500' : 'bg-emerald-500'
+                                        }`}
+                                      />
+                                      <span>
+                                        {currentVerifiedAuthKind === 'quota_limited'
+                                          ? t('providers.badge_auth_verified_quota')
+                                          : t('providers.badge_auth_verified')}
+                                      </span>
+                                    </span>
+                                  )}
+                                  {isMaskedSecretValue(formCredentialsJSON) && (
+                                    <span className="text-[10.5px] text-label-emerald-700 font-medium">
+                                      {t('providers.credentials_json_saved_hint')}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5 ml-auto">
+                                  <input
+                                    ref={credentialsFileInputRef}
+                                    type="file"
+                                    accept=".json,application/json"
+                                    className="hidden"
+                                    onChange={handleCredentialsFileUpload}
+                                  />
+                                  {isMaskedSecretValue(formCredentialsJSON) && (
+                                    <button
+                                      type="button"
+                                      onClick={handleRevealCredentialsJSON}
+                                      disabled={isRevealingCreds}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 hover:bg-slate-200/80 text-label-slate-700 text-[10.5px] font-medium transition-all cursor-pointer disabled:opacity-50"
+                                    >
+                                      {isRevealingCreds ? <Loader2 className="w-3 h-3 animate-spin" /> : <Eye className="w-3 h-3" />}
+                                      <span>{t('providers.credentials_json_reveal')}</span>
+                                    </button>
+                                  )}
+                                  {formCredentialsJSON.trim() !== '' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setFormCredentialsJSON('')}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 hover:bg-rose-50 hover:text-label-rose-700 text-label-slate-600 text-[10.5px] font-medium transition-all cursor-pointer"
+                                    >
+                                      <X className="w-3 h-3" />
+                                      <span>{t('providers.credentials_json_clear')}</span>
+                                    </button>
+                                  )}
+                                  {localGcpAdc?.found && formCredentialsJSON.trim() !== '' && (
+                                    <button
+                                      type="button"
+                                      onClick={handleImportLocalGcpAdc}
+                                      disabled={isImportingLocalAdc}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-label-emerald-700 border border-emerald-200/80 text-[10.5px] font-medium transition-all cursor-pointer disabled:opacity-50"
+                                    >
+                                      {isImportingLocalAdc ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                                      <span>{t('providers.local_adc_use_btn')}</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => credentialsFileInputRef.current?.click()}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-50 hover:bg-violet-100 text-label-violet-700 border border-violet-200/80 text-[10.5px] font-medium transition-all cursor-pointer"
+                                  >
+                                    <Upload className="w-3 h-3" />
+                                    <span>{t('providers.credentials_json_upload')}</span>
+                                  </button>
+                                </div>
+                              </div>
+                              <textarea
+                                id="inline-provider-credentials-json"
+                                data-tour="form-auth"
+                                rows={3}
+                                readOnly={isMaskedSecretValue(formCredentialsJSON)}
+                                value={isMaskedSecretValue(formCredentialsJSON) ? '••••••••' : formCredentialsJSON}
+                                onChange={(e) => applyCredentialsJSONText(e.target.value)}
+                                placeholder={t('providers.credentials_json_placeholder')}
+                                className={`w-full px-2.5 py-1.5 rounded-lg border border-slate-200/90 font-mono text-[11px] leading-relaxed transition-colors focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 ${
+                                  isMaskedSecretValue(formCredentialsJSON)
+                                    ? 'bg-slate-100 text-label-slate-500 cursor-default'
+                                    : 'bg-slate-50/50 focus:bg-panel text-label-slate-800 placeholder:text-label-slate-400'
+                                }`}
+                              />
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2 animate-in fade-in duration-150">
+                              <div className="relative flex-1 min-w-0">
+                                <input
+                                  ref={inlineApiKeyInputRef}
+                                  type={showKey ? 'text' : 'password'}
+                                  data-tour="form-auth"
+                                  placeholder={formBaseURL.toLowerCase().includes('opencode.ai') ? 'oc_sk_...' : 'sk-...'}
+                                  value={formApiKey}
+                                  onChange={(e) => setFormApiKey(e.target.value)}
+                                  className="w-full h-7 pl-2.5 pr-14 rounded-lg border border-slate-200/90 bg-slate-50/50 focus:bg-panel font-mono text-[11.5px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors"
+                                />
+                                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                                  {formApiKey && !formApiKey.includes('•') && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        const ok = await copyToClipboard(formApiKey)
+                                        if (ok) {
+                                          setCopiedModalKey(true)
+                                          setTimeout(() => setCopiedModalKey(false), 1800)
+                                        } else {
+                                          showToast(t('common.copy_failed'), 'error')
+                                        }
+                                      }}
+                                      title={t('providers.modal_copy_key')}
+                                      className="p-1 rounded text-label-slate-400 hover:text-label-violet-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                                    >
+                                      {copiedModalKey ? <Check className="w-3 h-3 text-label-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowKey(!showKey)}
+                                    title={showKey ? t('providers.modal_hide_key') : t('providers.modal_show_key')}
+                                    className="p-1 rounded text-label-slate-400 hover:text-label-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                                  >
+                                    {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                  </button>
+                                </div>
+                              </div>
+                              {isCurrentAuthVerified && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium shrink-0 ${
+                                    currentVerifiedAuthKind === 'quota_limited'
+                                      ? 'bg-sky-50 border-sky-200/80 text-label-sky-700'
+                                      : 'bg-emerald-50 border-emerald-200/80 text-label-emerald-700'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                      currentVerifiedAuthKind === 'quota_limited' ? 'bg-sky-500' : 'bg-emerald-500'
+                                    }`}
+                                  />
+                                  <span>
+                                    {currentVerifiedAuthKind === 'quota_limited'
+                                      ? t('providers.badge_auth_verified_quota')
+                                      : t('providers.badge_auth_verified')}
+                                  </span>
+                                </span>
+                              )}
+                              {keyGuideUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => void api.openExternal(keyGuideUrl)}
+                                  className="inline-flex items-center gap-0.5 text-[11px] font-medium text-label-violet-600 hover:text-label-violet-800 hover:underline transition-colors shrink-0 cursor-pointer"
+                                  title={t('providers.btn_get_api_key')}
+                                >
+                                  <span>{t('providers.btn_get_api_key_short')}</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
+                                </button>
+                              )}
+                            </div>
+                          )
+                        ) : selectedProvider.missingApiKey ? (
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEdit(selectedProvider.id, { focusApiKey: true })}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-panel hover:bg-slate-50 active:bg-slate-100 text-label-slate-800 hover:text-label-violet-700 border border-slate-200/90 hover:border-violet-300/80 shadow-2xs text-[11px] font-medium transition-all active:scale-[0.98] shrink-0 cursor-pointer"
+                              title={t('providers.tip_add_api_key')}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                              <span>{t('providers.btn_add_api_key')}</span>
+                            </button>
+                            {keyGuideUrl && (
+                              <button
+                                type="button"
+                                onClick={() => void api.openExternal(keyGuideUrl)}
+                                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-label-violet-600 hover:text-label-violet-800 hover:underline transition-colors shrink-0 cursor-pointer"
+                                title={t('providers.btn_get_api_key')}
+                              >
+                                <span>{t('providers.btn_get_api_key_short')}</span>
+                                <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
+                              </button>
+                            )}
+                          </div>
+                        ) : selectedProvider.isGcp && selectedProvider.hasCredentials === false ? (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(selectedProvider.id)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-panel hover:bg-slate-50 active:bg-slate-100 text-label-slate-800 hover:text-label-violet-700 border border-slate-200/90 hover:border-violet-300/80 shadow-2xs text-[11px] font-medium transition-all active:scale-[0.98] shrink-0 cursor-pointer"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                            <span>{t('providers.badge_configure_credentials')}</span>
+                          </button>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2 min-w-0">
+                            <span className="font-medium text-label-slate-800 truncate">
+                              {selectedProvider.authMethod}
+                            </span>
+                            {keyGuideUrl && (
+                              <button
+                                type="button"
+                                onClick={() => void api.openExternal(keyGuideUrl)}
+                                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-label-violet-600 hover:text-label-violet-800 hover:underline transition-colors shrink-0 cursor-pointer"
+                                title={t('providers.btn_get_api_key')}
+                              >
+                                <span>{t('providers.btn_get_api_key_short')}</span>
+                                <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Row 5: Provider Guide (persists across both View and Edit modes) */}
+                    {selectedProvider.providerGuideUrl && (
+                      <div className="flex items-center gap-3 px-3.5 min-h-[38px] py-1.5">
+                        <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500">
+                          {t('providers.lbl_provider_guide')}
+                        </span>
+                        <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void api.openExternal(selectedProvider.providerGuideUrl!)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-label-violet-600 hover:text-label-violet-800 hover:underline transition-colors cursor-pointer truncate"
+                          >
+                            <span className="truncate">{t('providers.btn_view_provider_guide')}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
+                          </button>
+                          {isInlineEditing && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteProvider(selectedProvider.id)}
+                              disabled={isSaving || isVerifyingAuth}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium text-label-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50 shrink-0 animate-in fade-in duration-150"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>{t('providers.btn_delete')}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Slim Delete Row when Edit mode is active and no Provider Guide row exists */}
+                    {isInlineEditing && !selectedProvider.providerGuideUrl && (
+                      <div className="flex items-center justify-end px-3.5 py-1.5 bg-slate-50/60 animate-in fade-in duration-150">
                         <button
                           type="button"
-                          onClick={() => setCardSearchKeyword('')}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-label-slate-400 hover:text-label-slate-600 p-0.5 rounded cursor-pointer"
-                          title={t('common.clear_search')}
+                          onClick={() => handleDeleteProvider(selectedProvider.id)}
+                          disabled={isSaving || isVerifyingAuth}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium text-label-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
                         >
-                          <X className="w-3 h-3" />
+                          <Trash2 className="w-3 h-3" />
+                          <span>{t('providers.btn_delete')}</span>
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
 
-                    <div className="flex items-center gap-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200/80 shadow-2xs shrink-0">
-                    {(() => {
-                      const availCount = cardBatchTesting && cardBatchProgress ? cardBatchProgress.available : cardModelData.available.length
-                      return (
-                      <button
-                        type="button"
-                        onClick={() => setCardStatusFilter('available')}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap active:scale-95 ${cardStatusFilter === 'available'
-                          ? availCount > 0
-                            ? 'bg-emerald-600 text-white ring-2 ring-emerald-500/40 shadow-xs'
-                            : 'bg-slate-600 text-white ring-2 ring-slate-400/40 shadow-xs'
-                          : availCount > 0
-                            ? 'bg-emerald-50 text-label-emerald-700 hover:bg-emerald-100 border border-emerald-200/60'
-                            : 'bg-slate-100 text-label-slate-500 hover:bg-slate-200 border border-slate-200/70'
-                          }`}
-                        title={t('providers.tip_filter_avail')}
+                    {/* Inline Auth Verification Failure Banner */}
+                    {isInlineEditing && saveAuthFailure && (
+                      <div
+                        role="alert"
+                        className={`px-3.5 py-2.5 flex items-start justify-between gap-2.5 text-xs ${
+                          saveAuthFailure.kind === 'auth'
+                            ? 'bg-rose-50/95 text-label-rose-800'
+                            : 'bg-amber-50/95 text-label-amber-900'
+                        }`}
                       >
-                        <Check className="w-3 h-3 stroke-[3]" />
-                        <span>{availCount}</span>
-                      </button>
-                      )
-                    })()}
-
-                      <button
-                        type="button"
-                        onClick={() => setCardStatusFilter('unavailable')}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap active:scale-95 ${cardStatusFilter === 'unavailable'
-                          ? 'bg-slate-700 text-white ring-2 ring-slate-500/40 shadow-xs'
-                          : 'bg-slate-200 text-label-slate-700 hover:bg-slate-300'
-                          }`}
-                        title={t('providers.tip_filter_unavail')}
-                      >
-                        <X className="w-3 h-3 stroke-[3]" />
-                        <span>{cardBatchTesting && cardBatchProgress ? cardBatchProgress.unavailable : cardModelData.unavailable.length}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setCardStatusFilter('all')}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer ${cardStatusFilter === 'all'
-                          ? 'bg-violet-600 text-white shadow-2xs'
-                          : 'text-label-slate-600 hover:text-label-slate-900 hover:bg-slate-200/60'
-                          }`}
-                        title={t('providers.tip_filter_all')}
-                      >
-                        {t('providers.filter_all_count', { count: cardModelData.all.length })}
-                      </button>
-                    </div>
-
-                    {cardBatchProgress && (
-                      <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-panel border border-slate-200/90 shadow-2xs animate-in fade-in duration-200 shrink-0">
-                        <div className="flex items-center gap-1.5">
-                          <div className="w-16 sm:w-20 h-2 rounded-full bg-slate-100 border border-slate-200/80 overflow-hidden relative">
-                            <div
-                              className="h-full bg-gradient-to-r from-violet-500 via-indigo-500 to-emerald-500 transition-all duration-200 rounded-full"
-                              style={{
-                                width: `${cardBatchProgress.total > 0
-                                  ? Math.min(100, Math.round((cardBatchProgress.completed / cardBatchProgress.total) * 100))
-                                  : 0
-                                  }%`,
-                              }}
-                            />
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <AlertCircle
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              saveAuthFailure.kind === 'auth' ? 'text-label-rose-600' : 'text-label-amber-600'
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold leading-snug">
+                              {saveAuthFailure.kind === 'auth'
+                                ? t('providers.auth_verify_failed_title')
+                                : t('providers.auth_verify_transient_title')}
+                            </div>
+                            <p
+                              className="text-[11px] font-mono opacity-85 mt-0.5 break-words line-clamp-2 select-text"
+                              title={saveAuthFailure.error}
+                            >
+                              {saveAuthFailure.error}
+                            </p>
                           </div>
-                          <span className="font-mono font-bold text-label-violet-700 text-xs">
-                            {cardBatchProgress.total > 0
-                              ? `${Math.round((cardBatchProgress.completed / cardBatchProgress.total) * 100)}%`
-                              : '0%'}
-                          </span>
                         </div>
-
-                        <div className="h-3 w-px bg-slate-200" />
-
-                        <div className="flex items-center gap-1 font-mono text-[11px] text-label-slate-600">
-                          <span className="text-label-slate-400">{t('providers.lbl_tested_progress')}</span>
-                          <span className="font-bold text-label-slate-800">{cardBatchProgress.completed}</span>
-                          <span className="text-label-slate-400">/</span>
-                          <span className="text-label-slate-500">{cardBatchProgress.total}</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {saveAuthFailure.kind === 'transient' && (
+                            <button
+                              type="button"
+                              disabled={isSaving || isVerifyingAuth}
+                              onClick={() => void saveUpstream({ forceDisabled: true })}
+                              className="px-2.5 py-1 rounded-lg bg-panel border border-amber-300/80 text-label-amber-900 hover:bg-amber-100/70 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                            >
+                              {t('providers.btn_save_as_disabled')}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={t('common.close')}
+                            onClick={() => setSaveAuthFailure(null)}
+                            className="p-1 rounded-lg opacity-70 hover:opacity-100 hover:bg-black/5 transition-colors cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
                     )}
-                  </div>
-                </div>
+                  </form>
+                )
+              })()}
 
-                {cardModelData.filtered.length === 0 ? (
-                  <div className="text-center py-8 bg-slate-50/60 rounded-2xl border border-dashed border-slate-200 text-xs text-label-slate-500 space-y-2.5">
-                    <p>{t('providers.empty_filtered_models')}</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCardStatusFilter('all')
-                        setCardSearchKeyword('')
-                        setModelCategoryFilter('all')
-                      }}
-                      className="px-3.5 py-1.5 rounded-xl bg-panel border border-slate-200 text-label-violet-600 font-medium hover:bg-violet-50 transition-all cursor-pointer shadow-2xs"
-                    >
-                      {t('providers.btn_reset_filters')}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 pt-1">
-                    {cardModelData.filtered.map((mName) => {
-                      const item = cardModelStatus[mName] || { status: 'idle', enabled: true }
-                      const cat = getModelCategoryInfo(mName)
-                      return (
-                        <div
-                          key={mName}
-                          className={`flex items-center justify-between p-2.5 rounded-xl border transition-all ${!item.enabled
-                            ? 'bg-slate-50/60 border-slate-200 text-label-slate-400 opacity-75'
-                            : item.status === 'success'
-                              ? 'bg-panel border-emerald-200/80 shadow-2xs'
-                              : item.status === 'skipped'
-                                ? 'bg-slate-50/40 border-slate-200/90'
-                                : item.status === 'error'
-                                  ? 'bg-rose-50/30 border-rose-200'
-                                  : 'bg-panel border-slate-200/80 shadow-2xs'
+              <div className="pt-4 border-t border-slate-100">
+                {(() => {
+                  const chatItems = cardSelectorItems.filter((item) => getModelCategoryInfo(item.name).isChat)
+                  const verifiedChatCount = chatItems.filter(
+                    (item) => item.status === 'success' && item.enabled
+                  ).length
+                  const totalChatCount = chatItems.length
+                  return (
+                    <ProviderModelSelector
+                      resetKey={`card:${selectedId}`}
+                      items={cardSelectorItems}
+                      headerBadge={
+                        totalChatCount > 0 ? (
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium border ${
+                              verifiedChatCount > 0 && selectedProvider.enabled
+                                ? 'bg-emerald-50 text-label-emerald-700 border-emerald-200/80'
+                                : 'bg-amber-50 text-label-amber-800 border-amber-200/80'
                             }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0 pr-2">
+                          >
                             <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${!item.enabled
-                                ? item.error?.startsWith('cloud_deprecated:')
-                                  ? 'bg-amber-400'
-                                  : 'bg-slate-300'
-                                : item.status === 'success'
-                                  ? 'bg-emerald-500 shadow-xs shadow-emerald-500/50'
-                                  : item.status === 'skipped'
-                                    ? 'bg-sky-400'
-                                    : item.status === 'error'
-                                      ? 'bg-rose-500'
-                                      : item.status === 'testing'
-                                        ? 'bg-violet-500 animate-pulse'
-                                        : 'bg-slate-300'
-                                }`}
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                verifiedChatCount > 0 && selectedProvider.enabled ? 'bg-emerald-500' : 'bg-amber-500'
+                              }`}
                             />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono font-medium text-label-slate-800 text-xs truncate" title={mName}>
-                                  {mName}
-                                </span>
-                                {!cat.isChat && (
-                                  <span
-                                    className={`px-1.5 py-0.2 rounded text-[9px] font-medium border shrink-0 ${cat.badgeStyle}`}
-                                    title={cat.desc}
-                                  >
-                                    {cat.badge}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[10px] text-label-slate-400 flex items-center gap-1.5 mt-0.5 min-w-0">
-                                {item.status === 'testing' ? (
-                                  <span className="text-label-violet-600 font-medium flex items-center gap-1 whitespace-nowrap">
-                                    <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" /> {t('providers.status_probing')}
-                                  </span>
-                                ) : !item.enabled ? (
-                                  item.error?.startsWith('cloud_deprecated:') ? (
-                                    <span
-                                      className="text-label-amber-700 font-medium truncate"
-                                      title={t('cloud.model_deprecated_tooltip')}
-                                    >
-                                      {t('cloud.model_deprecated_badge')}
-                                    </span>
-                                  ) : item.status === 'error' && item.error ? (
-                                    <span className="text-label-rose-600 font-medium truncate" title={item.error}>
-                                      {item.error.slice(0, 24)}
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 min-w-0 whitespace-nowrap">
-                                      <span className="text-label-amber-600 font-medium">{t('providers.status_disabled')}</span>
-                                      {item.status === 'success' && item.latency !== undefined && (
-                                        <span className="text-label-slate-400 font-mono">· {item.latency}ms</span>
-                                      )}
-                                    </span>
-                                  )
-                                ) : item.status === 'success' ? (
-                                  <span className="text-label-emerald-600 font-bold font-mono whitespace-nowrap">
-                                    {item.latency !== undefined
-                                      ? t('providers.status_avail_ms', { ms: item.latency })
-                                      : t('providers.status_avail')}
-                                  </span>
-                                ) : item.status === 'skipped' ? (
-                                  <span className="text-label-sky-600 font-medium truncate" title={item.error || cat.desc}>
-                                    {item.error ? item.error.slice(0, 22) : t('providers.status_special_skip')}
-                                  </span>
-                                ) : item.status === 'error' ? (
-                                  <span className="text-label-rose-600 font-medium truncate" title={item.error || t('providers.status_unavail')}>
-                                    {item.error ? item.error.slice(0, 24) : t('providers.status_unavail')}
-                                  </span>
-                                ) : (
-                                  <span className="truncate">{!cat.isChat ? cat.label : t('providers.status_untested')}</span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleCardTestSingleModel(mName)}
-                              disabled={item.status === 'testing'}
-                              className="p-1 rounded-lg text-label-slate-400 hover:text-label-violet-600 hover:bg-violet-50 transition-colors cursor-pointer"
-                              title={cat.isChat ? t('providers.tip_test_single') : t('providers.tip_non_text', { desc: cat.desc })}
-                            >
-                              {item.status === 'testing' ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-label-violet-600" />
-                              ) : (
-                                <Play className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleCardToggleModelEnabled(mName)}
-                              className={`relative inline-flex h-4.5 w-8 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${item.enabled ? 'bg-emerald-500' : 'bg-slate-200'
-                                }`}
-                              title={item.enabled ? t('providers.tip_toggle_off') : t('providers.tip_toggle_on')}
-                            >
-                              <span
-                                className={`pointer-events-none inline-block h-3.5 w-3.5 transform rounded-full bg-panel shadow ring-0 transition duration-200 ease-in-out ${item.enabled ? 'translate-x-3.5' : 'translate-x-0'
-                                  }`}
-                              />
-                            </button>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
+                            <span>
+                              {verifiedChatCount > 0
+                                ? selectedProvider.enabled
+                                  ? t('providers.badge_auto_pool_verified', {
+                                      verified: verifiedChatCount,
+                                      total: totalChatCount,
+                                    })
+                                  : t('providers.badge_auto_pool_provider_disabled', {
+                                      verified: verifiedChatCount,
+                                      total: totalChatCount,
+                                    })
+                                : t('providers.badge_auto_pool_unverified', { total: totalChatCount })}
+                            </span>
+                          </span>
+                        ) : undefined
+                      }
+                      hint={
+                        verifiedChatCount === 0 && totalChatCount > 0 ? (
+                          <p className="text-[11px] text-label-slate-400 leading-relaxed">
+                            {t('providers.models_toggle_hint')}
+                          </p>
+                        ) : undefined
+                      }
+                      onFetch={handleCardFetchModels}
+                      fetching={cardFetching}
+                      fetchLabel={t('providers.btn_refetch_models')}
+                      fetchTitle={t('providers.tip_refetch_models')}
+                      onBatchProbe={(targets) => void handleCardBatchTestAll(targets)}
+                      onStopBatchProbe={cancelCardBatchProbe}
+                      batchProbing={cardBatchTesting}
+                      batchProgress={cardBatchProgress}
+                      onTestSingle={(mName) => void handleCardTestSingleModel(mName)}
+                      onSave={handleCardSaveStatus}
+                      saving={cardSaving}
+                      hasUnsavedChanges={cardHasUnsavedChanges}
+                      onToggleModel={handleCardToggleModelEnabled}
+                      onBatchToggle={handleCardBatchToggle}
+                      onDisableFailed={handleCardDisableAllFailed}
+                      newModelInput={cardNewModelInput}
+                      onNewModelInputChange={setCardNewModelInput}
+                      onAddModels={handleCardAddModels}
+                      onRemoveModel={handleCardRemoveModel}
+                      searchInputMarker
+                      tableMaxHeightClass="max-h-[420px]"
+                    />
+                  )
+                })()}
               </div>
               </div>
             )}
@@ -4163,6 +5403,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                 )}
               </div>
             )}
+            </div>
           </div>
         </ModalSurface>
       )}
@@ -4187,8 +5428,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           icon: <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-label-slate-500" />,
         }
         const activePresetItem = presetEntries.find((item) => item.id === selectedPreset) || null
-        const isPresetSummaryCompact =
-          modalMode === 'add' && !showEndpointConfig && Boolean(activePresetItem)
+        const isPresetSummaryCompact = !showEndpointConfig && Boolean(activePresetItem)
         const shortProtocolBadge =
           formType === 'openai_chat'
             ? 'OpenAI Chat'
@@ -4202,21 +5442,46 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
             ? 'Vertex AI'
             : 'OpenAI Compatible'
         return (
-        <ModalSurface label={modalMode === 'edit' ? t('providers.modal_edit_title', { name: formName }) : t('providers.modal_add_title')} onDismiss={requestCloseEditor}>
+        <ModalSurface
+          placement="end"
+          maxWidthClass="max-w-3xl"
+          label={t('providers.modal_add_title')}
+          onDismiss={requestCloseEditor}
+        >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`bg-panel rounded-2xl shadow-2xl border border-slate-200/90 ${
-              modalMode === 'add'
-                ? 'w-[760px] h-[min(628px,88vh)]'
-                : isVertexProviderType(formType)
-                ? 'w-[540px] h-[min(620px,88vh)]'
-                : 'w-[540px] max-h-[88vh]'
-            } max-w-[calc(100vw-2rem)] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150`}
+            className="bg-panel h-full w-full shadow-2xl border-l border-slate-200/80 flex flex-col overflow-hidden animate-in fade-in slide-in-from-right-4 duration-200"
           >
+            {/* Fixed macOS Drawer Header */}
+            <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3 bg-slate-50/50 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-violet-50 border border-violet-200/80 text-label-violet-700 flex items-center justify-center shrink-0">
+                  <Plus className="w-4 h-4 stroke-[2.5]" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-label-slate-900 leading-tight truncate">
+                    {t('providers.modal_add_title')}
+                  </h3>
+                  <p className="text-[11px] text-label-slate-500 mt-0.5 truncate">
+                    {t('providers.modal_add_subtitle')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label={t('common.close')}
+                disabled={isSaving || isBatchTesting || isVerifyingAuth}
+                onClick={requestCloseEditor}
+                className="p-1.5 rounded-xl text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
             {toastMsg && (
               <div
                 role="status"
-                className={`px-5 py-2 text-xs font-medium border-b shrink-0 ${
+                className={`px-6 py-2 text-xs font-medium border-b shrink-0 ${
                   toastMsg.type === 'error'
                     ? 'bg-rose-50 border-rose-200/70 text-label-rose-800'
                     : 'bg-slate-50 border-slate-200/70 text-label-slate-700'
@@ -4226,40 +5491,9 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
               </div>
             )}
 
-            {/* Fixed macOS Sheet Header */}
-            <div className="px-5 py-3.5 border-b border-slate-200/70 flex items-center justify-between bg-slate-50/50 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-violet-100 text-label-violet-700 flex items-center justify-center shrink-0">
-                  {modalMode === 'edit' ? <Edit2 className="w-3.5 h-3.5" /> : <Plus className="w-4 h-4 stroke-[2.5]" />}
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-label-slate-900 leading-tight truncate">
-                    {modalMode === 'edit'
-                      ? t('providers.modal_edit_title', { name: formName })
-                      : t('providers.modal_add_title')}
-                  </h3>
-                  <p className="text-[11px] text-label-slate-400 mt-0.5 truncate">
-                    {modalMode === 'edit'
-                      ? t('providers.modal_edit_subtitle')
-                      : t('providers.modal_add_subtitle')}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label={t('common.close')}
-                disabled={isSaving || isBatchTesting}
-                onClick={requestCloseEditor}
-                className="p-1 rounded-lg text-label-slate-400 hover:text-label-slate-600 hover:bg-slate-200/50 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Split Body: Left macOS Preset Sidebar (Add Mode) + Right Form Pane */}
+            {/* Split Body: Left macOS Preset Sidebar + Right Form Pane */}
             <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
-              {modalMode === 'add' && (
-                <aside className="sm:w-[196px] shrink-0 bg-slate-50/80 dark:bg-canvas/55 border-b sm:border-b-0 sm:border-r border-slate-200/70 flex flex-col min-h-0">
+              <aside className="sm:w-[192px] shrink-0 bg-slate-50/80 dark:bg-canvas/55 border-b sm:border-b-0 sm:border-r border-slate-200/70 flex flex-col min-h-0">
                   <div className="hidden sm:flex items-center gap-1.5 px-3 pt-3 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-label-slate-400 shrink-0">
                     <Sparkles className="w-3 h-3 text-label-violet-500" />
                     <span>{t('providers.modal_sidebar_presets')}</span>
@@ -4275,7 +5509,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                           key={item.id}
                           type="button"
                           aria-pressed={isSelected}
-                          disabled={isSaving || isBatchTesting}
+                          disabled={isSaving || isBatchTesting || isVerifyingAuth}
                           onClick={() => applyPreset(item.id)}
                           className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11.5px] whitespace-nowrap sm:w-full text-left transition-all cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                             isSelected
@@ -4294,7 +5528,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                     <button
                       type="button"
                       aria-pressed={selectedPreset === 'custom'}
-                      disabled={isSaving || isBatchTesting}
+                      disabled={isSaving || isBatchTesting || isVerifyingAuth}
                       onClick={() => applyPreset('custom')}
                       className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11.5px] whitespace-nowrap sm:w-full text-left transition-all cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                         selectedPreset === 'custom'
@@ -4311,7 +5545,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                     <div className="hidden sm:block px-2.5 py-2 border-t border-slate-200/70 shrink-0">
                       <button
                         type="button"
-                        disabled={isSaving || isBatchTesting}
+                        disabled={isSaving || isBatchTesting || isVerifyingAuth}
                         onClick={() => {
                           closeAddModal()
                           onOpenCloudImport('catalog')
@@ -4325,13 +5559,12 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                     </div>
                   )}
                 </aside>
-              )}
 
               <form
                 id="provider-editor-form"
                 onSubmit={handleSaveUpstream}
                 noValidate
-                className="flex-1 min-w-0 overflow-y-auto [scrollbar-gutter:stable] px-5 py-4 space-y-3.5 text-xs"
+                className="flex-1 min-w-0 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 space-y-4 text-xs"
               >
                 {/* Compact Preset Connection Summary Bar (official presets in Add mode) */}
                 {isPresetSummaryCompact && activePresetItem && (
@@ -4385,17 +5618,13 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                     <input
                       type="text"
                       data-tour="form-name"
-                      disabled={modalMode === 'edit'}
                       placeholder={t('providers.modal_id_multi_placeholder')}
                       value={formName}
                       onChange={(e) => setFormName(e.target.value)}
-                      className={`w-full px-3 py-1.5 rounded-xl border border-slate-200 font-mono text-xs transition-all ${modalMode === 'edit'
-                        ? 'bg-slate-100 text-label-slate-500 cursor-not-allowed'
-                        : 'text-label-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500'
-                        }`}
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 font-mono text-xs transition-all text-label-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500"
                     />
                     <span className="text-[10px] text-label-slate-400 mt-0.5 block">
-                      {modalMode === 'edit' ? t('providers.modal_id_readonly_hint') : t('providers.modal_id_multi_hint')}
+                      {t('providers.modal_id_multi_hint')}
                     </span>
                   </div>
 
@@ -4420,7 +5649,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                   <div data-tour="form-type">
                     <div className="flex items-center justify-between mb-1">
                       <label className="block font-semibold text-label-slate-700">{t('providers.modal_type_label')}</label>
-                      {modalMode === 'add' && activePresetItem && (
+                      {activePresetItem && (
                         <button
                           type="button"
                           onClick={() => setShowEndpointConfig(false)}
@@ -4568,8 +5797,30 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
               {isVertexProviderType(formType) && formAuthType === 'credentials_json' ? (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="provider-credentials-json" className="font-semibold text-label-slate-700">
-                      {t('providers.credentials_json_label')} <span className="text-label-rose-500">*</span>
+                    <label htmlFor="provider-credentials-json" className="font-semibold text-label-slate-700 inline-flex items-center gap-1.5 flex-wrap">
+                      <span>
+                        {t('providers.credentials_json_label')} <span className="text-label-rose-500">*</span>
+                      </span>
+                      {isCurrentAuthVerified && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium ${
+                            currentVerifiedAuthKind === 'quota_limited'
+                              ? 'bg-sky-50 border-sky-200/80 text-label-sky-700'
+                              : 'bg-emerald-50 border-emerald-200/80 text-label-emerald-700'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              currentVerifiedAuthKind === 'quota_limited' ? 'bg-sky-500' : 'bg-emerald-500'
+                            }`}
+                          />
+                          <span>
+                            {currentVerifiedAuthKind === 'quota_limited'
+                              ? t('providers.badge_auth_verified_quota')
+                              : t('providers.badge_auth_verified')}
+                          </span>
+                        </span>
+                      )}
                     </label>
                     <div className="flex items-center gap-1.5">
                       <input
@@ -4672,20 +5923,35 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
                   <div>
                     <label className="block font-semibold text-label-slate-700 mb-1 flex items-center justify-between">
-                      <span>
-                        {t('providers.modal_api_key_label')}{' '}
-                        {modalMode === 'add' ? (
+                      <span className="inline-flex items-center gap-1.5 flex-wrap">
+                        <span>
+                          {t('providers.modal_api_key_label')}{' '}
                           <span className="text-label-rose-500">*</span>
-                        ) : (
-                          <span className="text-label-slate-400 font-normal">{t('providers.modal_api_key_edit_hint')}</span>
+                        </span>
+                        {isCurrentAuthVerified && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium ${
+                              currentVerifiedAuthKind === 'quota_limited'
+                                ? 'bg-sky-50 border-sky-200/80 text-label-sky-700'
+                                : 'bg-emerald-50 border-emerald-200/80 text-label-emerald-700'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                currentVerifiedAuthKind === 'quota_limited' ? 'bg-sky-500' : 'bg-emerald-500'
+                              }`}
+                            />
+                            <span>
+                              {currentVerifiedAuthKind === 'quota_limited'
+                                ? t('providers.badge_auth_verified_quota')
+                                : t('providers.badge_auth_verified')}
+                            </span>
+                          </span>
                         )}
                       </span>
                       {(() => {
-                        const editingRaw = modalMode === 'edit' ? rawConfig?.providers?.find((pr) => pr.name === formName) : undefined
                         const modalKeyUrl = resolveFreeLLMProviderUrl(
                           {
-                            cloudId: editingRaw?.cloud_id,
-                            source: editingRaw?.source,
                             name: formName,
                             baseUrl: formBaseURL,
                             type: formType,
@@ -4710,7 +5976,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       <input
                         type={showKey ? 'text' : 'password'}
                         data-tour="form-auth"
-                        data-initial-focus={modalMode === 'add' ? '' : undefined}
+                        data-initial-focus=""
                         placeholder={formBaseURL.toLowerCase().includes('opencode.ai') ? 'oc_sk_...' : 'sk-...'}
                         value={formApiKey}
                         onChange={(e) => setFormApiKey(e.target.value)}
@@ -4749,214 +6015,191 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                 </>
               )}
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <label className="font-semibold text-label-slate-700">
-                      {t('providers.modal_models_label')} ({modelPills.length})
-                    </label>
+              <div className="pt-2 border-t border-slate-100">
+                <ProviderModelSelector
+                  resetKey={`add:${modalSelectorResetNonce}`}
+                  items={modalSelectorItems}
+                  headerExtraLeft={
                     <button
                       type="button"
                       onClick={() => {
                         if (modelViewMode === 'pills') {
                           setModelViewMode('text')
                         } else {
-                          syncPillsFromString(formModels)
+                          const currentSelectedCsv = selectedModelPills.map((p) => p.name).join(', ')
+                          if (formModels.trim() !== currentSelectedCsv.trim()) {
+                            syncPillsFromString(formModels)
+                            setModalSelectorResetNonce((n) => n + 1)
+                          }
                           setModelViewMode('pills')
                         }
                       }}
-                      className="text-[10px] text-label-violet-600 hover:text-label-violet-800 underline cursor-pointer ml-1"
+                      className="text-[11px] text-label-violet-600 hover:text-label-violet-800 hover:underline cursor-pointer shrink-0"
                     >
                       {modelViewMode === 'pills' ? t('providers.modal_switch_text') : t('providers.modal_switch_pills')}
                     </button>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    {modalBatchProgress && (
-                      <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-100 text-[10px] font-mono border border-slate-200">
-                        <span className="font-bold text-label-violet-700">
-                          {modalBatchProgress.total > 0
-                            ? `${Math.round((modalBatchProgress.completed / modalBatchProgress.total) * 100)}%`
-                            : '0%'}
-                        </span>
-                        <span className="text-label-slate-400">({modalBatchProgress.completed}/{modalBatchProgress.total})</span>
-                        <span className="text-label-emerald-600 font-bold">✓{modalBatchProgress.available}</span>
-                        <span className="text-label-rose-600 font-bold">✗{modalBatchProgress.unavailable}</span>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={handleBatchTestAll}
-                      disabled={isBatchTesting || modelPills.length === 0}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-label-emerald-700 border border-emerald-200/80 text-[11px] font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
-                      title={t('providers.modal_batch_test')}
-                    >
-                      {isBatchTesting ? (
-                        <Loader2 className="w-3 h-3 animate-spin text-label-emerald-600" />
-                      ) : (
-                        <Zap className="w-3 h-3 text-label-emerald-500 fill-emerald-500" />
-                      )}
-                      <span>{isBatchTesting ? t('providers.modal_batch_testing') : t('providers.modal_batch_test')}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      data-tour="form-fetch-models"
-                      onClick={handleFetchModels}
-                      disabled={isFetchingModels}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 text-label-violet-700 border border-violet-200/80 text-[11px] font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
-                      title={t('providers.modal_fetch_now')}
-                    >
-                      <RefreshCw className={`w-3 h-3 ${isFetchingModels ? 'animate-spin' : ''}`} />
-                      <span>{isFetchingModels ? t('providers.modal_fetching') : t('providers.modal_fetch_now')}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {modelViewMode === 'pills' ? (
-                  <div className="bg-slate-50/70 rounded-xl border border-slate-200/80 p-2.5 min-h-[80px] max-h-40 overflow-y-auto space-y-2">
-                    <div className="flex flex-wrap gap-1.5 items-center">
-                      {modelPills.map((pill) => (
-                        <div
-                          key={pill.name}
-                          className={`inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-lg text-xs font-mono border transition-all ${pill.status === 'success'
-                            ? 'bg-emerald-50 text-label-emerald-800 border-emerald-200'
-                            : pill.status === 'error'
-                              ? 'bg-rose-50 text-label-rose-700 border-rose-200'
-                              : pill.status === 'testing'
-                                ? 'bg-violet-50 text-label-violet-700 border-violet-200 animate-pulse'
-                                : 'bg-panel text-label-slate-700 border-slate-200/80 hover:border-slate-300 shadow-2xs'
-                            }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleTestSingleModel(pill.name)}
-                            disabled={pill.status === 'testing'}
-                            className="flex items-center gap-1 cursor-pointer hover:opacity-80"
-                            title={t('providers.tip_test_single')}
-                          >
-                            {pill.status === 'testing' ? (
-                              <Loader2 className="w-3 h-3 animate-spin text-label-violet-600" />
-                            ) : pill.status === 'success' ? (
-                              <span className="flex items-center gap-0.5 text-[10px] text-label-emerald-600 font-bold">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                {pill.latency}ms
-                              </span>
-                            ) : pill.status === 'error' ? (
-                              <span
-                                className="flex items-center gap-0.5 text-[10px] text-label-rose-600 font-bold"
-                                title={pill.error || t('providers.status_unavail')}
-                              >
-                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                                {t('providers.status_unavail')}
-                              </span>
-                            ) : (
-                              <Play className="w-2.5 h-2.5 text-label-slate-400 hover:text-label-violet-600" />
-                            )}
-                          </button>
-
-                          <span className="font-medium">{pill.name}</span>
-
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveSinglePill(pill.name)}
-                            className="p-0.5 rounded text-label-slate-400 hover:text-label-slate-600 hover:bg-slate-200/50 transition-colors cursor-pointer"
-                            title={t('providers.tip_remove_from_list')}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
-
-                      <div className="inline-flex items-center gap-1">
-                        <input
-                          type="text"
-                          data-tour="form-models"
-                          placeholder={t('providers.modal_add_model_placeholder')}
-                          value={newModelInput}
-                          onChange={(e) => setNewModelInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              handleAddCustomPill()
-                            }
-                          }}
-                          className="w-28 px-2 py-1 rounded-lg border border-dashed border-slate-300 text-label-slate-700 bg-panel placeholder-slate-400 text-[11px] focus:outline-none focus:border-violet-500 focus:w-40 transition-all font-mono"
-                        />
-                      </div>
+                  }
+                  textMode={modelViewMode === 'text'}
+                  textModeContent={
+                    <div>
+                      <input
+                        type="text"
+                        data-tour="form-models"
+                        placeholder="deepseek-chat, deepseek-reasoner"
+                        value={formModels}
+                        onChange={(e) => {
+                          setFormModels(e.target.value)
+                          parsePillsFromString(e.target.value)
+                          setModalSelectorResetNonce((n) => n + 1)
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-panel text-label-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 font-mono text-xs transition-all"
+                      />
+                      <span className="text-[10.5px] text-label-slate-400 mt-1 block">
+                        {t('providers.modal_models_comma_hint')}
+                      </span>
                     </div>
-
-                    {modelPills.some((p) => p.status === 'error') && (
-                      <div className="pt-1.5 border-t border-slate-200/60 flex items-center justify-between text-[11px]">
-                        <span className="text-label-rose-600 font-medium">
-                          {t('models.tab_disabled')}: {modelPills.filter((p) => p.status === 'error').length}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleRemoveFailedModels}
-                          className="flex items-center gap-1 text-label-rose-600 hover:text-label-rose-800 font-semibold cursor-pointer underline"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>{t('providers.remove_failed_models')}</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div>
-                    <input
-                      type="text"
-                      placeholder="deepseek-chat, deepseek-reasoner"
-                      value={formModels}
-                      onChange={(e) => {
-                        setFormModels(e.target.value)
-                        parsePillsFromString(e.target.value)
-                      }}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-label-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 font-mono text-xs transition-all"
-                    />
-                    <span className="text-[10px] text-label-slate-400 mt-1 block">
-                      {t('providers.modal_models_comma_hint')}
-                    </span>
-                  </div>
-                )}
+                  }
+                  onFetch={handleFetchModels}
+                  fetching={isFetchingModels}
+                  fetchDisabled={isVerifyingAuth}
+                  fetchLabel={t('providers.modal_fetch_now')}
+                  fetchTitle={t('providers.modal_fetch_now')}
+                  fetchTourId="form-fetch-models"
+                  onBatchProbe={(targets) => void handleBatchTestAll(targets)}
+                  onStopBatchProbe={cancelModalBatchProbe}
+                  batchProbing={isBatchTesting}
+                  batchProbeDisabled={isVerifyingAuth}
+                  batchProgress={modalBatchProgress}
+                  onTestSingle={(mName) => void handleTestSingleModel(mName)}
+                  onToggleModel={handleTogglePillSelected}
+                  onBatchToggle={handleModalBatchToggle}
+                  onDisableFailed={handleDisableFailedModalPills}
+                  newModelInput={newModelInput}
+                  onNewModelInputChange={setNewModelInput}
+                  onAddModels={handleAddCustomPill}
+                  onRemoveModel={handleRemoveModalPill}
+                  addInputTourId="form-models"
+                  tableMaxHeightClass="max-h-[min(360px,42vh)]"
+                />
               </div>
               </form>
             </div>
 
-            {/* Fixed macOS Sheet Footer */}
-            <div className="px-5 py-3 border-t border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-2 shrink-0 text-xs">
-              {modalMode === 'edit' ? (
-                <button
-                  type="button"
-                  onClick={() => handleDeleteProvider(formName)}
-                  disabled={isSaving}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 text-label-rose-600 hover:bg-rose-50 text-xs font-medium transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>{t('providers.btn_delete')}</span>
-                </button>
-              ) : onOpenCloudImport ? (
-                <button
-                  type="button"
-                  disabled={isSaving || isBatchTesting}
-                  onClick={() => {
-                    closeAddModal()
-                    onOpenCloudImport('catalog')
-                  }}
-                  className="sm:hidden inline-flex items-center gap-1.5 text-[11px] font-medium text-label-slate-500 hover:text-label-violet-700 cursor-pointer disabled:opacity-50"
-                >
-                  <Cloud className="w-3.5 h-3.5 text-label-slate-400 shrink-0" />
-                  <span>{t('providers.modal_cloud_import_short')}</span>
-                </button>
-              ) : (
-                <div />
-              )}
+            {/* Pre-save Auth Verification Failure Banner */}
+            {saveAuthFailure && (
+              <div
+                role="alert"
+                className={`px-6 py-3 border-t flex items-start justify-between gap-3 shrink-0 text-xs ${
+                  saveAuthFailure.kind === 'auth'
+                    ? 'bg-rose-50/95 border-rose-200/80 text-label-rose-800'
+                    : 'bg-amber-50/95 border-amber-200/80 text-label-amber-900'
+                }`}
+              >
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  <AlertCircle
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      saveAuthFailure.kind === 'auth' ? 'text-label-rose-600' : 'text-label-amber-600'
+                    }`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold leading-snug">
+                      {saveAuthFailure.kind === 'auth'
+                        ? t('providers.auth_verify_failed_title')
+                        : t('providers.auth_verify_transient_title')}
+                    </div>
+                    <p
+                      className="text-[11px] font-mono opacity-85 mt-0.5 break-words line-clamp-2 select-text"
+                      title={saveAuthFailure.error}
+                    >
+                      {saveAuthFailure.error}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {saveAuthFailure.kind === 'transient' && (
+                    <button
+                      type="button"
+                      disabled={isSaving || isVerifyingAuth}
+                      onClick={() => void saveUpstream({ forceDisabled: true })}
+                      className="px-2.5 py-1 rounded-lg bg-panel border border-amber-300/80 text-label-amber-900 hover:bg-amber-100/70 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                    >
+                      {t('providers.btn_save_as_disabled')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={t('common.close')}
+                    onClick={() => setSaveAuthFailure(null)}
+                    className="p-1 rounded-lg opacity-70 hover:opacity-100 hover:bg-black/5 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
 
-              <div className="flex items-center gap-2 ml-auto">
+            {/* Fixed macOS Drawer Footer */}
+            <div className="px-6 py-3.5 border-t border-slate-200/80 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3 shrink-0 text-xs">
+              <div className="flex items-center gap-3 min-w-0">
+                <label
+                  className={`inline-flex items-center gap-2 select-none min-w-0 ${
+                    canEnableProvider && !(isSaving || isBatchTesting || isVerifyingAuth)
+                      ? 'cursor-pointer'
+                      : 'cursor-not-allowed'
+                  }`}
+                  title={
+                    !canEnableProvider
+                      ? t('providers.modal_enable_blocked_tip')
+                      : effectiveFormEnabled
+                        ? t('providers.modal_enable_on_tip')
+                        : t('providers.modal_enable_off_tip')
+                  }
+                >
+                  <span className="relative inline-flex items-center shrink-0">
+                    <input
+                      type="checkbox"
+                      className="sr-only"
+                      checked={effectiveFormEnabled}
+                      disabled={!canEnableProvider || isSaving || isBatchTesting || isVerifyingAuth}
+                      onChange={(e) => setFormEnabled(e.target.checked)}
+                    />
+                    <span
+                      className={`w-8 h-[18px] rounded-full transition-colors relative after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-[14px] after:h-[14px] after:rounded-full after:bg-white after:shadow-2xs after:transition-transform ${
+                        effectiveFormEnabled
+                          ? 'bg-emerald-500 after:translate-x-[14px]'
+                          : 'bg-slate-300 dark:bg-slate-600'
+                      } ${!canEnableProvider ? 'opacity-50' : ''}`}
+                    />
+                  </span>
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`text-xs font-medium whitespace-nowrap ${
+                        !canEnableProvider
+                          ? 'text-label-slate-400'
+                          : effectiveFormEnabled
+                            ? 'text-label-slate-700'
+                            : 'text-label-slate-500'
+                      }`}
+                    >
+                      {!canEnableProvider
+                        ? t('providers.modal_enable_blocked')
+                        : effectiveFormEnabled
+                          ? t('providers.modal_enable_on')
+                          : t('providers.modal_enable_off')}
+                    </span>
+                    {!canEnableProvider && (
+                      <span className="hidden sm:inline text-[11px] text-label-amber-700 truncate">
+                        · {t('providers.modal_enable_blocked_reason')}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0 ml-auto">
                 <button
                   type="button"
-                  disabled={isSaving || isBatchTesting}
+                  disabled={isSaving || isBatchTesting || isVerifyingAuth}
                   onClick={requestCloseEditor}
                   className="px-3.5 py-1.5 rounded-xl bg-panel border border-slate-200 text-label-slate-600 hover:bg-slate-50 transition-colors font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -4966,11 +6209,22 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                   type="submit"
                   form="provider-editor-form"
                   data-tour="add-provider-confirm"
-                  disabled={isSaving || isBatchTesting}
+                  disabled={isSaving || isBatchTesting || isVerifyingAuth}
                   className="px-4 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-semibold shadow-xs transition-all disabled:opacity-50 cursor-pointer active:scale-95 flex items-center gap-1.5"
-                  title={isBatchTesting ? t('providers.toast_wait_batch_test') : undefined}
+                  title={
+                    isVerifyingAuth
+                      ? t('providers.toast_wait_auth_verify')
+                      : isBatchTesting
+                        ? t('providers.toast_wait_batch_test')
+                        : undefined
+                  }
                 >
-                  {isSaving ? (
+                  {isVerifyingAuth ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{t('providers.modal_verifying_auth')}</span>
+                    </>
+                  ) : isSaving ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       <span>{t('common.saving')}</span>
@@ -4983,7 +6237,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                   ) : (
                     <>
                       <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                      <span>{modalMode === 'edit' ? t('providers.modal_save_edit') : t('providers.modal_save_add')}</span>
+                      <span>{t('providers.modal_save_add')}</span>
                     </>
                   )}
                 </button>
@@ -4994,9 +6248,23 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         )
       })()}
 
-      <ConfirmModal isOpen={confirmDiscard} variant="danger" title={t('providers.discard_title')}
-        cancelText={t('providers.keep_editing')} confirmText={t('providers.discard')}
-        onClose={() => setConfirmDiscard(false)} onConfirm={closeAddModal} />
+      <ConfirmModal
+        isOpen={confirmDiscard}
+        variant="danger"
+        title={t('providers.discard_title')}
+        cancelText={t('providers.keep_editing')}
+        confirmText={t('providers.discard')}
+        onClose={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          if (discardActionRef.current === 'inline_edit') {
+            closeInlineEdit()
+          } else if (discardActionRef.current === 'close_drawer') {
+            finalizeCloseDetailDrawer()
+          } else {
+            closeAddModal()
+          }
+        }}
+      />
       <ConfirmModal
         isOpen={Boolean(deleteConfirmName)}
         onClose={() => setDeleteConfirmName(null)}

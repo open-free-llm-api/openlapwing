@@ -139,7 +139,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       const trimmed = m.trim()
       if (!trimmed) return false
       const st = p.model_status?.[trimmed]
-      return st === undefined || st.available !== false
+      return st === undefined || (st.available !== false && !st.disabled)
     })
   }, [])
 

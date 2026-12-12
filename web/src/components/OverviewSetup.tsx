@@ -20,14 +20,14 @@ export function OverviewSetup({ config, agents, activity, paused, onNavigate, on
   const isKeylessCurated = (p: (typeof active)[number]) => p.source === 'freellm_curated' && !p.api_key?.trim()
   const testable = active.filter(p => !isKeylessCurated(p))
   const verifiedProvider =
-    testable.find(p => p.models?.some(model => p.model_status?.[model]?.available)) ||
-    active.find(p => p.models?.some(model => p.model_status?.[model]?.available))
+    testable.find(p => p.models?.some(model => p.model_status?.[model]?.available && !p.model_status?.[model]?.disabled)) ||
+    active.find(p => p.models?.some(model => p.model_status?.[model]?.available && !p.model_status?.[model]?.disabled))
   const verified = Boolean(verifiedProvider)
   const provider =
     verifiedProvider ||
-    testable.find(p => p.models?.some(model => p.model_status?.[model]?.available !== false)) ||
+    testable.find(p => p.models?.some(model => p.model_status?.[model]?.available !== false && !p.model_status?.[model]?.disabled)) ||
     testable[0] ||
-    active.find(p => p.models?.some(model => p.model_status?.[model]?.available !== false)) ||
+    active.find(p => p.models?.some(model => p.model_status?.[model]?.available !== false && !p.model_status?.[model]?.disabled)) ||
     active[0]
   const proxyAgents = agents.filter(a => a.supports_proxy !== false && a.integration_mode !== 'config_only')
   const connected = proxyAgents.find(a => a.active_mode === 'gateway' || a.active_mode === 'direct_provider' || (!a.active_mode && a.status === 'configured'))
@@ -62,7 +62,7 @@ export function OverviewSetup({ config, agents, activity, paused, onNavigate, on
     if (provider && action === 'models') return onNavigate('providers', { selectedId: provider.name })
     if (current === 2 && provider) {
       const model =
-        provider.models?.find((m) => provider.model_status?.[m]?.available) || provider.models?.[0] || ''
+        provider.models?.find((m) => provider.model_status?.[m]?.available && !provider.model_status?.[m]?.disabled) || provider.models?.[0] || ''
       return onNavigate('playground', { provider: provider.name, model })
     }
     onNavigate('agents')

@@ -193,6 +193,7 @@ export interface SessionSyncResponse {
 
 export interface ModelHealth {
   available: boolean
+  disabled?: boolean
   latency_ms?: number
   error?: string
   updated_at?: number

@@ -361,12 +361,12 @@ func isModelDisabledOnProvider(prov config.ProviderConfig, candidates ...string)
 		if m == "" {
 			continue
 		}
-		if st, ok := prov.ModelStatus[m]; ok && !st.Available {
+		if st, ok := prov.ModelStatus[m]; ok && st.IsServingDisabled() {
 			return true
 		}
 		norm := adapter.NormalizeModel(m)
 		if norm != m {
-			if st, ok := prov.ModelStatus[norm]; ok && !st.Available {
+			if st, ok := prov.ModelStatus[norm]; ok && st.IsServingDisabled() {
 				return true
 			}
 		}
@@ -375,8 +375,9 @@ func isModelDisabledOnProvider(prov config.ProviderConfig, candidates ...string)
 }
 
 // isModelVerifiedAvailableOnProvider reports whether a model has an explicit
-// health probe status with Available == true. Untested models (absent from
-// ModelStatus) return false and are never admitted into the smart auto pool.
+// health probe status with Available == true and is not manually disabled.
+// Untested models (absent from ModelStatus) return false and are never admitted
+// into the smart auto pool.
 func isModelVerifiedAvailableOnProvider(prov config.ProviderConfig, candidates ...string) bool {
 	if prov.ModelStatus == nil {
 		return false
@@ -386,12 +387,12 @@ func isModelVerifiedAvailableOnProvider(prov config.ProviderConfig, candidates .
 			continue
 		}
 		if st, ok := prov.ModelStatus[m]; ok {
-			return st.Available
+			return st.IsVerifiedHealthyAndEnabled()
 		}
 		norm := adapter.NormalizeModel(m)
 		if norm != m {
 			if st, ok := prov.ModelStatus[norm]; ok {
-				return st.Available
+				return st.IsVerifiedHealthyAndEnabled()
 			}
 		}
 	}
@@ -714,10 +715,10 @@ func (r *Router) getInProviderFallbackModel(cand config.ProviderConfig, currentM
 				continue
 			}
 		} else if cand.ModelStatus != nil {
-			if st, ok := cand.ModelStatus[m]; ok && !st.Available {
+			if st, ok := cand.ModelStatus[m]; ok && st.IsServingDisabled() {
 				continue
 			}
-			if st, ok := cand.ModelStatus[cleanM]; ok && !st.Available {
+			if st, ok := cand.ModelStatus[cleanM]; ok && st.IsServingDisabled() {
 				continue
 			}
 		}

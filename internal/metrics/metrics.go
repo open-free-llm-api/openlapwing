@@ -1710,7 +1710,7 @@ func deriveProviderHealthFromModelStatus(prov config.ProviderConfig) model.Provi
 		if !ok {
 			continue
 		}
-		if !st.Available && strings.HasPrefix(st.Error, "cloud_deprecated:") {
+		if st.Disabled || (!st.Available && strings.HasPrefix(st.Error, "cloud_deprecated:")) {
 			continue
 		}
 		if st.UpdatedAt > latestUpdated {
@@ -1764,6 +1764,48 @@ func (m *Manager) ClearProviderHealth(provider string) {
 	m.mu.Unlock()
 }
 
+// SyncProviderHealthFromModelStatus reconciles cached runtime health after
+// model selection or model_status changes so failures on newly disabled models
+// do not leave the provider stuck in a degraded state.
+func (m *Manager) SyncProviderHealthFromModelStatus(prov config.ProviderConfig) {
+	if m == nil || strings.TrimSpace(prov.Name) == "" {
+		return
+	}
+	derived := deriveProviderHealthFromModelStatus(prov)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h, exists := m.healthMap[prov.Name]
+	if !exists || h == nil {
+		return
+	}
+	if h.TotalCalls == 0 {
+		delete(m.healthMap, prov.Name)
+		return
+	}
+	switch derived.Status {
+	case "healthy":
+		h.Status = "healthy"
+		h.LastError = ""
+		if derived.LastLatency > 0 {
+			h.LastLatency = derived.LastLatency
+		}
+		if derived.LastCheck != "" && derived.LastCheck != "-" {
+			h.LastCheck = derived.LastCheck
+		}
+	case "degraded":
+		h.Status = "degraded"
+		h.LastError = derived.LastError
+		if derived.LastCheck != "" && derived.LastCheck != "-" {
+			h.LastCheck = derived.LastCheck
+		}
+	default:
+		if h.Status == "degraded" {
+			h.Status = "idle"
+			h.LastError = ""
+		}
+	}
+}
+
 func (m *Manager) recordProbeStatus(provider string, dur time.Duration, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1814,7 +1856,7 @@ func (m *Manager) TriggerHealthCheck(ctx context.Context, cfg *config.Config, cl
 			modelName := prov.Models[0]
 			for _, candM := range prov.Models {
 				if prov.ModelStatus != nil {
-					if st, ok := prov.ModelStatus[candM]; ok && !st.Available {
+					if st, ok := prov.ModelStatus[candM]; ok && st.IsServingDisabled() {
 						continue
 					}
 				}

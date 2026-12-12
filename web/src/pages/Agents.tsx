@@ -312,7 +312,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
     if (!p || !Array.isArray(p.models)) return []
     return p.models.filter((m) => {
       const st = p.model_status?.[m]
-      return st === undefined || st.available !== false
+      return st === undefined || (st.available !== false && !st.disabled)
     })
   }
 

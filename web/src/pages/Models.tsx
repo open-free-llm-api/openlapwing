@@ -221,7 +221,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
               if (!provActive) continue
               if (provs.some((pr) => pr.id === p.name) && p.model_status?.[item.id] !== undefined) {
                 const st = p.model_status[item.id]
-                if (st.available !== false && st.latency_ms && st.latency_ms > 0) {
+                if (st.available !== false && !st.disabled && st.latency_ms && st.latency_ms > 0) {
                   if (minLatency === undefined || st.latency_ms < minLatency) {
                     minLatency = st.latency_ms
                   }

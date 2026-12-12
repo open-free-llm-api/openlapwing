@@ -40,12 +40,12 @@ func isProviderModelDisabled(p config.ProviderConfig, modelName string) bool {
 	if p.ModelStatus == nil {
 		return false
 	}
-	if st, ok := p.ModelStatus[modelName]; ok && !st.Available {
+	if st, ok := p.ModelStatus[modelName]; ok && st.IsServingDisabled() {
 		return true
 	}
 	clean := adapter.NormalizeModel(modelName)
 	for k, st := range p.ModelStatus {
-		if !st.Available && (strings.EqualFold(k, modelName) || adapter.NormalizeModel(k) == clean) {
+		if st.IsServingDisabled() && (strings.EqualFold(k, modelName) || adapter.NormalizeModel(k) == clean) {
 			return true
 		}
 	}

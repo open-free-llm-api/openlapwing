@@ -675,3 +675,216 @@ func TestDeferAutoDisablePreventsPrematureMidBatchDeactivation(t *testing.T) {
 		t.Fatalf("expected batch-prov active with good-2 verified, got active=%v status=%+v", s.GetConfig().ActiveProviders, s.GetConfig().Providers[0].ModelStatus)
 	}
 }
+
+func TestModelDisabledPreservesProbeAvailability(t *testing.T) {
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "gateway.db")
+	metricsMgr, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatalf("InitMetrics: %v", err)
+	}
+	defer metricsMgr.Close()
+
+	cfg := &config.Config{
+		DBPath:          dbPath,
+		ActiveProviders: []string{"openrouter"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:    "openrouter",
+				Type:    "openai_chat",
+				BaseURL: "https://openrouter.example/v1",
+				APIKey:  "sk-test",
+				Models:  []string{"paid-pro", "free-flash-free"},
+				ModelStatus: map[string]config.ModelHealth{
+					"paid-pro":        {Available: true, LatencyMs: 420, UpdatedAt: 100},
+					"free-flash-free": {Available: true, LatencyMs: 180, UpdatedAt: 100},
+				},
+			},
+		},
+	}
+
+	client := &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"pong"}}]}`)),
+		}, nil
+	})}
+	registry := adapter.NewRegistry()
+	s := NewServer(cfg, router.NewRouter(cfg, client, metricsMgr, registry), nil, client, registry, "")
+	s.AttachMetrics(metricsMgr)
+
+	// 1. User deselects paid-pro while preserving its healthy probe record.
+	wSave := httptest.NewRecorder()
+	s.handleAPIProviderModelsStatus(wSave, httptest.NewRequest("POST", "/api/providers/models/status", strings.NewReader(
+		`{"provider":"openrouter","models":["paid-pro","free-flash-free"],"model_status":{"paid-pro":{"available":true,"disabled":true,"latency_ms":420,"updated_at":100},"free-flash-free":{"available":true,"latency_ms":180,"updated_at":100}}}`,
+	)))
+	if wSave.Code != http.StatusOK {
+		t.Fatalf("save models-status failed: %d %s", wSave.Code, wSave.Body.String())
+	}
+
+	reloaded := &config.Config{DBPath: dbPath}
+	if err := config.LoadSecretsAndProvidersFromDB(metricsMgr.DB(), reloaded); err != nil {
+		t.Fatalf("reload sqlite failed: %v", err)
+	}
+	paidStatus := reloaded.Providers[0].ModelStatus["paid-pro"]
+	if !paidStatus.Available || !paidStatus.Disabled || paidStatus.LatencyMs != 420 {
+		t.Fatalf("expected paid-pro to preserve available=true, latency=420 with disabled=true, got %+v", paidStatus)
+	}
+	if !isProviderModelDisabled(reloaded.Providers[0], "paid-pro") {
+		t.Fatalf("expected paid-pro to be treated as serving-disabled")
+	}
+	if isProviderModelDisabled(reloaded.Providers[0], "free-flash-free") {
+		t.Fatalf("expected free-flash-free to remain enabled")
+	}
+
+	// 2. /v1/models excludes paid-pro when disabled=true, while keeping free-flash-free.
+	wModels := httptest.NewRecorder()
+	s.Routes().ServeHTTP(wModels, httptest.NewRequest("GET", "/v1/models", nil))
+	if wModels.Code != http.StatusOK {
+		t.Fatalf("/v1/models failed: %d %s", wModels.Code, wModels.Body.String())
+	}
+	if strings.Contains(wModels.Body.String(), `"paid-pro"`) {
+		t.Fatalf("expected disabled paid-pro excluded from /v1/models, got %s", wModels.Body.String())
+	}
+	if !strings.Contains(wModels.Body.String(), `"free-flash-free"`) {
+		t.Fatalf("expected enabled free-flash-free in /v1/models, got %s", wModels.Body.String())
+	}
+
+	// 3. Re-probing a user-disabled model updates availability without silently
+	// re-enabling it or mutating provider-level runtime health.
+	metricsMgr.ClearProviderHealth("openrouter")
+	wProbe := httptest.NewRecorder()
+	s.handleAPIModelTest(wProbe, httptest.NewRequest("POST", "/api/models/test", strings.NewReader(
+		`{"provider":"openrouter","type":"openai_chat","model":"paid-pro","persist":true}`,
+	)))
+	if wProbe.Code != http.StatusOK {
+		t.Fatalf("re-probe paid-pro failed: %d %s", wProbe.Code, wProbe.Body.String())
+	}
+	afterProbe := s.GetConfig().Providers[0].ModelStatus["paid-pro"]
+	if !afterProbe.Available || !afterProbe.Disabled {
+		t.Fatalf("expected re-probe to keep available=true and preserve disabled=true, got %+v", afterProbe)
+	}
+	probeOnlyCfg := s.GetConfig().Clone()
+	probeOnlyCfg.Providers[0].ModelStatus = map[string]config.ModelHealth{
+		"paid-pro": afterProbe,
+	}
+	stats := metricsMgr.GetDashboardData(probeOnlyCfg)
+	for _, h := range stats.Providers {
+		if h.Name == "openrouter" && h.Status != "idle" {
+			t.Fatalf("expected probing disabled model not to mark provider healthy/degraded, got %+v", h)
+		}
+	}
+}
+
+func TestProviderHasNoAvailableModelsHandlesDisabledAndNonChatModels(t *testing.T) {
+	// Enabled untested non-chat model with user-disabled chat model must NOT be treated as unavailable.
+	provNonChatOnly := config.ProviderConfig{
+		Name:   "embed-prov",
+		Models: []string{"text-embedding-3-small", "gpt-4o"},
+		ModelStatus: map[string]config.ModelHealth{
+			"gpt-4o": {Available: true, Disabled: true},
+		},
+	}
+	if providerHasNoAvailableModels(provNonChatOnly) {
+		t.Fatalf("expected provider with enabled untested non-chat model not to be considered unavailable")
+	}
+
+	// All models explicitly deselected by user -> no available models.
+	provAllDisabled := config.ProviderConfig{
+		Name:   "none-selected",
+		Models: []string{"gpt-4o", "text-embedding-3-small"},
+		ModelStatus: map[string]config.ModelHealth{
+			"gpt-4o":                 {Available: true, Disabled: true},
+			"text-embedding-3-small": {Available: false, Disabled: true},
+		},
+	}
+	if !providerHasNoAvailableModels(provAllDisabled) {
+		t.Fatalf("expected provider with all models deselected to report no available models")
+	}
+
+	// Enabled chat model untested while another chat model is disabled -> must NOT auto-disable.
+	provUntestedEnabledChat := config.ProviderConfig{
+		Name:   "mixed",
+		Models: []string{"paid-pro", "free-flash"},
+		ModelStatus: map[string]config.ModelHealth{
+			"paid-pro": {Available: false, Disabled: true, Error: "HTTP 402"},
+		},
+	}
+	if providerHasNoAvailableModels(provUntestedEnabledChat) {
+		t.Fatalf("expected provider with untested enabled chat model not to be considered unavailable")
+	}
+}
+
+func TestFailedProbeOnDisabledModelDoesNotDisableProviderAndDeselectSyncsHealth(t *testing.T) {
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "gateway.db")
+	metricsMgr, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatalf("InitMetrics: %v", err)
+	}
+	defer metricsMgr.Close()
+
+	cfg := &config.Config{
+		DBPath:          dbPath,
+		ActiveProviders: []string{"p1"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:    "p1",
+				Type:    "openai_chat",
+				BaseURL: "https://p1.example/v1",
+				APIKey:  "sk-test",
+				Models:  []string{"disabled-chat", "failed-chat", "untested-chat"},
+				ModelStatus: map[string]config.ModelHealth{
+					"disabled-chat": {Available: true, Disabled: true, LatencyMs: 120, UpdatedAt: 100},
+					"failed-chat":   {Available: false, Error: "HTTP 402", UpdatedAt: 100},
+				},
+			},
+		},
+	}
+
+	client := &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusPaymentRequired,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"error":"payment required"}`)),
+		}, nil
+	})}
+	registry := adapter.NewRegistry()
+	s := NewServer(cfg, router.NewRouter(cfg, client, metricsMgr, registry), nil, client, registry, "")
+	s.AttachMetrics(metricsMgr)
+
+	// Record a degraded probe status on the provider from failed-chat.
+	metricsMgr.RecordProbeStatus("p1", 50*time.Millisecond, io.EOF)
+
+	// 1. Even if all enabled chat models were previously failed, probing a user-disabled
+	// model that fails must not auto-disable the provider.
+	s.mu.Lock()
+	s.cfg.Providers[0].Models = []string{"disabled-chat", "failed-chat"}
+	s.mu.Unlock()
+	wProbe := httptest.NewRecorder()
+	s.handleAPIModelTest(wProbe, httptest.NewRequest("POST", "/api/models/test", strings.NewReader(
+		`{"provider":"p1","type":"openai_chat","model":"disabled-chat","persist":true}`,
+	)))
+	if wProbe.Code != http.StatusOK {
+		t.Fatalf("probe disabled-chat failed: %d %s", wProbe.Code, wProbe.Body.String())
+	}
+	if !s.GetConfig().IsProviderNameActive("p1") {
+		t.Fatalf("expected failing probe on already-disabled model not to deactivate provider")
+	}
+
+	// 2. Deselecting failed-chat and keeping untested-chat clears stale degraded health in metrics.
+	wSave := httptest.NewRecorder()
+	s.handleAPIProviderModelsStatus(wSave, httptest.NewRequest("POST", "/api/providers/models/status", strings.NewReader(
+		`{"provider":"p1","models":["disabled-chat","failed-chat","untested-chat"],"model_status":{"disabled-chat":{"available":false,"disabled":true,"error":"HTTP 402"},"failed-chat":{"available":false,"disabled":true,"error":"HTTP 402"}}}`,
+	)))
+	if wSave.Code != http.StatusOK {
+		t.Fatalf("save models-status failed: %d %s", wSave.Code, wSave.Body.String())
+	}
+	stats := metricsMgr.GetDashboardData(s.GetConfig())
+	for _, h := range stats.Providers {
+		if h.Name == "p1" && h.Status != "idle" {
+			t.Fatalf("expected deselecting failed model to reconcile stale degraded health to idle, got %+v", h)
+		}
+	}
+}

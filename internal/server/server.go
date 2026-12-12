@@ -1173,7 +1173,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			agg.allProvs = appendUnique(agg.allProvs, prov.Name)
 			if effAvail {
 				agg.availProvs = appendUnique(agg.availProvs, prov.Name)
-				if hasHealth && health.Available && health.LatencyMs > 0 {
+				if hasHealth && health.IsVerifiedHealthyAndEnabled() && health.LatencyMs > 0 {
 					if agg.availLatency == 0 || health.LatencyMs < agg.availLatency {
 						agg.availLatency = health.LatencyMs
 					}
@@ -2710,7 +2710,7 @@ func pickProviderTestCandidates(prov *config.ProviderConfig, limit int) []string
 		if prov.ModelStatus != nil {
 			st, hasStatus = prov.ModelStatus[m]
 		}
-		if hasStatus && !st.Available {
+		if hasStatus && st.IsServingDisabled() {
 			continue
 		}
 		isChat, _, _ := classifyModel(m)
@@ -2757,38 +2757,48 @@ func isModelNotFoundProbeError(err error) bool {
 		strings.Contains(msg, "model_not_found")
 }
 
-// providerHasNoAvailableModels reports whether every testable model on p has
-// been probed/marked and zero listed models remain available.
-// Returns false if p has no models, no model status yet, any model is marked
-// available, or any chat-capable model has not yet been tested.
+// providerHasNoAvailableModels reports whether every enabled testable model on
+// p has been probed/marked and zero enabled models remain available (or the
+// user explicitly deselected every model on p).
+// Returns false if p has no models, no model status yet, any enabled model is
+// verified available, any enabled chat model has not yet been tested, or only
+// untested non-chat models remain enabled.
 func providerHasNoAvailableModels(p config.ProviderConfig) bool {
 	if len(p.Models) == 0 || len(p.ModelStatus) == 0 {
 		return false
 	}
-	totalChat := 0
-	testedChat := 0
-	testedAll := 0
+	enabledTotal := 0
+	enabledChat := 0
+	testedEnabledChat := 0
+	testedEnabledAll := 0
 	for _, m := range p.Models {
 		st, hasStatus := p.ModelStatus[m]
-		if hasStatus && st.Available {
+		if hasStatus && st.IsVerifiedHealthyAndEnabled() {
 			return false
 		}
+		if hasStatus && st.Disabled {
+			continue
+		}
+		enabledTotal++
 		if hasStatus {
-			testedAll++
+			testedEnabledAll++
 		}
 		isChat, _, _ := classifyModel(m)
 		if isChat {
-			totalChat++
+			enabledChat++
 			if !hasStatus {
 				return false
 			}
-			testedChat++
+			testedEnabledChat++
 		}
 	}
-	if totalChat > 0 {
-		return testedChat == totalChat
+	if enabledTotal == 0 {
+		return true
 	}
-	return testedAll == len(p.Models)
+	if enabledChat > 0 {
+		return testedEnabledChat == enabledChat
+	}
+	return testedEnabledAll == enabledTotal
 }
 
 func providerHasAnyVerifiedHealthyModel(p config.ProviderConfig) bool {
@@ -2803,7 +2813,7 @@ func providerHasAnyVerifiedHealthyModel(p config.ProviderConfig) bool {
 		if len(allowed) > 0 && !allowed[m] {
 			continue
 		}
-		if st.Available {
+		if st.IsVerifiedHealthyAndEnabled() {
 			return true
 		}
 	}
@@ -2820,6 +2830,7 @@ func (s *Server) recordProviderModelProbe(providerName, modelName string, availa
 	nextCfg := s.GetConfig()
 	targetIdx := -1
 	availabilityChanged := false
+	wasDisabled := false
 	for i := range nextCfg.Providers {
 		if strings.EqualFold(nextCfg.Providers[i].Name, providerName) {
 			targetIdx = i
@@ -2827,10 +2838,13 @@ func (s *Server) recordProviderModelProbe(providerName, modelName string, availa
 				nextCfg.Providers[i].ModelStatus = make(map[string]config.ModelHealth)
 			}
 			prev, hadPrev := nextCfg.Providers[i].ModelStatus[modelName]
-			prevEffectiveAvail := !hadPrev || prev.Available
-			availabilityChanged = prevEffectiveAvail != available
+			wasDisabled = prev.Disabled
+			prevEffectiveAvail := !hadPrev || !prev.IsServingDisabled()
+			nextEffectiveAvail := available && !prev.Disabled
+			availabilityChanged = prevEffectiveAvail != nextEffectiveAvail
 			nextCfg.Providers[i].ModelStatus[modelName] = config.ModelHealth{
 				Available:      available,
+				Disabled:       prev.Disabled,
 				LatencyMs:      latencyMs,
 				Error:          errMsg,
 				UpdatedAt:      nowUnix,
@@ -2846,7 +2860,7 @@ func (s *Server) recordProviderModelProbe(providerName, modelName string, availa
 
 	targetProv := nextCfg.Providers[targetIdx]
 	providerDisabled := false
-	if allowAutoDisable && !available && providerHasNoAvailableModels(targetProv) {
+	if allowAutoDisable && !available && !wasDisabled && providerHasNoAvailableModels(targetProv) {
 		providerDisabled = nextCfg.DeactivateProvider(targetProv.Name)
 	}
 
@@ -2869,8 +2883,10 @@ func (s *Server) recordProviderModelProbe(providerName, modelName string, availa
 	s.mu.Unlock()
 	s.configWriteMu.Unlock()
 
-	// Keep Overview/metrics provider health synchronized with manual probes.
-	if s.metrics != nil {
+	// Keep Overview/metrics provider health synchronized with manual probes
+	// on models that remain selected for serving (probing a user-disabled
+	// model should not flip provider-level health).
+	if s.metrics != nil && !wasDisabled {
 		if available {
 			s.metrics.RecordProbeStatus(targetProv.Name, time.Duration(latencyMs)*time.Millisecond, nil)
 		} else if !providerHasAnyVerifiedHealthyModel(targetProv) {
@@ -3327,12 +3343,18 @@ func (s *Server) handleAPIProviderModelsStatus(w http.ResponseWriter, r *http.Re
 		}
 	}
 
+	targetProvSnapshot := nextCfg.Providers[targetIdx]
+
 	s.mu.Lock()
 	s.cfg = nextCfg.Clone()
 	s.router.UpdateConfig(s.cfg)
 	cfgSnapshot := s.cfg.Clone()
 	s.mu.Unlock()
 	s.configWriteMu.Unlock()
+
+	if s.metrics != nil {
+		s.metrics.SyncProviderHealthFromModelStatus(targetProvSnapshot)
+	}
 
 	s.syncConfiguredAgents(cfgSnapshot)
 

@@ -117,7 +117,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
               if (!provActive) continue
               if (provs.includes(p.name) && p.model_status?.[m.id] !== undefined) {
                 const st = p.model_status[m.id]
-                if (st.available !== false && st.latency_ms && st.latency_ms > 0) {
+                if (st.available !== false && !st.disabled && st.latency_ms && st.latency_ms > 0) {
                   if (minLatency === undefined || st.latency_ms < minLatency) {
                     minLatency = st.latency_ms
                   }

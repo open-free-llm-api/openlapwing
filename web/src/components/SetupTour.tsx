@@ -125,7 +125,7 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
     const active = providers.filter(
       (p) => config.active_providers == null || config.active_providers.includes(p.name),
     )
-    const verified = active.some((p) => p.models?.some((m) => p.model_status?.[m]?.available))
+    const verified = active.some((p) => p.models?.some((m) => p.model_status?.[m]?.available && !p.model_status?.[m]?.disabled))
     const keylessCurated = providers.some((p) => p.source === 'freellm_curated' && !p.api_key?.trim())
     const hasTestable = active.some((p) => !(p.source === 'freellm_curated' && !p.api_key?.trim()))
     const needsKey = !verified && !s.setup_activity.playground_succeeded && keylessCurated && !hasTestable

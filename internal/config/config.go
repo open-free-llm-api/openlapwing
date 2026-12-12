@@ -410,10 +410,24 @@ func (c *Config) DeactivateProvider(providerName string) bool {
 
 type ModelHealth struct {
 	Available      bool   `json:"available" toml:"available"`
+	Disabled       bool   `json:"disabled,omitempty" toml:"disabled,omitempty"`
 	LatencyMs      int64  `json:"latency_ms,omitempty" toml:"latency_ms,omitempty"`
 	Error          string `json:"error,omitempty" toml:"error,omitempty"`
 	UpdatedAt      int64  `json:"updated_at,omitempty" toml:"updated_at,omitempty"`
 	SupportsVision *bool  `json:"supports_vision,omitempty" toml:"supports_vision,omitempty"`
+}
+
+// IsServingDisabled reports whether this model is excluded from routing/serving,
+// either because the user explicitly deselected it (Disabled) or because its last
+// health probe marked it unavailable (!Available).
+func (h ModelHealth) IsServingDisabled() bool {
+	return h.Disabled || !h.Available
+}
+
+// IsVerifiedHealthyAndEnabled reports whether this model passed a health probe
+// and remains selected by the user for serving.
+func (h ModelHealth) IsVerifiedHealthyAndEnabled() bool {
+	return h.Available && !h.Disabled
 }
 
 const DefaultDirName = ".lapwing"

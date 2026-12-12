@@ -660,7 +660,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     if (activeLower && !activeLower.has(p.name.toLowerCase())) return
                     ;(p.models || []).forEach((m) => {
                       const st = p.model_status?.[m]
-                      if (st === undefined || st.available !== false) unique.add(m)
+                      if (st === undefined || (st.available !== false && !st.disabled)) unique.add(m)
                     })
                   })
                   return unique.size
