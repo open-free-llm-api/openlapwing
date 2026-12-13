@@ -17,7 +17,7 @@ generate_auto_changelog() {
   local feats="" fixes="" improvs="" docs="" others=""
   local hash subject line
 
-  while IFS=$'\t' read -r hash subject; do
+  while IFS=$'\t' read -r hash subject || [ -n "${hash}" ]; do
     [ -z "${hash}" ] && continue
     # Skip release-bump commits
     case "${subject}" in
@@ -31,7 +31,7 @@ generate_auto_changelog() {
       docs:*|docs\(*) docs="${docs}${line}"$'\n' ;;
       *) others="${others}${line}"$'\n' ;;
     esac
-  done < <(git log --no-merges --pretty=format:'%h%x09%s' ${range})
+  done < <(git log --no-merges --pretty=tformat:'%h%x09%s' ${range})
 
   if [ -n "${feats}" ]; then
     printf '### Features\n%s\n' "${feats}"
