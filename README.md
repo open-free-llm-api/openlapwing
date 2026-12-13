@@ -11,6 +11,7 @@
 **Run Claude Code, Codex, OpenCode, Pi, Antigravity CLI, Hermes Agent, and OpenClaw on any model**<br>
 with lossless cross-protocol translation, custom routing chains, prompt-cache sticky affinity, automatic failover, and one-click takeover & safe restore.
 
+[![Website](https://img.shields.io/badge/website-openlapwing.org-0071e3)](https://openlapwing.org)
 [![Release](https://img.shields.io/github/v/release/open-free-llm-api/openlapwing?color=165bf8&label=release)](https://github.com/open-free-llm-api/openlapwing/releases)
 [![Downloads](https://img.shields.io/github/downloads/open-free-llm-api/openlapwing/total?color=10b981&label=downloads)](https://github.com/open-free-llm-api/openlapwing/releases)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-111111)](https://github.com/open-free-llm-api/openlapwing/releases)
@@ -18,9 +19,9 @@ with lossless cross-protocol translation, custom routing chains, prompt-cache st
 [![React](https://img.shields.io/badge/React%2019-TypeScript-61DAFB?logo=react&logoColor=black)](web/package.json)
 [![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
-**English** · [简体中文](README_ZH.md)
+**English** · [简体中文](README_ZH.md) · [Русский](docs/i18n/README.ru.md) · [Français](docs/i18n/README.fr.md) · [Português](docs/i18n/README.pt.md) · [Español](docs/i18n/README.es.md) · [日本語](docs/i18n/README.ja.md)
 
-**[Why OpenLapwing?](#why-openlapwing) · [Screenshots](#screenshots) · [Providers](#supported-providers) · [Download](#download--installation) · [Compare](#how-openlapwing-compares) · [FAQ](#faq)**
+**[Website](https://openlapwing.org) · [Why OpenLapwing?](#why-openlapwing) · [Screenshots](#screenshots) · [Providers](#supported-providers) · [Download](#download--installation) · [Compare](#how-openlapwing-compares) · [FAQ](#faq)**
 
 </div>
 
@@ -114,7 +115,27 @@ OpenLapwing supports 5 upstream adapter types, letting you combine official pay-
 
 ## Download & Installation
 
-### Prebuilt Releases (Recommended)
+### One-Line Installers (Recommended)
+
+Every script downloads directly from GitHub Releases and verifies official `checksums.sha256`:
+
+```bash
+# macOS (installs OpenLapwing.app to /Applications & clears Gatekeeper) / Linux (auto .deb or CLI)
+curl -fsSL https://openlapwing.org/install.sh | sh
+
+# Headless CLI only (macOS / Linux servers, includes embedded Web UI at http://127.0.0.1:8399)
+curl -fsSL https://openlapwing.org/install.sh | sh -s -- --cli
+```
+
+```powershell
+# Windows PowerShell (installs OpenLapwing.exe + Start Menu shortcut; set $env:OPENLAPWING_CLI="1" for CLI)
+irm https://openlapwing.org/install.ps1 | iex
+```
+
+Scenario setup guides on **[openlapwing.org](https://openlapwing.org)**:
+[Vertex AI & GCP Credits in Claude Code](https://openlapwing.org/guides/claude-code-vertex-ai/) · [DeepSeek / OpenRouter / Ollama in Claude Code](https://openlapwing.org/guides/claude-code-deepseek-openrouter/) · [Claude & Gemini in Codex CLI](https://openlapwing.org/guides/codex-cli-claude-gemini/) · [Aggregate All LLM APIs & 429 Failover](https://openlapwing.org/guides/aggregate-llm-apis-429-failover/)
+
+### Prebuilt Releases
 
 All prebuilt desktop packages and headless CLI binaries are published automatically on **[GitHub Releases](https://github.com/open-free-llm-api/openlapwing/releases/latest)** (including [`checksums.sha256`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/checksums.sha256)).
 

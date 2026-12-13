@@ -11,6 +11,7 @@
 **在一个地方统一驱动 Claude Code、Codex、OpenCode、Pi、Antigravity CLI、Hermes Agent 与 OpenClaw**<br>
 支持无损跨协议转换、自定义路由链、Prompt 缓存亲缘路由、配额耗尽自动容灾，以及一键接管与安全还原配置。
 
+[![Website](https://img.shields.io/badge/官网-openlapwing.org-0071e3)](https://openlapwing.org/zh/)
 [![Release](https://img.shields.io/github/v/release/open-free-llm-api/openlapwing?color=165bf8&label=release)](https://github.com/open-free-llm-api/openlapwing/releases)
 [![Downloads](https://img.shields.io/github/downloads/open-free-llm-api/openlapwing/total?color=10b981&label=downloads)](https://github.com/open-free-llm-api/openlapwing/releases)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-111111)](https://github.com/open-free-llm-api/openlapwing/releases)
@@ -18,9 +19,9 @@
 [![React](https://img.shields.io/badge/React%2019-TypeScript-61DAFB?logo=react&logoColor=black)](web/package.json)
 [![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
-[English](README.md) · **简体中文**
+[English](README.md) · **简体中文** · [Русский](docs/i18n/README.ru.md) · [Français](docs/i18n/README.fr.md) · [Português](docs/i18n/README.pt.md) · [Español](docs/i18n/README.es.md) · [日本語](docs/i18n/README.ja.md)
 
-**[为什么选择 OpenLapwing](#为什么选择-openlapwing) · [界面预览](#界面预览) · [支持上游](#支持的上游渠道) · [下载与安装](#下载与安装) · [同类对比](#与同类项目的区别) · [常见问题](#常见问题)**
+**[官方网站](https://openlapwing.org/zh/) · [为什么选择 OpenLapwing](#为什么选择-openlapwing) · [界面预览](#界面预览) · [支持上游](#支持的上游渠道) · [下载与安装](#下载与安装) · [同类对比](#与同类项目的区别) · [常见问题](#常见问题)**
 
 </div>
 
@@ -114,7 +115,27 @@ OpenLapwing 内置 5 类上游适配器，可将官方按量付费 API、免费�
 
 ## 下载与安装
 
-### 下载预编译安装包（推荐）
+### 一行命令安装（推荐）
+
+脚本直接从 GitHub Releases 下载并严格校验官方 `checksums.sha256`：
+
+```bash
+# macOS（自动安装 OpenLapwing.app 并清除未签名隔离属性）/ Linux（自动装 .deb 或 CLI）
+curl -fsSL https://openlapwing.org/install.sh | sh
+
+# 仅安装无头 CLI（适合 Linux 服务器 / SSH，启动自带 http://127.0.0.1:8399 Web 控制台）
+curl -fsSL https://openlapwing.org/install.sh | sh -s -- --cli
+```
+
+```powershell
+# Windows PowerShell（自动下载校验并创建开始菜单快捷方式；设置 $env:OPENLAPWING_CLI="1" 装无头 CLI）
+irm https://openlapwing.org/install.ps1 | iex
+```
+
+场景配置教程（**[openlapwing.org/zh/](https://openlapwing.org/zh/)**）：
+[GCP / Vertex AI 接入 Claude Code](https://openlapwing.org/guides/claude-code-vertex-ai/) · [Claude Code 接入 DeepSeek / OpenRouter / Ollama](https://openlapwing.org/guides/claude-code-deepseek-openrouter/) · [Codex CLI 使用 Claude / Gemini](https://openlapwing.org/guides/codex-cli-claude-gemini/) · [本地聚合所有 LLM API 与 429 容灾](https://openlapwing.org/guides/aggregate-llm-apis-429-failover/)
+
+### 下载预编译安装包
 
 各平台桌面端安装包与无头 CLI 二进制文件均自动发布在 **[GitHub Releases](https://github.com/open-free-llm-api/openlapwing/releases/latest)**（同时附带 [`checksums.sha256`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/checksums.sha256) 校验文件）：
 
