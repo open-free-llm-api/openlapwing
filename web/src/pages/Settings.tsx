@@ -36,7 +36,13 @@ import {
   Star,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { setLanguage } from '../i18n'
+import {
+  setLanguage,
+  SUPPORTED_LANGUAGES,
+  normalizeLanguage,
+  getDateLocale,
+  type SupportedLanguage,
+} from '../i18n'
 import { getProviderIcon } from '../components/ProviderIcons'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { CustomSelect } from '../components/CustomSelect'
@@ -590,7 +596,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   }
 
-  const handleChangeLanguage = (lang: 'en' | 'zh') => {
+  const handleChangeLanguage = (lang: SupportedLanguage) => {
     setLanguage(lang, true)
   }
 
@@ -1993,30 +1999,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       {t('settings.language_desc')}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 bg-panel p-1 rounded-xl border border-slate-200/80 shadow-2xs">
-                    <button
-                      type="button"
-                      onClick={() => handleChangeLanguage('en')}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                        i18n.language.startsWith('en')
-                          ? 'bg-violet-600 text-white shadow-2xs'
-                          : 'text-label-slate-600 hover:text-label-slate-900'
-                      }`}
-                    >
-                      English
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleChangeLanguage('zh')}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                        i18n.language.startsWith('zh')
-                          ? 'bg-violet-600 text-white shadow-2xs'
-                          : 'text-label-slate-600 hover:text-label-slate-900'
-                      }`}
-                    >
-                      {t('settings.lang_zh')}
-                    </button>
-                  </div>
+                  <CustomSelect
+                    value={normalizeLanguage(i18n.language)}
+                    onChange={(val) => handleChangeLanguage(normalizeLanguage(val))}
+                    options={SUPPORTED_LANGUAGES.map((item) => ({
+                      value: item.code,
+                      label: item.label,
+                      subLabel: item.subLabel,
+                    }))}
+                    searchable={false}
+                    className="w-44 shrink-0"
+                    menuMinWidth={190}
+                    title={t('settings.lbl_language')}
+                  />
                 </div>
 
                 <div className="flex items-center justify-between pb-3 border-b border-slate-200/60">
@@ -2229,7 +2224,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         <span className="text-xs text-label-slate-500">
                           {t('settings.about_published_on', {
                             date: new Date(localUpdateInfo.published_at).toLocaleDateString(
-                              i18n.language?.startsWith('zh') ? 'zh-CN' : 'en-US'
+                              getDateLocale(i18n.language)
                             ),
                           })}
                         </span>

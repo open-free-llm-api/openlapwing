@@ -29,8 +29,15 @@ function extractPrintfVerbs(str) {
 
 const errors = []
 
+const requiredLocales = ['en', 'zh', 'ru', 'fr', 'pt', 'es', 'ja']
+
 // 1. Validate web/src/i18n/locales/*.json against en.json
 const files = (await readdir(webLocaleDir)).filter((f) => f.endsWith('.json')).sort()
+for (const lang of requiredLocales) {
+  if (!files.includes(`${lang}.json`)) {
+    errors.push(`web locales: missing required locale "${lang}.json"`)
+  }
+}
 if (!files.includes('en.json')) {
   errors.push('web locales: missing baseline en.json')
 } else {
@@ -64,25 +71,36 @@ if (!files.includes('en.json')) {
 
 // 2. Validate cmd/desktop/locales.json
 const desktopLocales = JSON.parse(await readFile(desktopLocalePath, 'utf8'))
-if (!desktopLocales.en || !desktopLocales.zh) {
-  errors.push('cmd/desktop/locales.json: expected both "en" and "zh" sections')
-} else {
-  const enDesk = flatten(desktopLocales.en)
-  const zhDesk = flatten(desktopLocales.zh)
-  for (const [key, baseVal] of enDesk) {
-    if (!zhDesk.has(key)) {
-      errors.push(`cmd/desktop/locales.json (zh): missing key "${key}"`)
-      continue
-    }
-    const baseVerbs = extractPrintfVerbs(baseVal).join(',')
-    const gotVerbs = extractPrintfVerbs(zhDesk.get(key)).join(',')
-    if (baseVerbs !== gotVerbs) {
-      errors.push(`cmd/desktop/locales.json (zh):${key}: printf verb mismatch (${gotVerbs} vs ${baseVerbs})`)
-    }
+for (const lang of requiredLocales) {
+  if (!desktopLocales[lang]) {
+    errors.push(`cmd/desktop/locales.json: missing required section "${lang}"`)
   }
-  for (const key of zhDesk.keys()) {
-    if (!enDesk.has(key)) {
-      errors.push(`cmd/desktop/locales.json (zh): extra key "${key}"`)
+}
+if (desktopLocales.en) {
+  const enDesk = flatten(desktopLocales.en)
+  for (const [lang, section] of Object.entries(desktopLocales)) {
+    if (lang === 'en') continue
+    const desk = flatten(section)
+    for (const [key, baseVal] of enDesk) {
+      if (!desk.has(key)) {
+        errors.push(`cmd/desktop/locales.json (${lang}): missing key "${key}"`)
+        continue
+      }
+      const val = desk.get(key)
+      if (typeof val !== typeof baseVal) {
+        errors.push(`cmd/desktop/locales.json (${lang}):${key}: type mismatch (${typeof val} vs ${typeof baseVal})`)
+        continue
+      }
+      const baseVerbs = extractPrintfVerbs(baseVal).join(',')
+      const gotVerbs = extractPrintfVerbs(val).join(',')
+      if (baseVerbs !== gotVerbs) {
+        errors.push(`cmd/desktop/locales.json (${lang}):${key}: printf verb mismatch (${gotVerbs} vs ${baseVerbs})`)
+      }
+    }
+    for (const key of desk.keys()) {
+      if (!enDesk.has(key)) {
+        errors.push(`cmd/desktop/locales.json (${lang}): extra key "${key}"`)
+      }
     }
   }
 }
@@ -95,4 +113,4 @@ if (errors.length > 0) {
   process.exit(1)
 }
 
-console.log(`i18n check passed (${files.length} web locales + desktop locales).`)
+console.log(`i18n check passed (${files.length} web locales + ${Object.keys(desktopLocales).length} desktop locales).`)

@@ -1735,9 +1735,7 @@ func (s *Server) handleAPIUISettings(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, "invalid json")
 			return
 		}
-		if body.Language != "en" && body.Language != "zh" {
-			body.Language = "en"
-		}
+		body.Language = config.NormalizeUILanguage(body.Language)
 		if err := config.SaveUISettings(body); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "failed to save settings: "+err.Error())
 			return

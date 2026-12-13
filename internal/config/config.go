@@ -828,7 +828,47 @@ func SaveConfig(path string, cfg *Config) error {
 }
 
 type UISettings struct {
-	Language string `json:"language"` // "en" or "zh"
+	Language string `json:"language"` // "en", "zh", "ru", "fr", "pt", "es", "ja"
+}
+
+// SupportedUILanguages lists the canonical UI language codes supported by the
+// embedded web dashboard and desktop tray.
+var SupportedUILanguages = []string{"en", "zh", "ru", "fr", "pt", "es", "ja"}
+
+// IsSupportedUILanguage reports whether lang is a canonical supported UI language code.
+func IsSupportedUILanguage(lang string) bool {
+	switch lang {
+	case "en", "zh", "ru", "fr", "pt", "es", "ja":
+		return true
+	default:
+		return false
+	}
+}
+
+func detectLanguageFromLocaleTag(raw string) (string, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return "", false
+	}
+	parts := strings.FieldsFunc(s, func(r rune) bool {
+		return r == '-' || r == '_' || r == '.' || r == '@' || r == ' ' || r == '\t' || r == '"' || r == '\'' || r == ','
+	})
+	if len(parts) == 0 {
+		return "", false
+	}
+	if IsSupportedUILanguage(parts[0]) {
+		return parts[0], true
+	}
+	return "", false
+}
+
+// NormalizeUILanguage maps a locale tag or language code to a canonical supported UI language,
+// falling back to "en".
+func NormalizeUILanguage(raw string) string {
+	if lang, ok := detectLanguageFromLocaleTag(raw); ok {
+		return lang
+	}
+	return "en"
 }
 
 func GetUISettingsPath() string {
@@ -846,13 +886,14 @@ func LoadUISettings() UISettings {
 	if b, err := os.ReadFile(p); err == nil {
 		_ = json.Unmarshal(b, &s)
 	}
-	if s.Language != "en" && s.Language != "zh" {
+	if !IsSupportedUILanguage(s.Language) {
 		s.Language = DetectSystemLanguage()
 	}
 	return s
 }
 
 func SaveUISettings(s UISettings) error {
+	s.Language = NormalizeUILanguage(s.Language)
 	p := GetUISettingsPath()
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -864,16 +905,22 @@ func SaveUISettings(s UISettings) error {
 func DetectSystemLanguage() string {
 	for _, env := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		if val := os.Getenv(env); val != "" {
-			if strings.Contains(strings.ToLower(val), "zh") {
-				return "zh"
+			if lang, ok := detectLanguageFromLocaleTag(val); ok {
+				return lang
 			}
 		}
 	}
 	if runtime.GOOS == "darwin" {
 		cmd := exec.Command("defaults", "read", "-g", "AppleLanguages")
 		if out, err := cmd.Output(); err == nil {
-			if strings.Contains(strings.ToLower(string(out)), "zh") {
-				return "zh"
+			for _, line := range strings.Split(string(out), "\n") {
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "" || trimmed == "(" || trimmed == ")" {
+					continue
+				}
+				if lang, ok := detectLanguageFromLocaleTag(trimmed); ok {
+					return lang
+				}
 			}
 		}
 	}

@@ -24,6 +24,7 @@ backups/
 # Logs and local state
 stats.json
 *.log
+.wrangler/
 
 # OS files
 .DS_Store

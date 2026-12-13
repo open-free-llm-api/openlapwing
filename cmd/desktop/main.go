@@ -28,19 +28,30 @@ import (
 var localesJSON []byte
 
 type DesktopLocale struct {
-	OpenDashboard      string `json:"open_dashboard"`
-	CopyAddress        string `json:"copy_address"`
-	StatusRunning      string `json:"status_running"`
-	Language           string `json:"language"`
-	English            string `json:"english"`
-	Chinese            string `json:"chinese"`
-	Quit               string `json:"quit"`
-	ToolTip            string `json:"tooltip"`
-	SettingsMenu       string `json:"settings_menu"`
+	OpenDashboard        string `json:"open_dashboard"`
+	CopyAddress          string `json:"copy_address"`
+	StatusRunning        string `json:"status_running"`
+	Language             string `json:"language"`
+	Quit                 string `json:"quit"`
+	ToolTip              string `json:"tooltip"`
+	SettingsMenu         string `json:"settings_menu"`
 	StartupErrorTitle    string `json:"startup_error_title"`
 	StartupSetupFailed   string `json:"startup_setup_failed"`
 	StartupBindFailed    string `json:"startup_bind_failed"`
 	StartupUpgradeFailed string `json:"startup_upgrade_failed"`
+}
+
+var trayLanguages = []struct {
+	Code  string
+	Label string
+}{
+	{Code: "en", Label: "English"},
+	{Code: "zh", Label: "简体中文"},
+	{Code: "ru", Label: "Русский"},
+	{Code: "fr", Label: "Français"},
+	{Code: "pt", Label: "Português"},
+	{Code: "es", Label: "Español"},
+	{Code: "ja", Label: "日本語"},
 }
 
 var desktopLocales = loadDesktopLocales()
@@ -59,12 +70,10 @@ func getDesktopLocale(lang string) DesktopLocale {
 		return loc
 	}
 	return DesktopLocale{
-		OpenDashboard:      "Open Dashboard",
-		CopyAddress:        "Copy Gateway URL (%s)",
-		StatusRunning:      "Status: Running (:%s)",
-		Language:           "Language",
-		English:            "English",
-		Chinese:            "Chinese",
+		OpenDashboard:        "Open Dashboard",
+		CopyAddress:          "Copy Gateway URL (%s)",
+		StatusRunning:        "Status: Running (:%s)",
+		Language:             "Language",
 		Quit:                 "Quit OpenLapwing",
 		ToolTip:              "OpenLapwing is running (%s)",
 		SettingsMenu:         "Settings...",
@@ -103,6 +112,18 @@ func installMacSettingsMenu(lang string, win *mygo.Window, app *AppCoordinator) 
 func buildTrayMenu(currentLang, endpointURL, port string, win *mygo.Window, onLangChange func(string), app *AppCoordinator) *mygo.Menu {
 	t := getDesktopLocale(currentLang)
 
+	langSubmenu := make([]*mygo.MenuItem, 0, len(trayLanguages))
+	for _, entry := range trayLanguages {
+		code := entry.Code
+		langSubmenu = append(langSubmenu, &mygo.MenuItem{
+			Label:   entry.Label,
+			Checked: currentLang == code,
+			Click: func(item *mygo.MenuItem, w *mygo.Window) {
+				onLangChange(code)
+			},
+		})
+	}
+
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{
 			Label: t.OpenDashboard,
@@ -123,23 +144,8 @@ func buildTrayMenu(currentLang, endpointURL, port string, win *mygo.Window, onLa
 		},
 		mygo.Separator(),
 		{
-			Label: t.Language,
-			Submenu: []*mygo.MenuItem{
-				{
-					Label:   t.English,
-					Checked: currentLang == "en",
-					Click: func(item *mygo.MenuItem, w *mygo.Window) {
-						onLangChange("en")
-					},
-				},
-				{
-					Label:   t.Chinese,
-					Checked: currentLang == "zh",
-					Click: func(item *mygo.MenuItem, w *mygo.Window) {
-						onLangChange("zh")
-					},
-				},
-			},
+			Label:   t.Language,
+			Submenu: langSubmenu,
 		},
 		mygo.Separator(),
 		{

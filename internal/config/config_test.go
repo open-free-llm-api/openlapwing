@@ -261,12 +261,37 @@ func TestSaveUISettingsAtomicAndHomeDirFallback(t *testing.T) {
 	t.Setenv("GATEWAY_HOME", "")
 	t.Setenv("GATEWAY_DATA_DIR", tmpDir)
 
-	if err := SaveUISettings(UISettings{Language: "zh"}); err != nil {
-		t.Fatalf("SaveUISettings failed: %v", err)
+	for _, lang := range SupportedUILanguages {
+		if err := SaveUISettings(UISettings{Language: lang}); err != nil {
+			t.Fatalf("SaveUISettings(%q) failed: %v", lang, err)
+		}
+		got := LoadUISettings()
+		if got.Language != lang {
+			t.Fatalf("expected %q, got %q", lang, got.Language)
+		}
 	}
-	got := LoadUISettings()
-	if got.Language != "zh" {
-		t.Fatalf("expected zh, got %q", got.Language)
+
+	if err := SaveUISettings(UISettings{Language: "pt-BR"}); err != nil {
+		t.Fatalf("SaveUISettings(pt-BR) failed: %v", err)
+	}
+	if got := LoadUISettings().Language; got != "pt" {
+		t.Fatalf("expected normalized pt, got %q", got)
+	}
+
+	if err := SaveUISettings(UISettings{Language: "de-DE"}); err != nil {
+		t.Fatalf("SaveUISettings(de-DE) failed: %v", err)
+	}
+	if got := LoadUISettings().Language; got != "en" {
+		t.Fatalf("expected unsupported language fallback to en, got %q", got)
+	}
+
+	t.Setenv("LC_ALL", "ru_RU.UTF-8")
+	if got := DetectSystemLanguage(); got != "ru" {
+		t.Fatalf("expected DetectSystemLanguage ru, got %q", got)
+	}
+	t.Setenv("LC_ALL", "ja_JP.UTF-8")
+	if got := DetectSystemLanguage(); got != "ja" {
+		t.Fatalf("expected DetectSystemLanguage ja, got %q", got)
 	}
 
 	t.Setenv("HOME", "")

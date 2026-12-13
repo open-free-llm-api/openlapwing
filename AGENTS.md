@@ -39,8 +39,8 @@ This file is the canonical guide for AI coding agents (Codex, Claude Code, OpenC
 5. **Test isolation**:
    - Tests touching configs, SQLite, or agent files must isolate paths via `t.TempDir()`, `GATEWAY_DATA_DIR`, `HOME`, and `XDG_CONFIG_HOME`. Never read or mutate the developer's real home configs.
    - Unit tests must never make live upstream LLM calls unless gated behind `LIVE_PROVIDER_TESTS=1`.
-6. **Bilingual i18n parity**:
-   - Any UI copy addition or change must update both `web/src/i18n/locales/en.json` and `web/src/i18n/locales/zh.json` (and `cmd/desktop/locales.json` for tray strings), verified by `npm run check:i18n`.
+6. **7-language i18n parity**:
+   - Any UI copy addition or change must update all 7 supported locales in `web/src/i18n/locales/{en,zh,ru,fr,pt,es,ja}.json` (and `cmd/desktop/locales.json` for tray strings), verified by `npm run check:i18n`.
 
 ## Build & Verification Commands
 

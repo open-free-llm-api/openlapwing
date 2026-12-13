@@ -159,13 +159,24 @@ func NormalizeAppMode(raw string) string {
 	return "cli"
 }
 
-// NormalizeLocale returns "zh" or "en".
+// NormalizeLocale returns one of the supported canonical UI locales ("en", "zh", "ru", "fr", "pt", "es", "ja"), defaulting to "en".
 func NormalizeLocale(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
-	if strings.HasPrefix(s, "zh") {
-		return "zh"
+	if s == "" {
+		return "en"
 	}
-	return "en"
+	parts := strings.FieldsFunc(s, func(r rune) bool {
+		return r == '-' || r == '_' || r == '.' || r == '@' || r == ' '
+	})
+	if len(parts) == 0 {
+		return "en"
+	}
+	switch parts[0] {
+	case "zh", "ru", "fr", "pt", "es", "ja":
+		return parts[0]
+	default:
+		return "en"
+	}
 }
 
 // NormalizeAgentID maps internal or alias agent identifiers to canonical built-in telemetry enums.
