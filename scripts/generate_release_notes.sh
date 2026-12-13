@@ -12,6 +12,44 @@ SECTION="$(awk -v tag="## [${TAG}]" '
   capture { print }
 ' CHANGELOG.md 2>/dev/null | sed -e '1{/^[[:space:]]*$/d;}')"
 
+generate_auto_changelog() {
+  local range="$1"
+  local feats="" fixes="" improvs="" docs="" others=""
+  local hash subject line
+
+  while IFS=$'\t' read -r hash subject; do
+    [ -z "${hash}" ] && continue
+    # Skip release-bump commits
+    case "${subject}" in
+      "chore(release):"*) continue ;;
+    esac
+    line="- ${subject} (\`${hash}\`)"
+    case "${subject}" in
+      feat:*|feat\(*) feats="${feats}${line}"$'\n' ;;
+      fix:*|fix\(*) fixes="${fixes}${line}"$'\n' ;;
+      perf:*|perf\(*|refactor:*|refactor\(*) improvs="${improvs}${line}"$'\n' ;;
+      docs:*|docs\(*) docs="${docs}${line}"$'\n' ;;
+      *) others="${others}${line}"$'\n' ;;
+    esac
+  done < <(git log --no-merges --pretty=format:'%h%x09%s' ${range})
+
+  if [ -n "${feats}" ]; then
+    printf '### Features\n%s\n' "${feats}"
+  fi
+  if [ -n "${fixes}" ]; then
+    printf '### Bug Fixes\n%s\n' "${fixes}"
+  fi
+  if [ -n "${improvs}" ]; then
+    printf '### Improvements\n%s\n' "${improvs}"
+  fi
+  if [ -n "${docs}" ]; then
+    printf '### Documentation\n%s\n' "${docs}"
+  fi
+  if [ -n "${others}" ]; then
+    printf '### Other Changes\n%s\n' "${others}"
+  fi
+}
+
 mkdir -p "$(dirname "${OUT}")"
 
 {
@@ -20,11 +58,9 @@ mkdir -p "$(dirname "${OUT}")"
   if [ -n "${SECTION}" ]; then
     printf '%s\n' "${SECTION}"
   elif [ -n "${PREV_TAG}" ]; then
-    git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..${TAG}"
-    echo ""
+    generate_auto_changelog "${PREV_TAG}..${TAG}"
   else
-    git log --no-merges -n 20 --pretty=format:'- %s (`%h`)' "${TAG}"
-    echo ""
+    generate_auto_changelog "-n 20 ${TAG}"
   fi
 
   cat <<EOF
