@@ -66,15 +66,15 @@
   },
   "es": {
     "open_dashboard": "Abrir panel",
-    "copy_address": "Copiar URL de la pasarela (%s)",
+    "copy_address": "Copiar URL del gateway (%s)",
     "status_running": "Estado: En ejecución (:%s)",
     "language": "Idioma",
     "quit": "Salir de OpenLapwing",
     "tooltip": "OpenLapwing está en ejecución (%s)",
     "settings_menu": "Ajustes…",
     "startup_error_title": "Error al iniciar OpenLapwing",
-    "startup_setup_failed": "No se pudo inicializar el núcleo de la pasarela: %v",
-    "startup_bind_failed": "No se pudo enlazar el puerto de la pasarela %s: %v",
+    "startup_setup_failed": "No se pudo inicializar el núcleo del gateway: %v",
+    "startup_bind_failed": "No se pudo enlazar el puerto del gateway %s: %v",
     "startup_upgrade_failed": "No se pudo detener la versión anterior de OpenLapwing en ejecución (v%s). Cierra la versión anterior desde la bandeja del sistema o la barra de menús y vuelve a abrir OpenLapwing v%s."
   },
   "ja": {

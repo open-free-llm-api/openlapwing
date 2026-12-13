@@ -28,7 +28,7 @@ pour piloter **Claude Code, Codex, OpenCode, Pi, Antigravity CLI, Hermes Agent e
 - **OpenAI, Gemini, DeepSeek, OpenRouter et Ollama dans Claude Code** — traduction locale vers Anthropic Messages sur `127.0.0.1:8399` tout en préservant hooks et serveurs MCP ([guide](https://openlapwing.org/guides/claude-code-deepseek-openrouter/)).
 - **Claude Sonnet / Opus et Gemini dans OpenAI Codex CLI** — pont bidirectionnel `/v1/responses` et patch non destructif de `~/.codex/config.toml` ([guide](https://openlapwing.org/guides/codex-cli-claude-gemini/)).
 - **Agrégation de toutes vos API LLM avec failover 429** — pool auto intelligent, chaînes `P1 → P3` et cache de prompts persistant ([guide](https://openlapwing.org/guides/aggregate-llm-apis-429-failover/)).
-- **API officielles uniquement — zéro risque de ban** — aucun détournement d'abonnement OAuth, zéro sondage en arrière-plan, secrets stockés uniquement dans SQLite local (`~/.lapwing/gateway.db`, permissions `0600`).
+- **API officielles uniquement — zéro risque de ban** — aucun détournement d'abonnement OAuth, zéro polling en arrière-plan, secrets stockés uniquement dans SQLite local (`~/.lapwing/gateway.db`, permissions `0600`).
 
 ## Installation rapide
 

@@ -27,7 +27,7 @@
 - **Кредиты Google GCP и Vertex AI в Claude Code и Codex** — поддержка API Key, Service Account JSON, `gcloud` ADC и Google AI Studio с сохранением Gemini `thoughtSignature` в многошаговых вызовах инструментов ([инструкция](https://openlapwing.org/guides/claude-code-vertex-ai/)).
 - **OpenAI, Gemini, DeepSeek, OpenRouter и Ollama внутри Claude Code** — локальный перевод OpenAI Chat / Responses и Gemini Native в Anthropic Messages на `127.0.0.1:8399` без повреждения хуков и MCP ([инструкция](https://openlapwing.org/guides/claude-code-deepseek-openrouter/)).
 - **Claude Sonnet / Opus и Gemini внутри OpenAI Codex CLI** — двусторонний мост `/v1/responses` и аккуратный патч `~/.codex/config.toml` с автоматическим бэкапом ([инструкция](https://openlapwing.org/guides/codex-cli-claude-gemini/)).
-- **Агрегатор всех LLM API с failover при 429** — умный `auto`-пул, цепочки приоритета `P1 → P3` и липкий кэш промптов ([инструкция](https://openlapwing.org/guides/aggregate-llm-apis-429-failover/)).
+- **Агрегатор всех LLM API с failover при 429** — умный `auto`-пул, цепочки приоритета `P1 → P3` и закреплённый кэш промптов ([инструкция](https://openlapwing.org/guides/aggregate-llm-apis-429-failover/)).
 - **Только официальные API — ноль риска бана** — OpenLapwing никогда не перехватывает потребительские OAuth-подписки и не запускает фоновый опрос провайдеров. Все ключи изолированы в локальном SQLite (`~/.lapwing/gateway.db`, права `0600`).
 
 ## Быстрая установка

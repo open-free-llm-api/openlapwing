@@ -6,7 +6,7 @@
   <img src="../../assets/brand/logo-light.png" width="440" alt="OpenLapwing — One Gateway. Every Model. Your Keys." />
 </picture>
 
-### Pasarela IA local multiprotocolo y agregador de todas tus APIs de LLM
+### Gateway de IA local multiprotocolo y agregador de todas tus APIs de LLM
 
 **Unifica Google Vertex AI, AI Studio, Anthropic, OpenAI, DeepSeek, OpenRouter y Ollama local**<br>
 para ejecutar **Claude Code, Codex, OpenCode, Pi, Antigravity CLI, Hermes Agent y OpenClaw** con traducción sin pérdida y failover automático ante `429`.
@@ -28,7 +28,7 @@ para ejecutar **Claude Code, Codex, OpenCode, Pi, Antigravity CLI, Hermes Agent 
 - **OpenAI, Gemini, DeepSeek, OpenRouter y Ollama en Claude Code** — traducción local a Anthropic Messages en `127.0.0.1:8399` manteniendo hooks y MCP intactos ([guía](https://openlapwing.org/guides/claude-code-deepseek-openrouter/)).
 - **Claude Sonnet / Opus y Gemini en OpenAI Codex CLI** — puente bidireccional `/v1/responses` y parche seguro en `~/.codex/config.toml` ([guía](https://openlapwing.org/guides/codex-cli-claude-gemini/)).
 - **Agrega todas tus APIs de LLM con failover 429** — pool automático inteligente, cadenas `P1 → P3` y caché de prompts fija ([guía](https://openlapwing.org/guides/aggregate-llm-apis-429-failover/)).
-- **Solo APIs oficiales — cero riesgo de baneo** — sin proxy de suscripciones, sin sondeos en segundo plano y secretos aislados en SQLite local (`~/.lapwing/gateway.db`, permisos `0600`).
+- **Solo APIs oficiales — cero riesgo de baneo** — sin proxy de suscripciones, sin polling en segundo plano y secretos aislados en SQLite local (`~/.lapwing/gateway.db`, permisos `0600`).
 
 ## Instalación rápida
 
