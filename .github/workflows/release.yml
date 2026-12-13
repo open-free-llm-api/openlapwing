@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -91,6 +93,12 @@ jobs:
           cd dist/release
           shasum -a 256 openlapwing-* > checksums.sha256
 
+      - name: Generate Release Notes Body
+        env:
+          RELEASE_REPO: ${{ github.repository }}
+        run: |
+          ./scripts/generate_release_notes.sh "${GITHUB_REF_NAME}" dist/release/release-notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -104,24 +112,4 @@ jobs:
             dist/release/checksums.sha256
           draft: false
           prerelease: ${{ steps.get_version.outputs.prerelease }}
-          generate_release_notes: true
-          body: |
-            ## Download — pick ONE file for your system
-
-            | Your system | Download this file | How to run it |
-            |---|---|---|
-            | Windows | [openlapwing-desktop-windows-x64.exe](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/openlapwing-desktop-windows-x64.exe) | Double-click — no install, no extraction |
-            | macOS | [openlapwing-desktop-macos.dmg](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/openlapwing-desktop-macos.dmg) | Open it, drag OpenLapwing into Applications |
-            | Linux (Ubuntu / Debian / Mint) | [openlapwing-desktop-linux-x64.deb](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/openlapwing-desktop-linux-x64.deb) | Double-click to install, or `sudo apt install ./openlapwing-desktop-linux-x64.deb` — then launch OpenLapwing from your app menu |
-
-            **Most users only need the desktop app above.** The `openlapwing-cli-*` files are the headless server for terminals and servers — no window opens if you run those. [checksums.sha256](https://github.com/open-free-llm-api/openlapwing/releases/download/${{ github.ref_name }}/checksums.sha256) only verifies downloads, and the "Source code" archives at the bottom are the raw source code, not the app.
-
-            ## First run — one permission step (required)
-
-            - **macOS desktop**: OpenLapwing is open-source and not Apple-notarized yet, so macOS blocks the first launch ("damaged" / "cannot be verified"). After dragging OpenLapwing into Applications, run this once in Terminal, then open the app normally:
-              `xattr -dr com.apple.quarantine /Applications/OpenLapwing.app`
-            - **macOS CLI**: `chmod +x ./openlapwing-cli-macos && xattr -d com.apple.quarantine ./openlapwing-cli-macos`
-            - **Windows**: if SmartScreen says "Windows protected your PC", click **More info** → **Run anyway**. No administrator rights are needed.
-            - **Linux**: install the `.deb` with your package manager (double-click, or `sudo apt install ./…`) so the WebKitGTK dependency is resolved automatically — do not use `dpkg -i` alone, it cannot fetch dependencies. The CLI file still needs `chmod +x` once before running.
-
-            Full installation guide: [docs/install.md](https://github.com/open-free-llm-api/openlapwing/blob/main/docs/install.md) · 中文说明见 [README_ZH.md](https://github.com/open-free-llm-api/openlapwing/blob/main/README_ZH.md)。
+          body_path: dist/release/release-notes.md
