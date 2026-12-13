@@ -1,19 +1,43 @@
 package main
 
-import _ "embed"
+import (
+	_ "embed"
+	"runtime"
+)
 
 //go:embed assets/app_icon_512.png
-var embeddedAppIcon512 []byte
+var embeddedAppIconMac512 []byte
+
+//go:embed assets/app_icon_windows_512.png
+var embeddedAppIconWindows512 []byte
+
+//go:embed assets/app_icon_linux_512.png
+var embeddedAppIconLinux512 []byte
 
 //go:embed assets/tray_icon_32.png
-var embeddedTrayIcon32 []byte
+var embeddedTrayIconMac32 []byte
 
-// generateAppIcon512 returns the embedded 512x512 PNG application icon.
+//go:embed assets/tray_icon_color_64.png
+var embeddedTrayIconColor64 []byte
+
+// generateAppIcon512 returns the platform-appropriate 512x512 PNG application icon.
 func generateAppIcon512() []byte {
-	return embeddedAppIcon512
+	switch runtime.GOOS {
+	case "windows":
+		return embeddedAppIconWindows512
+	case "linux":
+		return embeddedAppIconLinux512
+	default:
+		return embeddedAppIconMac512
+	}
 }
 
-// generateTrayIcon returns the embedded 32x32 PNG monochrome template tray icon.
+// generateTrayIcon returns the platform-appropriate tray icon PNG:
+// monochrome template on macOS (for automatic light/dark menu bar inversion),
+// and a high-contrast colored icon on Windows/Linux (clear on dark and light taskbars).
 func generateTrayIcon() []byte {
-	return embeddedTrayIcon32
+	if runtime.GOOS == "darwin" {
+		return embeddedTrayIconMac32
+	}
+	return embeddedTrayIconColor64
 }

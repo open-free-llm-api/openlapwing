@@ -19,7 +19,9 @@ rm -rf dist/linux
 mkdir -p dist/linux
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="$LDFLAGS" -o "dist/linux/lapwing" ./cmd/desktop
 
-if [ -f "build/app_icon_512.png" ]; then
+if [ -f "build/app_icon_linux_512.png" ]; then
+  cp "build/app_icon_linux_512.png" "dist/linux/lapwing.png"
+elif [ -f "build/app_icon_512.png" ]; then
   cp "build/app_icon_512.png" "dist/linux/lapwing.png"
 fi
 

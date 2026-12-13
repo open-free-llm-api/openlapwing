@@ -20,7 +20,7 @@ depends:
 contents:
   - src: dist/linux/lapwing
     dst: /usr/bin/lapwing-desktop
-  - src: build/app_icon_512.png
+  - src: build/app_icon_linux_512.png
     dst: /usr/share/icons/hicolor/512x512/apps/lapwing.png
   - src: packaging/lapwing.desktop
     dst: /usr/share/applications/lapwing.desktop

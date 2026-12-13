@@ -414,7 +414,7 @@ func main() {
 		}
 		if len(iconBytes) > 0 {
 			trayOpts.Icon = iconBytes
-			trayOpts.IconIsTemplate = true
+			trayOpts.IconIsTemplate = runtime.GOOS == "darwin"
 		}
 
 		createdTray, err := mygo.NewTray(trayOpts)

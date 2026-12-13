@@ -61,6 +61,8 @@ jobs:
           RELEASE_REPO: ${{ github.repository }}
           LAPWING_TELEMETRY_ENDPOINT: ${{ vars.LAPWING_TELEMETRY_ENDPOINT || secrets.LAPWING_TELEMETRY_ENDPOINT || 'https://telemetry.freellm.net' }}
         run: |
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go install github.com/tc-hib/go-winres@v0.3.3
           ./scripts/build_all.sh
 
       - name: Package Linux Desktop (.deb via nfpm)
