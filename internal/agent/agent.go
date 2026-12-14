@@ -3866,7 +3866,7 @@ func applyAgentWithOptionsLocked(agentID string, opts ApplyOptions) error {
 	}
 	defaultModel := strings.TrimSpace(opts.DefaultModel)
 	if defaultModel == "" {
-		defaultModel = "gemini-4-carbon"
+		defaultModel = "auto"
 	}
 	cleanGatewayURL := strings.TrimRight(strings.TrimSpace(gatewayURL), "/")
 	bearerToken := strings.TrimSpace(opts.APIKey)

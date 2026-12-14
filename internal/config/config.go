@@ -309,6 +309,36 @@ func (c *Config) IsProviderNameActive(providerName string) bool {
 	return false
 }
 
+// legacySeedDefaultModel is the pre-auto seeded default. Existing configs
+// still carrying it with no usable provider for it are migrated to "auto".
+const legacySeedDefaultModel = "gemini-3.8-flash"
+
+// MigrateSeedDefaultModel rewrites a legacy seeded DefaultModel to "auto"
+// when no enabled, credentialed provider supports it. Manually chosen
+// models and configs with a working Gemini provider are left untouched,
+// as is any setup where DEFAULT_MODEL is set in the environment.
+// Returns true if the value changed.
+func (c *Config) MigrateSeedDefaultModel() bool {
+	if c == nil || os.Getenv("DEFAULT_MODEL") != "" {
+		return false
+	}
+	if strings.TrimSpace(c.DefaultModel) != legacySeedDefaultModel {
+		return false
+	}
+	for _, p := range c.Providers {
+		if !c.IsProviderNameActive(p.Name) || !p.HasRequiredCredentials() {
+			continue
+		}
+		for _, m := range p.Models {
+			if strings.EqualFold(strings.TrimSpace(m), legacySeedDefaultModel) {
+				return false
+			}
+		}
+	}
+	c.DefaultModel = "auto"
+	return true
+}
+
 // SanitizeActiveProviders removes any provider lacking required credentials or
 // no longer present in Providers from ActiveProviders, deduplicating and
 // canonicalizing names. When ActiveProviders is nil (all implicitly active)
@@ -599,7 +629,7 @@ func LoadConfig(path string) (*Config, error) {
 		ProxyURL:     getEnv("HTTP_PROXY_URL", ""),
 		DBPath:       GetDefaultDBPath(),
 		APIKey:       getEnv("GATEWAY_API_KEY", ""),
-		DefaultModel: getEnv("DEFAULT_MODEL", "gemini-3.8-flash"),
+		DefaultModel: getEnv("DEFAULT_MODEL", "auto"),
 		// No provider is enabled by default: the seeded presets below carry no
 		// credentials, so a new user enables one explicitly after configuring
 		// it. Stored state (SQLite/TOML) overrides this on later runs.

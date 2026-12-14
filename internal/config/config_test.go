@@ -740,3 +740,44 @@ func TestSystemProxyParsersAndAutoProxyPrecedence(t *testing.T) {
 		t.Fatalf("expected NO_PROXY IPv6 CIDR fe80::/10 to bypass proxy, got %v err=%v", got, err)
 	}
 }
+
+func TestMigrateSeedDefaultModel(t *testing.T) {
+	seed := "gemini-3.8-flash"
+	geminiKeyed := ProviderConfig{Name: "aistudio", Type: "google_ai_studio", APIKey: "AIza-test", Models: []string{seed}}
+	geminiKeyless := ProviderConfig{Name: "aistudio", Type: "google_ai_studio", Models: []string{seed}}
+	other := ProviderConfig{Name: "groq", Type: "openai_chat", BaseURL: "https://api.groq.com/openai/v1", APIKey: "sk-1", Models: []string{"llama-3.3-70b"}}
+
+	cases := []struct {
+		name string
+		cfg  *Config
+		want string
+	}{
+		{"seed no providers", &Config{DefaultModel: seed}, "auto"},
+		{"seed keyless gemini", &Config{DefaultModel: seed, ActiveProviders: []string{"aistudio"}, Providers: []ProviderConfig{geminiKeyless}}, "auto"},
+		{"seed other provider only", &Config{DefaultModel: seed, ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{other}}, "auto"},
+		{"seed gemini keyed but inactive", &Config{DefaultModel: seed, ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{geminiKeyed, other}}, "auto"},
+		{"seed gemini enabled keyed", &Config{DefaultModel: seed, ActiveProviders: []string{"aistudio"}, Providers: []ProviderConfig{geminiKeyed}}, seed},
+		{"manual model untouched", &Config{DefaultModel: "llama-3.3-70b", ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{other}}, "llama-3.3-70b"},
+		{"auto untouched", &Config{DefaultModel: "auto"}, "auto"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DEFAULT_MODEL", "")
+			changed := tc.cfg.MigrateSeedDefaultModel()
+			if tc.cfg.DefaultModel != tc.want {
+				t.Fatalf("DefaultModel = %q, want %q", tc.cfg.DefaultModel, tc.want)
+			}
+			if wantChanged := tc.want == "auto" && tc.name != "auto untouched"; changed != wantChanged {
+				t.Fatalf("changed = %v, want %v", changed, wantChanged)
+			}
+		})
+	}
+
+	t.Run("env set does not migrate", func(t *testing.T) {
+		t.Setenv("DEFAULT_MODEL", seed)
+		cfg := &Config{DefaultModel: seed}
+		if cfg.MigrateSeedDefaultModel() || cfg.DefaultModel != seed {
+			t.Fatalf("expected no migration with DEFAULT_MODEL set, got %q", cfg.DefaultModel)
+		}
+	})
+}

@@ -96,6 +96,13 @@ func SetupWithOptions(configPath string, opts Options) (*Gateway, error) {
 		}
 	}
 
+	if cfg.MigrateSeedDefaultModel() {
+		log.Printf("[Gateway] migrated legacy seeded default_model to auto (no enabled credentialed provider supports it)")
+		if err := config.SaveConfig(resolvedConfigPath, cfg); err != nil {
+			log.Printf("[Gateway] failed to persist migrated default_model: %v", err)
+		}
+	}
+
 	adapter.InitSignatureStore(metricsMgr.DB())
 	adapters := adapter.NewRegistry()
 	smartRouter := router.NewRouter(cfg, httpClient, metricsMgr, adapters)
