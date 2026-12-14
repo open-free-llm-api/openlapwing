@@ -4113,6 +4113,9 @@ func applyAgentWithOptionsLocked(agentID string, opts ApplyOptions) error {
 		}
 
 		cleanModel := normalizeOpenCodeModelName(defaultModel)
+		if cleanModel == "" {
+			cleanModel = "auto"
+		}
 		fullModel := opencodeProviderKey + "/" + cleanModel
 		patched, err = setJSONCPath(patched, fullModel, "model")
 		if err != nil {
@@ -4262,7 +4265,7 @@ func applyAgentWithOptionsLocked(agentID string, opts ApplyOptions) error {
 
 		cleanModel := normalizeOpenClawModelName(defaultModel)
 		if cleanModel == "" {
-			cleanModel = "gemini-4-carbon"
+			cleanModel = "auto"
 		}
 		seenModels := make(map[string]bool)
 		var openclawModels []map[string]interface{}
@@ -4351,7 +4354,7 @@ func applyAgentWithOptionsLocked(agentID string, opts ApplyOptions) error {
 
 		cleanModel := normalizeOpenClawModelName(defaultModel)
 		if cleanModel == "" {
-			cleanModel = "gemini-4-carbon"
+			cleanModel = "auto"
 		}
 		patchedCfg, err := patchHermesModelYAML(rawCfg, map[string]string{
 			"default":  cleanModel,
@@ -4450,7 +4453,7 @@ func applyAgentWithOptionsLocked(agentID string, opts ApplyOptions) error {
 
 		cleanModel := normalizePiModelName(defaultModel)
 		if cleanModel == "" {
-			cleanModel = "gemini-4-carbon"
+			cleanModel = "auto"
 		}
 		seenModels := make(map[string]bool)
 		var piModels []map[string]interface{}

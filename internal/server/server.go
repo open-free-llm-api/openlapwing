@@ -829,7 +829,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	if codexReq.Model == "" {
 		defModel := s.GetConfig().DefaultModel
 		if defModel == "" {
-			defModel = "gemini-3.8-flash"
+			defModel = "auto"
 		}
 		codexReq.Model = defModel
 	}
@@ -1010,7 +1010,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if codexReq.Model == "" {
 		defModel := s.GetConfig().DefaultModel
 		if defModel == "" {
-			defModel = "gemini-3.8-flash"
+			defModel = "auto"
 		}
 		codexReq.Model = defModel
 	}

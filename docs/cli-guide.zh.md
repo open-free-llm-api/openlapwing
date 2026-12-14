@@ -403,8 +403,8 @@ chmod 600 ~/.lapwing/config.toml
 | `port` | `string` | `"8399"` | `PORT` | TCP 监听端口。修改需重启。 |
 | `allow_lan` | `bool` | `false` | `ALLOW_LAN=true` | 绑定 `0.0.0.0:<port>` 以开放局域网推理与模型端点（`/v1/*`、`/v1beta/*`）。非本机调用需配置网关主密钥 `api_key`；控制台与 `/api/*` 始终仅限本机访问。修改需重启。 |
 | `proxy_url` | `string` | `"http://127.0.0.1:7890"` | `HTTP_PROXY_URL` | 请求上游 API 使用的 HTTP/SOCKS5 代理地址。显式设为 `proxy_url = ""` 可直连上游（或自动回退到 `HTTP_PROXY`/`HTTPS_PROXY` 环境变量）。支持热重载。 |
-| `default_model` | `string` | `"gemini-3.8-flash"` | `DEFAULT_MODEL` | 请求或 Agent 接管未指定模型时使用的默认模型。支持热重载。 |
-| `fallback_model` | `string` | `""`（回退至 `default_model`） | — | 开启 `auto_fallback` 时的备选回退模型（留空或为 `"auto"` 时回退至 `default_model`，再回退至 `"gemini-3.8-flash"`）。支持热重载。 |
+| `default_model` | `string` | `"auto"` | `DEFAULT_MODEL` | 请求或 Agent 接管未指定模型时使用的默认模型。支持热重载。 |
+| `fallback_model` | `string` | `""`（回退至 `default_model` / 智能池） | — | 开启 `auto_fallback` 时的备选回退模型（留空或为 `"auto"` 时回退至具体 `default_model`，否则交由已验证的 `auto` 智能池路由）。支持热重载。 |
 | `affinity_policy` | `string` | `"sticky"` | — | 多渠道匹配同一模型时的调度策略：`"sticky"`（Prompt 缓存会话粘性）、`"lowest_latency"`（最低延迟优先）或 `"round_robin"`（轮询）。支持热重载。 |
 | `auto_fallback` | `bool` | `true` | — | 遇到 `429` 限流或上游异常时是否自动故障转移至备选渠道/模型。支持热重载。 |
 | `log_retention_days` | `int` | `365` | — | SQLite 请求日志保留天数（设为 `0` 表示禁用自动清理、永久保留）。支持热重载。 |

@@ -502,16 +502,7 @@ func (ps *poolState) scoreMember(prov config.ProviderConfig, modelName string, l
 }
 
 func isChatCapableModelName(name string) bool {
-	nl := strings.ToLower(strings.TrimSpace(name))
-	if nl == "" {
-		return false
-	}
-	for _, nonChat := range []string{"embedding", "transcribe", "-tts", "tts-preview", "image", "imagen", "lyria", "robotics", "banana", "computer-use"} {
-		if strings.Contains(nl, nonChat) {
-			return false
-		}
-	}
-	return true
+	return config.IsChatCapableModelName(name)
 }
 
 type pooledChoice struct {
@@ -589,10 +580,11 @@ func (r *Router) rankPoolChoicesForOptions(cfg *config.Config, activeNames []str
 		}
 		var candModels []string
 		for _, m := range p.Models {
-			if !isChatCapableModelName(m) || !isModelVerifiedAvailableOnProvider(p, m) {
+			trimmed := strings.TrimSpace(m)
+			if trimmed == "" || !isChatCapableModelName(trimmed) || !isModelVerifiedAvailableOnProvider(p, m, trimmed) {
 				continue
 			}
-			candModels = append(candModels, m)
+			candModels = append(candModels, trimmed)
 		}
 		if len(candModels) == 0 {
 			continue

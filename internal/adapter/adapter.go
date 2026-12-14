@@ -382,9 +382,7 @@ func NewRegistry() map[string]UpstreamAdapter {
 }
 
 func NormalizeModel(m string) string {
-	res := strings.TrimPrefix(m, "google/")
-	res = strings.TrimPrefix(res, "models/")
-	return res
+	return config.NormalizeModelID(m)
 }
 
 func ParseInputText(req model.CodexRequest) string {

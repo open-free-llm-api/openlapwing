@@ -245,7 +245,7 @@ func convertAnthropicToCodexRequest(anthReq anthropicMessagesRequest, defaultMod
 		targetModel = defaultModel
 	}
 	if targetModel == "" {
-		targetModel = "gemini-3.8-flash"
+		targetModel = "auto"
 	}
 
 	var chatMsgs []model.ChatMessage

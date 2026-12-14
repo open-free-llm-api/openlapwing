@@ -421,7 +421,7 @@ func convertGeminiToCodexRequest(req geminiInboundRequest, targetModel, defaultM
 		cleanModel = strings.TrimSpace(defaultModel)
 	}
 	if cleanModel == "" {
-		cleanModel = "gemini-3.8-flash"
+		cleanModel = "auto"
 	}
 
 	var chatMsgs []model.ChatMessage

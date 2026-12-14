@@ -354,21 +354,15 @@ func (r *Router) applyPolicyToCandidatesWithLead(cfg *config.Config, candidates 
 }
 
 func isModelDisabledOnProvider(prov config.ProviderConfig, candidates ...string) bool {
-	if prov.ModelStatus == nil {
+	if len(prov.ModelStatus) == 0 {
 		return false
 	}
 	for _, m := range candidates {
 		if m == "" {
 			continue
 		}
-		if st, ok := prov.ModelStatus[m]; ok && st.IsServingDisabled() {
+		if st, ok := config.LookupModelStatus(prov.ModelStatus, m); ok && st.IsServingDisabled() {
 			return true
-		}
-		norm := adapter.NormalizeModel(m)
-		if norm != m {
-			if st, ok := prov.ModelStatus[norm]; ok && st.IsServingDisabled() {
-				return true
-			}
 		}
 	}
 	return false
@@ -379,30 +373,20 @@ func isModelDisabledOnProvider(prov config.ProviderConfig, candidates ...string)
 // Untested models (absent from ModelStatus) return false and are never admitted
 // into the smart auto pool.
 func isModelVerifiedAvailableOnProvider(prov config.ProviderConfig, candidates ...string) bool {
-	if prov.ModelStatus == nil {
-		return false
-	}
-	for _, m := range candidates {
-		if m == "" {
-			continue
-		}
-		if st, ok := prov.ModelStatus[m]; ok {
-			return st.IsVerifiedHealthyAndEnabled()
-		}
-		norm := adapter.NormalizeModel(m)
-		if norm != m {
-			if st, ok := prov.ModelStatus[norm]; ok {
-				return st.IsVerifiedHealthyAndEnabled()
-			}
-		}
+	if st, ok := config.LookupModelStatus(prov.ModelStatus, candidates...); ok {
+		return st.IsVerifiedHealthyAndEnabled()
 	}
 	return false
 }
 
 func providerExplicitlyOrImplicitlySupports(prov config.ProviderConfig, targetModel, cleanModel string) (bool, string) {
 	for _, m := range prov.Models {
-		if m == targetModel || adapter.NormalizeModel(m) == cleanModel {
-			return true, m
+		trimmed := strings.TrimSpace(m)
+		if trimmed == "" {
+			continue
+		}
+		if trimmed == targetModel || adapter.NormalizeModel(trimmed) == cleanModel {
+			return true, trimmed
 		}
 	}
 	if len(prov.Models) > 0 {
@@ -714,13 +698,8 @@ func (r *Router) getInProviderFallbackModel(cand config.ProviderConfig, currentM
 			if !isChatCapableModelName(m) || !isModelVerifiedAvailableOnProvider(cand, m, cleanM) {
 				continue
 			}
-		} else if cand.ModelStatus != nil {
-			if st, ok := cand.ModelStatus[m]; ok && st.IsServingDisabled() {
-				continue
-			}
-			if st, ok := cand.ModelStatus[cleanM]; ok && st.IsServingDisabled() {
-				continue
-			}
+		} else if isModelDisabledOnProvider(cand, m, cleanM) {
+			continue
 		}
 		if strings.Contains(cleanM, "flash") {
 			if flashCandidate == "" {
@@ -808,8 +787,12 @@ func (r *Router) mapToSupportedModel(cfg *config.Config, cand config.ProviderCon
 	}
 	cleanModel := adapter.NormalizeModel(targetModel)
 	for _, m := range cand.Models {
-		if (m == targetModel || adapter.NormalizeModel(m) == cleanModel) && !isModelDisabledOnProvider(cand, m, targetModel, cleanModel) {
-			return m
+		trimmed := strings.TrimSpace(m)
+		if trimmed == "" {
+			continue
+		}
+		if (trimmed == targetModel || adapter.NormalizeModel(trimmed) == cleanModel) && !isModelDisabledOnProvider(cand, m, trimmed, targetModel, cleanModel) {
+			return trimmed
 		}
 	}
 	if len(cand.Models) > 0 {
@@ -1075,20 +1058,20 @@ func applyToolCallRescue(res *model.ModelResult, tools []model.OpenAITool) (resc
 // outcome (success row, or the last failure via recordFinal) is the sole
 // row written, carrying the full attempts detail.
 type finalRecordTracker struct {
-	r         *Router
-	pending   *metrics.RecordOptions
-	healthFed bool
+	r       *Router
+	pending *metrics.RecordOptions
 }
 
 func (t *finalRecordTracker) noteFailure(opt metrics.RecordOptions, feedHealth bool) {
 	if feedHealth && t.r.metrics != nil {
 		healthOnly := opt
 		healthOnly.SuppressLog = true
+		healthOnly.Attempts = nil
 		t.r.metrics.RecordWithOptions(healthOnly)
 	}
 	cp := opt
+	cp.Attempts = nil
 	t.pending = &cp
-	t.healthFed = feedHealth
 }
 
 // noteUnusableSuccess stashes an empty/dead-tool-call result as the pending
@@ -1110,7 +1093,9 @@ func (t *finalRecordTracker) recordFinal(attempts []model.AttemptRecord) {
 		return
 	}
 	opt.Attempts = attempts
-	opt.SuppressHealth = t.healthFed
+	// Health was either already fed when the attempt failed (feedHealth=true)
+	// or intentionally skipped for an unusable HTTP 200 (feedHealth=false).
+	opt.SuppressHealth = true
 	t.r.metrics.RecordWithOptions(opt)
 }
 
@@ -1287,7 +1272,6 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 		statusCode := metrics.ExtractHTTPStatusCode(execErr)
 		attempts = appendAttempt(attempts, cand.Name, actualModel, classifyAttemptOutcome(execErr), statusCode, dur, execErr)
 		tracker.noteFailure(metrics.RecordOptions{
-
 			Client:         req.Client,
 			RequestedModel: originalRequestedModel,
 			Provider:       cand.Name,
@@ -1296,7 +1280,6 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 			TTFTMs:         0,
 			StatusCode:     statusCode,
 			Err:            execErr,
-			Attempts:       attempts,
 		}, true)
 		lastErr = execErr
 		if ctx.Err() != nil || req.TargetProvider != "" || req.NoFallback || isNonRetryableClientError(execErr) {
@@ -1346,7 +1329,6 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 				statusCode2 := metrics.ExtractHTTPStatusCode(execErr2)
 				attempts = appendAttempt(attempts, cand.Name, altModel, classifyAttemptOutcome(execErr2), statusCode2, dur2, execErr2)
 				tracker.noteFailure(metrics.RecordOptions{
-
 					Client:         req.Client,
 					RequestedModel: originalRequestedModel,
 					Provider:       cand.Name,
@@ -1355,7 +1337,6 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 					TTFTMs:         0,
 					StatusCode:     statusCode2,
 					Err:            execErr2,
-					Attempts:       attempts,
 				}, true)
 				lastErr = execErr2
 				if ctx.Err() != nil || isNonRetryableClientError(execErr2) {
@@ -1442,7 +1423,6 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 			statusCode := metrics.ExtractHTTPStatusCode(execErr)
 			attempts = appendAttempt(attempts, cand.Name, fallbackModel, classifyAttemptOutcome(execErr), statusCode, dur, execErr)
 			tracker.noteFailure(metrics.RecordOptions{
-
 				Client:         req.Client,
 				RequestedModel: originalRequestedModel,
 				Provider:       cand.Name,
@@ -1451,7 +1431,6 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 				TTFTMs:         0,
 				StatusCode:     statusCode,
 				Err:            execErr,
-				Attempts:       attempts,
 			}, true)
 			lastErr = execErr
 			if ctx.Err() != nil || isNonRetryableClientError(execErr) {
@@ -1666,7 +1645,6 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 		statusCode := metrics.ExtractHTTPStatusCode(execErr)
 		attempts = appendAttempt(attempts, cand.Name, actualModel, classifyAttemptOutcome(execErr), statusCode, dur, execErr)
 		tracker.noteFailure(metrics.RecordOptions{
-
 			Client:         req.Client,
 			RequestedModel: originalRequestedModel,
 			Provider:       cand.Name,
@@ -1675,7 +1653,6 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 			TTFTMs:         ttft.Milliseconds(),
 			StatusCode:     statusCode,
 			Err:            execErr,
-			Attempts:       attempts,
 		}, true)
 		if emitted || ctx.Err() != nil || req.TargetProvider != "" || req.NoFallback || isNonRetryableClientError(execErr) {
 			tracker.recordFinal(attempts)
@@ -1754,7 +1731,6 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 				statusCode2 := metrics.ExtractHTTPStatusCode(execErr2)
 				attempts = appendAttempt(attempts, cand.Name, altModel, classifyAttemptOutcome(execErr2), statusCode2, dur2, execErr2)
 				tracker.noteFailure(metrics.RecordOptions{
-
 					Client:         req.Client,
 					RequestedModel: originalRequestedModel,
 					Provider:       cand.Name,
@@ -1763,7 +1739,6 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 					TTFTMs:         ttft2.Milliseconds(),
 					StatusCode:     statusCode2,
 					Err:            execErr2,
-					Attempts:       attempts,
 				}, true)
 				if emitted || ctx.Err() != nil || isNonRetryableClientError(execErr2) {
 					tracker.recordFinal(attempts)
@@ -1879,7 +1854,6 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 			statusCode := metrics.ExtractHTTPStatusCode(execErr)
 			attempts = appendAttempt(attempts, cand.Name, fallbackModel, classifyAttemptOutcome(execErr), statusCode, dur, execErr)
 			tracker.noteFailure(metrics.RecordOptions{
-
 				Client:         req.Client,
 				RequestedModel: originalRequestedModel,
 				Provider:       cand.Name,
@@ -1888,7 +1862,6 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 				TTFTMs:         ttft.Milliseconds(),
 				StatusCode:     statusCode,
 				Err:            execErr,
-				Attempts:       attempts,
 			}, true)
 			if emitted || ctx.Err() != nil || isNonRetryableClientError(execErr) {
 				tracker.recordFinal(attempts)

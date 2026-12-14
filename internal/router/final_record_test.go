@@ -138,13 +138,22 @@ func TestFinalRecordExactlyOneRowPerRequest(t *testing.T) {
 			if !tc.wantErr && execErr != nil {
 				t.Fatalf("expected success, got %v", execErr)
 			}
-			// Health: p1 attempted and failed in every case except none;
-			// its health must reflect the failure even though no
-			// intermediate row was written.
+			// Health: p1 attempted and failed in every case; verify exact call
+			// counts (no double-counting on recordFinal).
 			dash := mgr.GetDashboardData(cfg)
+			healthByName := make(map[string]model.ProviderHealth, len(dash.Providers))
 			for _, h := range dash.Providers {
-				if h.Name == "p1" && h.TotalCalls < 1 {
-					t.Fatalf("p1 health not fed: %+v", h)
+				healthByName[h.Name] = h
+			}
+			if h := healthByName["p1"]; h.TotalCalls < 1 {
+				t.Fatalf("p1 health not fed: %+v", h)
+			}
+			if tc.name == "all fail" {
+				if h := healthByName["p1"]; h.TotalCalls != 1 {
+					t.Fatalf("p1 TotalCalls = %d, want 1 (%+v)", h.TotalCalls, h)
+				}
+				if h := healthByName["p2"]; h.TotalCalls != 1 {
+					t.Fatalf("p2 TotalCalls = %d, want 1 (%+v)", h.TotalCalls, h)
 				}
 			}
 			mgr.Close()
@@ -165,5 +174,48 @@ func TestFinalRecordExactlyOneRowPerRequest(t *testing.T) {
 				t.Fatalf("attempts=%d want %d (%+v)", len(row.Attempts), tc.wantAttemp, row.Attempts)
 			}
 		})
+	}
+}
+
+// When an upstream returns an unusable HTTP 200 (empty response / dead tool call)
+// and failover is cut short (e.g. context cancelled before the next fallback runs),
+// recordFinal must write the failure log row without marking the provider degraded.
+func TestFinalRecordNoteUnusableSuccessDoesNotFeedHealth(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "unusable.db")
+	mgr, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		ActiveProviders: []string{"p1", "p2"},
+		AutoFallback:    config.BoolPtr(true),
+		Providers: []config.ProviderConfig{
+			{Name: "p1", Type: "openai_compatible", BaseURL: "https://p1.example/v1", APIKey: "k", Models: []string{"m1"}},
+			{Name: "p2", Type: "openai_compatible", BaseURL: "https://p2.example/v1", APIKey: "k", Models: []string{"m2"}},
+		},
+	}
+
+	r := NewRouter(cfg, &http.Client{}, mgr, adapter.NewRegistry())
+	tracker := &finalRecordTracker{r: r}
+	attempts := appendAttempt(nil, "p1", "m1", "empty_response", http.StatusOK, 0, nil)
+	tracker.noteUnusableSuccess("Codex", "m1", "p1", "m1", 0, context.Canceled)
+	tracker.recordFinal(attempts)
+
+	dash := mgr.GetDashboardData(cfg)
+	for _, h := range dash.Providers {
+		if h.Name == "p1" && (h.TotalCalls != 0 || h.Status == "degraded") {
+			t.Fatalf("noteUnusableSuccess must not feed health as degraded, got %+v", h)
+		}
+	}
+	mgr.Close()
+
+	mgr2, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr2.Close()
+	logs := mgr2.QueryLogs(1, 10, "", "", "", "", "all", "")
+	if logs.Total != 1 || len(logs.Items) != 1 || logs.Items[0].Success {
+		t.Fatalf("expected 1 failed log row for unusable-200 terminal failure, got %+v", logs)
 	}
 }

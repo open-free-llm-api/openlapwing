@@ -4369,3 +4369,30 @@ func TestAgyGatewayModeTestRewireAndRestore(t *testing.T) {
 		t.Fatalf("expected agy pointed at %s after RewireOnStart", gw2)
 	}
 }
+
+func TestOpenCodeBarePrefixDefaultModelFallsBackToAuto(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmpDir, ".config"))
+	t.Setenv("GATEWAY_DATA_DIR", filepath.Join(tmpDir, ".lapwing"))
+
+	if err := ApplyAgentWithOptions("opencode", ApplyOptions{
+		GatewayURL:   "http://127.0.0.1:8399",
+		DefaultModel: "lapwing/",
+		APIKey:       "sk-gw-test",
+	}); err != nil {
+		t.Fatalf("ApplyAgentWithOptions(opencode) failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(GetOpenCodeConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("invalid OpenCode JSON: %v", err)
+	}
+	if parsed["model"] != "lapwing/auto" {
+		t.Fatalf("expected bare prefix default_model to fall back to lapwing/auto, got %v", parsed["model"])
+	}
+}

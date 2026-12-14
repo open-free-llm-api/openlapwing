@@ -309,31 +309,170 @@ func (c *Config) IsProviderNameActive(providerName string) bool {
 	return false
 }
 
+// IsChatCapableModelName reports whether a model ID is eligible for chat/auto
+// routing (excluding embedding, TTS, transcription, image/video, and robotics
+// models).
+func IsChatCapableModelName(name string) bool {
+	nl := strings.ToLower(strings.TrimSpace(name))
+	if nl == "" {
+		return false
+	}
+	for _, nonChat := range []string{"embedding", "transcribe", "-tts", "tts-preview", "image", "imagen", "lyria", "robotics", "banana", "computer-use"} {
+		if strings.Contains(nl, nonChat) {
+			return false
+		}
+	}
+	return true
+}
+
+// NormalizeModelID trims whitespace and strips common vendor/resource prefixes
+// ("google/", "models/") so model comparisons align across config and routing.
+func NormalizeModelID(m string) string {
+	res := strings.TrimSpace(m)
+	if len(res) >= len("google/") && strings.EqualFold(res[:len("google/")], "google/") {
+		res = res[len("google/"):]
+	}
+	if len(res) >= len("models/") && strings.EqualFold(res[:len("models/")], "models/") {
+		res = res[len("models/"):]
+	}
+	return res
+}
+
+// LookupModelStatus resolves a model's health entry across exact, trimmed,
+// prefix-normalized ("google/", "models/"), and deterministic case-insensitive keys.
+func LookupModelStatus(status map[string]ModelHealth, candidates ...string) (ModelHealth, bool) {
+	if len(status) == 0 {
+		return ModelHealth{}, false
+	}
+	for _, raw := range candidates {
+		if raw == "" {
+			continue
+		}
+		if st, ok := status[raw]; ok {
+			return st, true
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if trimmed != raw {
+			if st, ok := status[trimmed]; ok {
+				return st, true
+			}
+		}
+		norm := NormalizeModelID(trimmed)
+		if norm != "" && norm != trimmed {
+			if st, ok := status[norm]; ok {
+				return st, true
+			}
+		}
+		if lower := strings.ToLower(trimmed); lower != trimmed {
+			if st, ok := status[lower]; ok {
+				return st, true
+			}
+		}
+		if norm != "" {
+			if lowerNorm := strings.ToLower(norm); lowerNorm != norm {
+				if st, ok := status[lowerNorm]; ok {
+					return st, true
+				}
+			}
+		}
+		var bestTrimKey string
+		var bestTrimVal ModelHealth
+		hasTrimMatch := false
+		var bestNormKey string
+		var bestNormVal ModelHealth
+		hasNormMatch := false
+		for k, st := range status {
+			kt := strings.TrimSpace(k)
+			if strings.EqualFold(kt, trimmed) {
+				if !hasTrimMatch || k < bestTrimKey {
+					bestTrimKey = k
+					bestTrimVal = st
+					hasTrimMatch = true
+				}
+				continue
+			}
+			if norm != "" && strings.EqualFold(NormalizeModelID(kt), norm) {
+				if !hasNormMatch || k < bestNormKey {
+					bestNormKey = k
+					bestNormVal = st
+					hasNormMatch = true
+				}
+			}
+		}
+		if hasTrimMatch {
+			return bestTrimVal, true
+		}
+		if hasNormMatch {
+			return bestNormVal, true
+		}
+	}
+	return ModelHealth{}, false
+}
+
+func providerImplicitlySupportsLegacySeed(p ProviderConfig) bool {
+	typ := strings.ToLower(strings.TrimSpace(p.Type))
+	name := strings.ToLower(strings.TrimSpace(p.Name))
+	return typ == "gcp_vertex_ai" || typ == "vertex_ai" || typ == "gcp" || name == "gcp" || strings.HasPrefix(name, "gcp-") ||
+		typ == "google_ai_studio" || typ == "ai_studio" || name == "aistudio" || strings.HasPrefix(name, "aistudio-")
+}
+
 // legacySeedDefaultModel is the pre-auto seeded default. Existing configs
 // still carrying it with no usable provider for it are migrated to "auto".
 const legacySeedDefaultModel = "gemini-3.8-flash"
 
 // MigrateSeedDefaultModel rewrites a legacy seeded DefaultModel to "auto"
-// when no enabled, credentialed provider supports it. Manually chosen
-// models and configs with a working Gemini provider are left untouched,
-// as is any setup where DEFAULT_MODEL is set in the environment.
+// when no enabled, credentialed provider has a usable legacy seed model and
+// migrating will not break an existing untested setup. Manually chosen models,
+// configs with a working Gemini provider (with the seed model not disabled or
+// unavailable), setups where DEFAULT_MODEL is set in the environment, and
+// active setups that only have untested models (since "auto" strictly requires
+// at least one verified chat model) are left untouched.
 // Returns true if the value changed.
 func (c *Config) MigrateSeedDefaultModel() bool {
 	if c == nil || os.Getenv("DEFAULT_MODEL") != "" {
 		return false
 	}
-	if strings.TrimSpace(c.DefaultModel) != legacySeedDefaultModel {
+	if !strings.EqualFold(strings.TrimSpace(c.DefaultModel), legacySeedDefaultModel) {
 		return false
 	}
+	hasActiveUsableModel := false
+	hasVerifiedAutoModel := false
 	for _, p := range c.Providers {
 		if !c.IsProviderNameActive(p.Name) || !p.HasRequiredCredentials() {
 			continue
 		}
+		if len(p.Models) == 0 {
+			if providerImplicitlySupportsLegacySeed(p) {
+				if st, ok := LookupModelStatus(p.ModelStatus, legacySeedDefaultModel); !ok || !st.IsServingDisabled() {
+					return false
+				}
+			}
+			continue
+		}
 		for _, m := range p.Models {
-			if strings.EqualFold(strings.TrimSpace(m), legacySeedDefaultModel) {
+			trimmed := strings.TrimSpace(m)
+			if trimmed == "" {
+				continue
+			}
+			norm := NormalizeModelID(trimmed)
+			st, hasStatus := LookupModelStatus(p.ModelStatus, m, trimmed, norm)
+			if hasStatus && st.IsServingDisabled() {
+				continue
+			}
+			if strings.EqualFold(trimmed, legacySeedDefaultModel) || strings.EqualFold(norm, legacySeedDefaultModel) {
 				return false
 			}
+			hasActiveUsableModel = true
+			if hasStatus && st.IsVerifiedHealthyAndEnabled() && IsChatCapableModelName(trimmed) {
+				hasVerifiedAutoModel = true
+			}
 		}
+	}
+	if hasActiveUsableModel && !hasVerifiedAutoModel {
+		return false
 	}
 	c.DefaultModel = "auto"
 	return true
@@ -851,6 +990,37 @@ func SaveConfig(path string, cfg *Config) error {
 	diskCfg.ActiveProviders = nil
 
 	data, err := toml.Marshal(&diskCfg)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data, 0600)
+}
+
+// PersistDefaultModel updates only default_model in an existing config.toml on
+// disk (scrubbing any legacy secret keys) so boot-time migration never bakes
+// transient environment overrides such as PORT, HOST, or ALLOW_LAN into disk.
+func PersistDefaultModel(path, defaultModel string) error {
+	path = ResolveConfigPath(path)
+	rawBytes, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	rawMap := make(map[string]interface{})
+	if len(bytes.TrimSpace(rawBytes)) > 0 {
+		if err := toml.Unmarshal(rawBytes, &rawMap); err != nil {
+			return err
+		}
+	}
+	rawMap["default_model"] = defaultModel
+	delete(rawMap, "api_key")
+	delete(rawMap, "credentials_json")
+	delete(rawMap, "providers")
+	delete(rawMap, "active_providers")
+
+	data, err := toml.Marshal(rawMap)
 	if err != nil {
 		return err
 	}

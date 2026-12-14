@@ -243,3 +243,55 @@ func TestProviderWideAuthCooldownAndDecayedReliability(t *testing.T) {
 		t.Fatalf("expected success to clear cooldown, got %v", rem)
 	}
 }
+
+func TestAutoPoolCaseAndPrefixNormalizedModelStatus(t *testing.T) {
+	cfg := &config.Config{
+		DefaultModel:    "gemini-3.8-flash",
+		ActiveProviders: []string{"groq", "openrouter"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:   "groq",
+				Type:   "openai_chat",
+				APIKey: "sk-groq",
+				Models: []string{" Llama-3.3-70B "},
+				ModelStatus: map[string]config.ModelHealth{
+					"llama-3.3-70b": {Available: true, LatencyMs: 90},
+				},
+			},
+			{
+				Name:   "openrouter",
+				Type:   "openai_chat",
+				APIKey: "sk-or",
+				Models: []string{"google/gemini-2.5-flash"},
+				ModelStatus: map[string]config.ModelHealth{
+					"gemini-2.5-flash": {Available: true, LatencyMs: 120},
+				},
+			},
+		},
+	}
+
+	if !cfg.MigrateSeedDefaultModel() || cfg.DefaultModel != "auto" {
+		t.Fatalf("expected MigrateSeedDefaultModel to migrate to auto, got %q", cfg.DefaultModel)
+	}
+	provs, models := CountVerifiedAutoPool(cfg)
+	if provs != 2 || models != 2 {
+		t.Fatalf("CountVerifiedAutoPool = (%d, %d), want (2, 2)", provs, models)
+	}
+
+	r := NewRouter(cfg, http.DefaultClient, nil, adapter.NewRegistry())
+	cands, resolvedModel, err := r.ResolveRouteWithAffinityKey("auto", false, "case-and-prefix-test")
+	if err != nil || len(cands) != 1 || cands[0].Name != "groq" || resolvedModel != "Llama-3.3-70B" {
+		t.Fatalf("ResolveRouteWithAffinityKey(auto) primary failed: cands=%+v model=%q err=%v", cands, resolvedModel, err)
+	}
+	if mapped := r.mapToSupportedModel(cfg, cands[0], resolvedModel); mapped != "Llama-3.3-70B" {
+		t.Fatalf("mapToSupportedModel = %q, want trimmed Llama-3.3-70B", mapped)
+	}
+
+	// Deactivate groq and verify openrouter's google/-prefixed model with normalized ModelStatus key also routes cleanly.
+	cfg.ActiveProviders = []string{"openrouter"}
+	r.UpdateConfig(cfg)
+	cands2, resolvedModel2, err := r.ResolveRouteWithAffinityKey("auto", false, "prefix-only-test")
+	if err != nil || len(cands2) != 1 || cands2[0].Name != "openrouter" || resolvedModel2 != "google/gemini-2.5-flash" {
+		t.Fatalf("ResolveRouteWithAffinityKey(auto) openrouter failed: cands=%+v model=%q err=%v", cands2, resolvedModel2, err)
+	}
+}

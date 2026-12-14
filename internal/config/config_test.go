@@ -744,8 +744,68 @@ func TestSystemProxyParsersAndAutoProxyPrecedence(t *testing.T) {
 func TestMigrateSeedDefaultModel(t *testing.T) {
 	seed := "gemini-3.8-flash"
 	geminiKeyed := ProviderConfig{Name: "aistudio", Type: "google_ai_studio", APIKey: "AIza-test", Models: []string{seed}}
+	geminiKeyedEmptyModels := ProviderConfig{Name: "aistudio", Type: "google_ai_studio", APIKey: "AIza-test"}
+	geminiSeedDisabledWithVerified := ProviderConfig{
+		Name:   "aistudio",
+		Type:   "google_ai_studio",
+		APIKey: "AIza-test",
+		Models: []string{seed, "gemini-2.5-flash"},
+		ModelStatus: map[string]ModelHealth{
+			seed:               {Available: false, Disabled: true},
+			"gemini-2.5-flash": {Available: true},
+		},
+	}
+	geminiAllUnavailable := ProviderConfig{
+		Name:   "aistudio",
+		Type:   "google_ai_studio",
+		APIKey: "AIza-test",
+		Models: []string{seed},
+		ModelStatus: map[string]ModelHealth{
+			seed: {Available: false, Error: "HTTP 404"},
+		},
+	}
 	geminiKeyless := ProviderConfig{Name: "aistudio", Type: "google_ai_studio", Models: []string{seed}}
-	other := ProviderConfig{Name: "groq", Type: "openai_chat", BaseURL: "https://api.groq.com/openai/v1", APIKey: "sk-1", Models: []string{"llama-3.3-70b"}}
+	otherUntested := ProviderConfig{Name: "groq", Type: "openai_chat", BaseURL: "https://api.groq.com/openai/v1", APIKey: "sk-1", Models: []string{"llama-3.3-70b"}}
+	otherVerified := ProviderConfig{
+		Name:    "groq",
+		Type:    "openai_chat",
+		BaseURL: "https://api.groq.com/openai/v1",
+		APIKey:  "sk-1",
+		Models:  []string{"llama-3.3-70b"},
+		ModelStatus: map[string]ModelHealth{
+			"llama-3.3-70b": {Available: true},
+		},
+	}
+	otherOnlyNonChatVerified := ProviderConfig{
+		Name:    "groq",
+		Type:    "openai_chat",
+		BaseURL: "https://api.groq.com/openai/v1",
+		APIKey:  "sk-1",
+		Models:  []string{"text-embedding-3-small", "llama-3.3-70b"},
+		ModelStatus: map[string]ModelHealth{
+			"text-embedding-3-small": {Available: true},
+		},
+	}
+	openrouterPrefixedSeed := ProviderConfig{
+		Name:    "openrouter",
+		Type:    "openai_chat",
+		BaseURL: "https://openrouter.ai/api/v1",
+		APIKey:  "sk-or-1",
+		Models:  []string{"google/" + seed},
+		ModelStatus: map[string]ModelHealth{
+			"google/" + seed: {Available: true},
+		},
+	}
+	openrouterNormalizedVerified := ProviderConfig{
+		Name:    "openrouter",
+		Type:    "openai_chat",
+		BaseURL: "https://openrouter.ai/api/v1",
+		APIKey:  "sk-or-1",
+		Models:  []string{"google/gemini-2.5-flash"},
+		ModelStatus: map[string]ModelHealth{
+			"gemini-2.5-flash": {Available: true},
+		},
+	}
 
 	cases := []struct {
 		name string
@@ -754,10 +814,17 @@ func TestMigrateSeedDefaultModel(t *testing.T) {
 	}{
 		{"seed no providers", &Config{DefaultModel: seed}, "auto"},
 		{"seed keyless gemini", &Config{DefaultModel: seed, ActiveProviders: []string{"aistudio"}, Providers: []ProviderConfig{geminiKeyless}}, "auto"},
-		{"seed other provider only", &Config{DefaultModel: seed, ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{other}}, "auto"},
-		{"seed gemini keyed but inactive", &Config{DefaultModel: seed, ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{geminiKeyed, other}}, "auto"},
+		{"seed other provider verified", &Config{DefaultModel: seed, ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{otherVerified}}, "auto"},
+		{"seed other provider untested stays seed", &Config{DefaultModel: seed, ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{otherUntested}}, seed},
+		{"seed other provider only non-chat verified stays seed", &Config{DefaultModel: seed, ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{otherOnlyNonChatVerified}}, seed},
+		{"seed openrouter prefixed google/seed stays seed", &Config{DefaultModel: seed, ActiveProviders: []string{"openrouter"}, Providers: []ProviderConfig{openrouterPrefixedSeed}}, seed},
+		{"seed openrouter normalized status verified migrates", &Config{DefaultModel: seed, ActiveProviders: []string{"openrouter"}, Providers: []ProviderConfig{openrouterNormalizedVerified}}, "auto"},
+		{"seed gemini keyed but inactive with verified other", &Config{DefaultModel: seed, ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{geminiKeyed, otherVerified}}, "auto"},
 		{"seed gemini enabled keyed", &Config{DefaultModel: seed, ActiveProviders: []string{"aistudio"}, Providers: []ProviderConfig{geminiKeyed}}, seed},
-		{"manual model untouched", &Config{DefaultModel: "llama-3.3-70b", ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{other}}, "llama-3.3-70b"},
+		{"seed gemini implicit empty models", &Config{DefaultModel: seed, ActiveProviders: []string{"aistudio"}, Providers: []ProviderConfig{geminiKeyedEmptyModels}}, seed},
+		{"seed gemini disabled with verified alternative", &Config{DefaultModel: seed, ActiveProviders: []string{"aistudio"}, Providers: []ProviderConfig{geminiSeedDisabledWithVerified}}, "auto"},
+		{"seed gemini all unavailable", &Config{DefaultModel: seed, ActiveProviders: []string{"aistudio"}, Providers: []ProviderConfig{geminiAllUnavailable}}, "auto"},
+		{"manual model untouched", &Config{DefaultModel: "llama-3.3-70b", ActiveProviders: []string{"groq"}, Providers: []ProviderConfig{otherVerified}}, "llama-3.3-70b"},
 		{"auto untouched", &Config{DefaultModel: "auto"}, "auto"},
 	}
 	for _, tc := range cases {
@@ -780,4 +847,73 @@ func TestMigrateSeedDefaultModel(t *testing.T) {
 			t.Fatalf("expected no migration with DEFAULT_MODEL set, got %q", cfg.DefaultModel)
 		}
 	})
+}
+
+func TestPersistDefaultModelPreservesDiskAndAvoidsEnvLeak(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "config.toml")
+	orig := `host = '127.0.0.1'
+port = '8399'
+allow_lan = false
+default_model = 'gemini-3.8-flash'
+api_key = 'should-be-scrubbed'
+credentials_json = '{"private_key":"should-also-be-scrubbed"}'
+
+[[routes]]
+id = 'coding'
+strategy = 'priority'
+
+[[routes.targets]]
+provider = 'groq'
+model = 'llama-3.3-70b'
+`
+	if err := os.WriteFile(cfgPath, []byte(orig), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate transient env overrides active during startup migration.
+	t.Setenv("ALLOW_LAN", "true")
+	t.Setenv("PORT", "9999")
+	t.Setenv("HOST", "0.0.0.0")
+	t.Setenv("HTTP_PROXY_URL", "http://127.0.0.1:7890")
+	t.Setenv("DEFAULT_MODEL", "")
+
+	if err := PersistDefaultModel(cfgPath, "auto"); err != nil {
+		t.Fatalf("PersistDefaultModel failed: %v", err)
+	}
+
+	// Reload with env cleared and verify only default_model changed (and secrets scrubbed).
+	t.Setenv("ALLOW_LAN", "")
+	t.Setenv("PORT", "")
+	t.Setenv("HOST", "")
+	t.Setenv("HTTP_PROXY_URL", "")
+	rawBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawBytes), "should-be-scrubbed") || strings.Contains(string(rawBytes), "should-also-be-scrubbed") {
+		t.Fatalf("expected legacy secrets scrubbed, got:\n%s", string(rawBytes))
+	}
+	loaded, err := LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadConfig after PersistDefaultModel failed: %v", err)
+	}
+	if loaded.DefaultModel != "auto" {
+		t.Fatalf("DefaultModel = %q, want auto", loaded.DefaultModel)
+	}
+	if loaded.Host != "127.0.0.1" || loaded.Port != "8399" || loaded.AllowLAN || loaded.ProxyURL != "" {
+		t.Fatalf("transient env vars leaked to disk: host=%q port=%q allow_lan=%v proxy=%q", loaded.Host, loaded.Port, loaded.AllowLAN, loaded.ProxyURL)
+	}
+	if len(loaded.Routes) != 1 || loaded.Routes[0].ID != "coding" || len(loaded.Routes[0].Targets) != 1 {
+		t.Fatalf("routes not preserved across PersistDefaultModel: %+v", loaded.Routes)
+	}
+
+	// Non-existent config file is a no-op (does not fabricate config.toml).
+	missingPath := filepath.Join(tmpDir, "does-not-exist.toml")
+	if err := PersistDefaultModel(missingPath, "auto"); err != nil {
+		t.Fatalf("expected nil on missing file, got %v", err)
+	}
+	if _, err := os.Stat(missingPath); !os.IsNotExist(err) {
+		t.Fatalf("expected missing config file not to be created")
+	}
 }

@@ -403,8 +403,8 @@ After first boot, `~/.lapwing/config.toml` holds only non-sensitive device prefe
 | `port` | `string` | `"8399"` | `PORT` | TCP listen port. Restart required. |
 | `allow_lan` | `bool` | `false` | `ALLOW_LAN=true` | Bind `0.0.0.0:<port>` for inference & model endpoints (`/v1/*`, `/v1beta/*`). Requires a gateway master `api_key` for non-loopback callers; dashboard & `/api/*` remain strictly localhost-only. Restart required. |
 | `proxy_url` | `string` | `"http://127.0.0.1:7890"` | `HTTP_PROXY_URL` | Outbound HTTP/SOCKS5 proxy URL for upstream API calls. Set `proxy_url = ""` explicitly for direct connections (or standard `HTTP_PROXY`/`HTTPS_PROXY` fallback). Hot-reloadable. |
-| `default_model` | `string` | `"gemini-3.8-flash"` | `DEFAULT_MODEL` | Default model used when requests or agent takeovers do not specify one. Hot-reloadable. |
-| `fallback_model` | `string` | `""` (falls back to `default_model`) | — | Secondary model used when `auto_fallback` is enabled (if unset or `"auto"`, falls back to `default_model`, then `"gemini-3.8-flash"`). Hot-reloadable. |
+| `default_model` | `string` | `"auto"` | `DEFAULT_MODEL` | Default model used when requests or agent takeovers do not specify one. Hot-reloadable. |
+| `fallback_model` | `string` | `""` (falls back to `default_model` / auto pool) | — | Secondary model used when `auto_fallback` is enabled (if unset or `"auto"`, falls back to a concrete `default_model`, otherwise delegates to the live verified auto pool). Hot-reloadable. |
 | `affinity_policy` | `string` | `"sticky"` | — | Provider selection policy across matching upstreams: `"sticky"` (prompt-cache session affinity), `"lowest_latency"`, or `"round_robin"`. Hot-reloadable. |
 | `auto_fallback` | `bool` | `true` | — | Automatically fail over to backup providers/models on `429` rate limits or upstream errors. Hot-reloadable. |
 | `log_retention_days` | `int` | `365` | — | Days to keep request logs in SQLite (`0` disables automatic pruning and retains logs indefinitely). Hot-reloadable. |
