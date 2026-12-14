@@ -1070,6 +1070,52 @@ func applyToolCallRescue(res *model.ModelResult, tools []model.OpenAITool) (resc
 	return false, out.Detected
 }
 
+// finalRecordTracker ensures exactly one request log row per user request:
+// intermediate failover failures only feed provider health, and the final
+// outcome (success row, or the last failure via recordFinal) is the sole
+// row written, carrying the full attempts detail.
+type finalRecordTracker struct {
+	r         *Router
+	pending   *metrics.RecordOptions
+	healthFed bool
+}
+
+func (t *finalRecordTracker) noteFailure(opt metrics.RecordOptions, feedHealth bool) {
+	if feedHealth && t.r.metrics != nil {
+		healthOnly := opt
+		healthOnly.SuppressLog = true
+		t.r.metrics.RecordWithOptions(healthOnly)
+	}
+	cp := opt
+	t.pending = &cp
+	t.healthFed = feedHealth
+}
+
+// noteUnusableSuccess stashes an empty/dead-tool-call result as the pending
+// final failure without feeding health (the upstream call itself succeeded).
+func (t *finalRecordTracker) noteUnusableSuccess(client, reqModel, provider, modelName string, dur time.Duration, err error) {
+	t.noteFailure(metrics.RecordOptions{
+		Client: client, RequestedModel: reqModel, Provider: provider, Model: modelName,
+		Duration: dur, StatusCode: http.StatusOK, Err: err,
+	}, false)
+}
+
+func (t *finalRecordTracker) recordFinal(attempts []model.AttemptRecord) {
+	if t.pending == nil {
+		return
+	}
+	opt := *t.pending
+	t.pending = nil
+	if t.r.metrics == nil {
+		return
+	}
+	opt.Attempts = attempts
+	opt.SuppressHealth = t.healthFed
+	t.r.metrics.RecordWithOptions(opt)
+}
+
+func (t *finalRecordTracker) clear() { t.pending = nil }
+
 func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req model.CodexRequest) (*model.ModelResult, error) {
 	cfg := r.getConfig()
 	originalRequestedModel := targetModel
@@ -1131,6 +1177,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 	tried := make(map[string]bool)
 	var attempts []model.AttemptRecord
 	var lastErr error
+	tracker := &finalRecordTracker{r: r}
 	for attempt, rc := range candidates {
 		cand := rc.Provider
 		actualTargetModel := rc.Model
@@ -1195,6 +1242,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 				lastErr = fmt.Errorf("[%s] returned empty response", cand.Name)
 				attempts = appendAttempt(attempts, cand.Name, actualModel, "empty_response", http.StatusOK, dur, nil)
 				log.Printf("[Router] empty response from provider=%s model=%s, trying next candidate", cand.Name, actualModel)
+				tracker.noteUnusableSuccess(req.Client, originalRequestedModel, cand.Name, actualModel, dur, lastErr)
 				continue
 			}
 			if _, deadTurn := applyToolCallRescue(res, req.Tools); deadTurn && canFailover {
@@ -1204,6 +1252,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 				lastErr = fmt.Errorf("[%s] returned unparseable inline tool call", cand.Name)
 				attempts = appendAttempt(attempts, cand.Name, actualModel, "dead_tool_call", http.StatusOK, dur, nil)
 				log.Printf("[Router] unparseable inline tool call from provider=%s model=%s, trying next candidate", cand.Name, actualModel)
+				tracker.noteUnusableSuccess(req.Client, originalRequestedModel, cand.Name, actualModel, dur, lastErr)
 				continue
 			}
 			r.pool.markSuccess(cand.Name, actualModel)
@@ -1215,6 +1264,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 			res.ExecutedModel = actualModel
 			res.FailoverUsed = len(attempts) > 1
 			r.recordAffinity(affinityKey, cand.Name, actualModel)
+			tracker.clear()
 			if r.metrics != nil {
 				r.metrics.RecordWithOptions(metrics.RecordOptions{
 					Client:           req.Client,
@@ -1236,21 +1286,21 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 
 		statusCode := metrics.ExtractHTTPStatusCode(execErr)
 		attempts = appendAttempt(attempts, cand.Name, actualModel, classifyAttemptOutcome(execErr), statusCode, dur, execErr)
-		if r.metrics != nil {
-			r.metrics.RecordWithOptions(metrics.RecordOptions{
-				Client:         req.Client,
-				RequestedModel: originalRequestedModel,
-				Provider:       cand.Name,
-				Model:          actualModel,
-				Duration:       dur,
-				TTFTMs:         0,
-				StatusCode:     statusCode,
-				Err:            execErr,
-				Attempts:       attempts,
-			})
-		}
+		tracker.noteFailure(metrics.RecordOptions{
+
+			Client:         req.Client,
+			RequestedModel: originalRequestedModel,
+			Provider:       cand.Name,
+			Model:          actualModel,
+			Duration:       dur,
+			TTFTMs:         0,
+			StatusCode:     statusCode,
+			Err:            execErr,
+			Attempts:       attempts,
+		}, true)
 		lastErr = execErr
 		if ctx.Err() != nil || req.TargetProvider != "" || req.NoFallback || isNonRetryableClientError(execErr) {
+			tracker.recordFinal(attempts)
 			return nil, execErr
 		}
 
@@ -1269,6 +1319,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 					res2.ExecutedModel = altModel
 					res2.FailoverUsed = len(attempts) > 1
 					r.recordAffinity(affinityKey, cand.Name, altModel)
+					tracker.clear()
 					if r.metrics != nil {
 						r.metrics.RecordWithOptions(metrics.RecordOptions{
 							Client:           req.Client,
@@ -1294,21 +1345,21 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 				}
 				statusCode2 := metrics.ExtractHTTPStatusCode(execErr2)
 				attempts = appendAttempt(attempts, cand.Name, altModel, classifyAttemptOutcome(execErr2), statusCode2, dur2, execErr2)
-				if r.metrics != nil {
-					r.metrics.RecordWithOptions(metrics.RecordOptions{
-						Client:         req.Client,
-						RequestedModel: originalRequestedModel,
-						Provider:       cand.Name,
-						Model:          altModel,
-						Duration:       dur2,
-						TTFTMs:         0,
-						StatusCode:     statusCode2,
-						Err:            execErr2,
-						Attempts:       attempts,
-					})
-				}
+				tracker.noteFailure(metrics.RecordOptions{
+
+					Client:         req.Client,
+					RequestedModel: originalRequestedModel,
+					Provider:       cand.Name,
+					Model:          altModel,
+					Duration:       dur2,
+					TTFTMs:         0,
+					StatusCode:     statusCode2,
+					Err:            execErr2,
+					Attempts:       attempts,
+				}, true)
 				lastErr = execErr2
 				if ctx.Err() != nil || isNonRetryableClientError(execErr2) {
+					tracker.recordFinal(attempts)
 					return nil, execErr2
 				}
 			}
@@ -1342,6 +1393,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 					lastErr = fmt.Errorf("[%s] returned empty fallback response", cand.Name)
 					attempts = appendAttempt(attempts, cand.Name, fallbackModel, "empty_response", http.StatusOK, dur, nil)
 					log.Printf("[Router] empty fallback response from provider=%s model=%s, trying next candidate", cand.Name, fallbackModel)
+					tracker.noteUnusableSuccess(req.Client, originalRequestedModel, cand.Name, fallbackModel, dur, lastErr)
 					continue
 				}
 				if _, deadTurn := applyToolCallRescue(res, req.Tools); deadTurn && hasMoreFallback {
@@ -1351,6 +1403,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 					lastErr = fmt.Errorf("[%s] returned unparseable inline fallback tool call", cand.Name)
 					attempts = appendAttempt(attempts, cand.Name, fallbackModel, "dead_tool_call", http.StatusOK, dur, nil)
 					log.Printf("[Router] unparseable inline fallback tool call from provider=%s model=%s, trying next candidate", cand.Name, fallbackModel)
+					tracker.noteUnusableSuccess(req.Client, originalRequestedModel, cand.Name, fallbackModel, dur, lastErr)
 					continue
 				}
 				r.pool.markSuccess(cand.Name, fallbackModel)
@@ -1362,6 +1415,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 				res.ExecutedModel = fallbackModel
 				res.FailoverUsed = len(attempts) > 1
 				r.recordAffinity(affinityKey, cand.Name, fallbackModel)
+				tracker.clear()
 				if r.metrics != nil {
 					r.metrics.RecordWithOptions(metrics.RecordOptions{
 						Client:           req.Client,
@@ -1387,26 +1441,27 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 			}
 			statusCode := metrics.ExtractHTTPStatusCode(execErr)
 			attempts = appendAttempt(attempts, cand.Name, fallbackModel, classifyAttemptOutcome(execErr), statusCode, dur, execErr)
-			if r.metrics != nil {
-				r.metrics.RecordWithOptions(metrics.RecordOptions{
-					Client:         req.Client,
-					RequestedModel: originalRequestedModel,
-					Provider:       cand.Name,
-					Model:          fallbackModel,
-					Duration:       dur,
-					TTFTMs:         0,
-					StatusCode:     statusCode,
-					Err:            execErr,
-					Attempts:       attempts,
-				})
-			}
+			tracker.noteFailure(metrics.RecordOptions{
+
+				Client:         req.Client,
+				RequestedModel: originalRequestedModel,
+				Provider:       cand.Name,
+				Model:          fallbackModel,
+				Duration:       dur,
+				TTFTMs:         0,
+				StatusCode:     statusCode,
+				Err:            execErr,
+				Attempts:       attempts,
+			}, true)
 			lastErr = execErr
 			if ctx.Err() != nil || isNonRetryableClientError(execErr) {
+				tracker.recordFinal(attempts)
 				return nil, execErr
 			}
 		}
 	}
 
+	tracker.recordFinal(attempts)
 	return nil, fmt.Errorf("all candidate providers failed: %v", lastErr)
 }
 
@@ -1471,6 +1526,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 	tried := make(map[string]bool)
 	var attempts []model.AttemptRecord
 	var lastErr error
+	tracker := &finalRecordTracker{r: r}
 	for attempt, rc := range candidates {
 		cand := rc.Provider
 		actualTargetModel := rc.Model
@@ -1565,6 +1621,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 				lastErr = fmt.Errorf("[%s] returned empty stream response", cand.Name)
 				attempts = appendAttempt(attempts, cand.Name, actualModel, "empty_response", http.StatusOK, dur, nil)
 				log.Printf("[Router] empty stream response from provider=%s model=%s, trying next candidate", cand.Name, actualModel)
+				tracker.noteUnusableSuccess(req.Client, originalRequestedModel, cand.Name, actualModel, dur, lastErr)
 				continue
 			}
 			if deadTurn && canFailover {
@@ -1574,6 +1631,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 				lastErr = fmt.Errorf("[%s] returned unparseable inline stream tool call", cand.Name)
 				attempts = appendAttempt(attempts, cand.Name, actualModel, "dead_tool_call", http.StatusOK, dur, nil)
 				log.Printf("[Router] unparseable inline stream tool call from provider=%s model=%s, trying next candidate", cand.Name, actualModel)
+				tracker.noteUnusableSuccess(req.Client, originalRequestedModel, cand.Name, actualModel, dur, lastErr)
 				continue
 			}
 			r.pool.markSuccess(cand.Name, actualModel)
@@ -1585,6 +1643,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 			res.ExecutedModel = actualModel
 			res.FailoverUsed = len(attempts) > 1
 			r.recordAffinity(affinityKey, cand.Name, actualModel)
+			tracker.clear()
 			if r.metrics != nil {
 				r.metrics.RecordWithOptions(metrics.RecordOptions{
 					Client:           req.Client,
@@ -1606,20 +1665,20 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 
 		statusCode := metrics.ExtractHTTPStatusCode(execErr)
 		attempts = appendAttempt(attempts, cand.Name, actualModel, classifyAttemptOutcome(execErr), statusCode, dur, execErr)
-		if r.metrics != nil {
-			r.metrics.RecordWithOptions(metrics.RecordOptions{
-				Client:         req.Client,
-				RequestedModel: originalRequestedModel,
-				Provider:       cand.Name,
-				Model:          actualModel,
-				Duration:       dur,
-				TTFTMs:         ttft.Milliseconds(),
-				StatusCode:     statusCode,
-				Err:            execErr,
-				Attempts:       attempts,
-			})
-		}
+		tracker.noteFailure(metrics.RecordOptions{
+
+			Client:         req.Client,
+			RequestedModel: originalRequestedModel,
+			Provider:       cand.Name,
+			Model:          actualModel,
+			Duration:       dur,
+			TTFTMs:         ttft.Milliseconds(),
+			StatusCode:     statusCode,
+			Err:            execErr,
+			Attempts:       attempts,
+		}, true)
 		if emitted || ctx.Err() != nil || req.TargetProvider != "" || req.NoFallback || isNonRetryableClientError(execErr) {
+			tracker.recordFinal(attempts)
 			return nil, execErr
 		}
 		lastErr = execErr
@@ -1668,6 +1727,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 					res2.ExecutedModel = altModel
 					res2.FailoverUsed = len(attempts) > 1
 					r.recordAffinity(affinityKey, cand.Name, altModel)
+					tracker.clear()
 					if r.metrics != nil {
 						r.metrics.RecordWithOptions(metrics.RecordOptions{
 							Client:           req.Client,
@@ -1693,20 +1753,20 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 				}
 				statusCode2 := metrics.ExtractHTTPStatusCode(execErr2)
 				attempts = appendAttempt(attempts, cand.Name, altModel, classifyAttemptOutcome(execErr2), statusCode2, dur2, execErr2)
-				if r.metrics != nil {
-					r.metrics.RecordWithOptions(metrics.RecordOptions{
-						Client:         req.Client,
-						RequestedModel: originalRequestedModel,
-						Provider:       cand.Name,
-						Model:          altModel,
-						Duration:       dur2,
-						TTFTMs:         ttft2.Milliseconds(),
-						StatusCode:     statusCode2,
-						Err:            execErr2,
-						Attempts:       attempts,
-					})
-				}
+				tracker.noteFailure(metrics.RecordOptions{
+
+					Client:         req.Client,
+					RequestedModel: originalRequestedModel,
+					Provider:       cand.Name,
+					Model:          altModel,
+					Duration:       dur2,
+					TTFTMs:         ttft2.Milliseconds(),
+					StatusCode:     statusCode2,
+					Err:            execErr2,
+					Attempts:       attempts,
+				}, true)
 				if emitted || ctx.Err() != nil || isNonRetryableClientError(execErr2) {
+					tracker.recordFinal(attempts)
 					return nil, execErr2
 				}
 				lastErr = execErr2
@@ -1770,6 +1830,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 					lastErr = fmt.Errorf("[%s] returned empty fallback stream response", cand.Name)
 					attempts = appendAttempt(attempts, cand.Name, fallbackModel, "empty_response", http.StatusOK, dur, nil)
 					log.Printf("[Router] empty fallback stream response from provider=%s model=%s, trying next candidate", cand.Name, fallbackModel)
+					tracker.noteUnusableSuccess(req.Client, originalRequestedModel, cand.Name, fallbackModel, dur, lastErr)
 					continue
 				}
 				if deadTurn && hasMoreFallback {
@@ -1779,6 +1840,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 					lastErr = fmt.Errorf("[%s] returned unparseable inline fallback stream tool call", cand.Name)
 					attempts = appendAttempt(attempts, cand.Name, fallbackModel, "dead_tool_call", http.StatusOK, dur, nil)
 					log.Printf("[Router] unparseable inline fallback stream tool call from provider=%s model=%s, trying next candidate", cand.Name, fallbackModel)
+					tracker.noteUnusableSuccess(req.Client, originalRequestedModel, cand.Name, fallbackModel, dur, lastErr)
 					continue
 				}
 				r.pool.markSuccess(cand.Name, fallbackModel)
@@ -1790,6 +1852,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 				res.ExecutedModel = fallbackModel
 				res.FailoverUsed = len(attempts) > 1
 				r.recordAffinity(affinityKey, cand.Name, fallbackModel)
+				tracker.clear()
 				if r.metrics != nil {
 					r.metrics.RecordWithOptions(metrics.RecordOptions{
 						Client:           req.Client,
@@ -1815,25 +1878,26 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 			}
 			statusCode := metrics.ExtractHTTPStatusCode(execErr)
 			attempts = appendAttempt(attempts, cand.Name, fallbackModel, classifyAttemptOutcome(execErr), statusCode, dur, execErr)
-			if r.metrics != nil {
-				r.metrics.RecordWithOptions(metrics.RecordOptions{
-					Client:         req.Client,
-					RequestedModel: originalRequestedModel,
-					Provider:       cand.Name,
-					Model:          fallbackModel,
-					Duration:       dur,
-					TTFTMs:         ttft.Milliseconds(),
-					StatusCode:     statusCode,
-					Err:            execErr,
-					Attempts:       attempts,
-				})
-			}
+			tracker.noteFailure(metrics.RecordOptions{
+
+				Client:         req.Client,
+				RequestedModel: originalRequestedModel,
+				Provider:       cand.Name,
+				Model:          fallbackModel,
+				Duration:       dur,
+				TTFTMs:         ttft.Milliseconds(),
+				StatusCode:     statusCode,
+				Err:            execErr,
+				Attempts:       attempts,
+			}, true)
 			if emitted || ctx.Err() != nil || isNonRetryableClientError(execErr) {
+				tracker.recordFinal(attempts)
 				return nil, execErr
 			}
 			lastErr = execErr
 		}
 	}
 
+	tracker.recordFinal(attempts)
 	return nil, fmt.Errorf("all candidate providers failed for stream request: %v", lastErr)
 }

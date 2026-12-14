@@ -60,6 +60,12 @@ type RecordOptions struct {
 	Source           string
 	Err              error
 	Attempts         []model.AttemptRecord
+	// SuppressLog updates provider health only, without writing a request
+	// log row (intermediate failover attempts).
+	SuppressLog bool
+	// SuppressHealth writes the log row without updating provider health
+	// (health was already fed when the attempt happened).
+	SuppressHealth bool
 }
 
 func InitMetrics(dbPath string) (*Manager, error) {
@@ -639,7 +645,7 @@ func (m *Manager) RecordWithOptions(opt RecordOptions) {
 		reqModel = opt.Model
 	}
 
-	if m.batchChan != nil {
+	if m.batchChan != nil && !opt.SuppressLog {
 		var attemptsCopy []model.AttemptRecord
 		if len(opt.Attempts) > 0 {
 			attemptsCopy = make([]model.AttemptRecord, len(opt.Attempts))
@@ -674,6 +680,9 @@ func (m *Manager) RecordWithOptions(opt RecordOptions) {
 		}
 	}
 
+	if opt.SuppressHealth {
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
