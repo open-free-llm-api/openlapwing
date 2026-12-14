@@ -62,6 +62,15 @@ function readSeen(): Set<string> {
   }
 }
 
+function findVisibleAnchor(target: string): HTMLElement | null {
+  return (
+    [...document.querySelectorAll<HTMLElement>(`[data-tour="${target}"]`)].find((candidate) => {
+      const r = candidate.getBoundingClientRect()
+      return r.width > 0 && r.height > 0
+    }) ?? null
+  )
+}
+
 interface Rect {
   top: number
   left: number
@@ -80,6 +89,7 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
     { kind: 'step'; n: number } | { kind: 'done'; titleKey?: string } | null
   >(null)
   const [promptHost, setPromptHost] = useState<HTMLElement | null>(null)
+  const promptTabRef = useRef<string>('')
   const prevStageRef = useRef<number | null>(null)
   const currentTabRef = useRef(currentTab)
   currentTabRef.current = currentTab
@@ -161,8 +171,13 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
     // it is done and offer the way back, or they will not know what is next.
     const prev = prevStageRef.current
     if (prev !== null && currentTabRef.current !== 'overview') {
-      if (next === null) setPrompt({ kind: 'done', titleKey: prev === 3 ? 'tour.fully_done' : 'tour.all_done' })
-      else if (next > prev) setPrompt({ kind: 'step', n: prev + 1 })
+      if (next === null) {
+        promptTabRef.current = currentTabRef.current
+        setPrompt({ kind: 'done', titleKey: prev === 3 ? 'tour.fully_done' : 'tour.all_done' })
+      } else if (next > prev) {
+        promptTabRef.current = currentTabRef.current
+        setPrompt({ kind: 'step', n: prev + 1 })
+      }
     }
     prevStageRef.current = next
     setStage(next)
@@ -212,9 +227,12 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
 
   // The completion prompt lives where the user is: inside an open dialog
   // when there is one (same top-layer rule as the tips), else in the body.
-  // It clears itself when the user reaches the Overview.
+  // It clears itself when the user navigates to Overview or another tab.
   useEffect(() => {
-    if (currentTab === 'overview') setPrompt(null)
+    if (currentTab === 'overview' || (promptTabRef.current && currentTab !== promptTabRef.current)) {
+      promptTabRef.current = ''
+      setPrompt(null)
+    }
   }, [currentTab])
   useEffect(() => {
     if (!prompt) {
@@ -236,7 +254,6 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
       : (TIPS.find((tp) => tp.stage === stage) ?? null)
   const tipActive = Boolean(tip && !dismissed && !dashboardChosen && !seen.has(tip.id))
   const stop = tip ? tip.stops[Math.min(stopIdx, tip.stops.length - 1)] : null
-  const isLastStop = tip ? stopIdx >= tip.stops.length - 1 : true
 
   // A new tip sequence restarts from its first stop.
   useEffect(() => {
@@ -247,24 +264,38 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
   // Track the current stop's target element: it may appear after navigation
   // or a drawer animation, and it moves on scroll/resize.
   useEffect(() => {
-    if (!tipActive || !stop) {
+    if (!tipActive || !tip || !stop) {
       setRect(null)
+      setHost(null)
       return
     }
     const update = () => {
       // Several elements may carry the same anchor (e.g. the API-key input
       // and the credentials textarea); use the first one actually rendered.
-      const el = [...document.querySelectorAll<HTMLElement>(`[data-tour="${stop.target}"]`)].find(
-        (candidate) => {
-          const r = candidate.getBoundingClientRect()
-          return r.width > 0 && r.height > 0
-        },
-      )
+      const el = findVisibleAnchor(stop.target)
       if (!el) {
+        // If this stop's anchor isn't rendered for the current form mode
+        // (e.g. Vertex AI SA/ADC has no base_url field), skip ahead to the
+        // next visible stop instead of letting the tour vanish and stall.
+        const nextVisibleIdx = tip.stops.findIndex(
+          (candidate, i) => i > stopIdx && findVisibleAnchor(candidate.target) !== null,
+        )
+        if (nextVisibleIdx !== -1) {
+          setStopIdx(nextVisibleIdx)
+          return
+        }
+        const anyVisible = tip.stops.some((candidate) => findVisibleAnchor(candidate.target) !== null)
         setRect(null)
+        setHost(null)
+        // When the entire modal/view closes without dismissing the tour,
+        // reset to the first stop so reopening starts cleanly from 1/N.
+        if (!anyVisible && stopIdx !== 0) {
+          setStopIdx(0)
+          scrolledForRef.current = ''
+        }
         return
       }
-      const scrollKey = `${tip?.id}:${stop.target}`
+      const scrollKey = `${tip.id}:${stop.target}`
       if (scrolledForRef.current !== scrollKey) {
         scrolledForRef.current = scrollKey
         el.scrollIntoView({ block: 'center', behavior: 'smooth' })
@@ -293,7 +324,7 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
       window.removeEventListener('resize', update)
       window.removeEventListener('scroll', update, true)
     }
-  }, [tipActive, stop, tip?.id])
+  }, [tipActive, tip, stop, stopIdx])
 
   const promptCard = prompt ? (
     <div className="fixed bottom-5 right-5 z-[101] w-72 rounded-2xl border border-emerald-200 bg-panel p-4 shadow-xl">
@@ -332,6 +363,17 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
     : null
 
   if (!tipActive || !tip || !stop || !rect) return promptNode
+
+  const visibleIndices = tip.stops
+    .map((candidate, idx) => (findVisibleAnchor(candidate.target) !== null ? idx : -1))
+    .filter((idx) => idx !== -1)
+  const nextVisibleIdx = tip.stops.findIndex(
+    (candidate, idx) => idx > stopIdx && findVisibleAnchor(candidate.target) !== null,
+  )
+  const isLastStop = nextVisibleIdx === -1
+  const displayStopTotal = visibleIndices.length > 0 ? visibleIndices.length : tip.stops.length
+  const visiblePos = visibleIndices.indexOf(stopIdx)
+  const displayStopNum = visiblePos !== -1 ? visiblePos + 1 : Math.min(stopIdx + 1, displayStopTotal)
 
   const markSeen = () => {
     setSeen((prev) => {
@@ -406,10 +448,10 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
       >
         <p className="text-[11px] font-semibold tracking-wide text-label-violet-600 mb-1">
           {t('tour.step_of', { current: tip.stage + 1, total: TIPS.length })}
-          {tip.stops.length > 1 && (
+          {displayStopTotal > 1 && (
             <span className="text-label-slate-400">
               {' · '}
-              {stopIdx + 1}/{tip.stops.length}
+              {displayStopNum}/{displayStopTotal}
             </span>
           )}
         </p>
@@ -424,7 +466,7 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
           </button>
           <button
             type="button"
-            onClick={() => (isLastStop ? markSeen() : setStopIdx((i) => i + 1))}
+            onClick={() => (isLastStop ? markSeen() : setStopIdx(nextVisibleIdx))}
             className="cursor-pointer rounded-lg bg-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-700"
           >
             {isLastStop ? t('tour.got_it') : t('tour.next')}
