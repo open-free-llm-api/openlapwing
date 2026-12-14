@@ -356,10 +356,37 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
   }
 
   const pad = 6
-  const popBelow = rect.top + rect.height + 190 < window.innerHeight
-  const popTop = popBelow ? rect.top + rect.height + pad + 8 : undefined
-  const popBottom = popBelow ? undefined : window.innerHeight - rect.top + pad + 8
-  const popLeft = Math.max(12, Math.min(rect.left, window.innerWidth - 332))
+  const margin = 12
+  const gap = pad + 8
+  const popW = Math.min(320, window.innerWidth - margin * 2)
+  const popH = 190
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi))
+
+  const spaceBelow = window.innerHeight - (rect.top + rect.height) - gap
+  const spaceAbove = rect.top - gap
+  const spaceRight = window.innerWidth - (rect.left + rect.width) - gap
+  const spaceLeft = rect.left - gap
+
+  let popTop: number | undefined
+  let popBottom: number | undefined
+  let popLeft: number
+
+  if (spaceBelow >= popH + margin) {
+    popTop = rect.top + rect.height + gap
+    popLeft = clamp(rect.left, margin, window.innerWidth - popW - margin)
+  } else if (spaceAbove >= popH + margin) {
+    popBottom = window.innerHeight - rect.top + gap
+    popLeft = clamp(rect.left, margin, window.innerWidth - popW - margin)
+  } else if (spaceRight >= popW + margin) {
+    popLeft = rect.left + rect.width + gap
+    popTop = clamp(rect.top, margin, window.innerHeight - popH - margin)
+  } else if (spaceLeft >= popW + margin) {
+    popLeft = rect.left - gap - popW
+    popTop = clamp(rect.top, margin, window.innerHeight - popH - margin)
+  } else {
+    popTop = clamp(rect.top + margin, margin, window.innerHeight - popH - margin)
+    popLeft = clamp(rect.left, margin, window.innerWidth - popW - margin)
+  }
 
   const overlay = (
     <div className="pointer-events-none fixed inset-0 z-[100]" aria-live="polite">

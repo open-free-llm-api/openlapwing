@@ -33,7 +33,7 @@ export const TelemetrySettingsCard: React.FC<TelemetrySettingsCardProps> = ({
   }, [])
 
   const handleToggleChange = async (next: boolean) => {
-    if (toggling) return
+    if (toggling || envDisabled) return
     setToggling(true)
     try {
       await onToggle(next)
@@ -60,11 +60,11 @@ export const TelemetrySettingsCard: React.FC<TelemetrySettingsCardProps> = ({
             </span>
           )}
         </div>
-        <label className="relative inline-flex items-center cursor-pointer shrink-0">
+        <label className={`relative inline-flex items-center shrink-0 ${envDisabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
           <input
             type="checkbox"
-            checked={enabled}
-            disabled={toggling}
+            checked={envDisabled ? false : enabled}
+            disabled={toggling || envDisabled}
             aria-label={t('settings.telemetry_toggle_label')}
             onChange={(e) => void handleToggleChange(e.target.checked)}
             className="sr-only peer"

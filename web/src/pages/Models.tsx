@@ -221,9 +221,13 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
               if (!provActive) continue
               if (provs.some((pr) => pr.id === p.name) && p.model_status?.[item.id] !== undefined) {
                 const st = p.model_status[item.id]
-                if (st.available !== false && !st.disabled && st.latency_ms && st.latency_ms > 0) {
-                  if (minLatency === undefined || st.latency_ms < minLatency) {
-                    minLatency = st.latency_ms
+                const hasMeasuredLatency =
+                  (typeof st.latency_ms === 'number' && st.latency_ms > 0) ||
+                  (typeof st.updated_at === 'number' && st.updated_at > 0)
+                if (st.available !== false && !st.disabled && hasMeasuredLatency) {
+                  const latVal = typeof st.latency_ms === 'number' && st.latency_ms > 0 ? st.latency_ms : 0
+                  if (minLatency === undefined || latVal < minLatency) {
+                    minLatency = latVal
                   }
                 }
               }
@@ -770,7 +774,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                     </td>
 
                     <td className="py-2.5 px-2.5 whitespace-nowrap">
-                      {m.latency_ms !== undefined && m.latency_ms > 0 ? (
+                      {m.latency_ms !== undefined && m.latency_ms >= 0 ? (
                         <span
                           className={`inline-flex items-center gap-1 font-mono text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
                             m.latency_ms < 1000
@@ -781,7 +785,13 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                           }`}
                           title={t('models.tip_latency_ms', { ms: m.latency_ms })}
                         >
-                          <span>{m.latency_ms >= 1000 ? `${(m.latency_ms / 1000).toFixed(1)}s` : `${m.latency_ms}ms`}</span>
+                          <span>
+                            {m.latency_ms === 0
+                              ? '<1ms'
+                              : m.latency_ms >= 1000
+                              ? `${(m.latency_ms / 1000).toFixed(1)}s`
+                              : `${m.latency_ms}ms`}
+                          </span>
                         </span>
                       ) : (
                         <span className="text-slate-300 font-mono text-xs pl-2">-</span>

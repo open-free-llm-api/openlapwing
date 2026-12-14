@@ -1414,10 +1414,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                             )}
                           </td>
                           <td className="py-2 pl-2 text-right text-label-slate-600 whitespace-nowrap">
-                            {typeof log.duration_ms === 'number' && log.duration_ms > 0
+                            {log.source !== 'session_log' && typeof log.duration_ms === 'number' && log.duration_ms >= 0
                               ? log.duration_ms >= 1000
                                 ? `${(log.duration_ms / 1000).toFixed(1)} s`
-                                : `${log.duration_ms} ms`
+                                : log.duration_ms > 0
+                                ? `${log.duration_ms} ms`
+                                : '<1 ms'
                               : '-'}
                           </td>
                         </tr>
