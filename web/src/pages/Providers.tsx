@@ -354,6 +354,7 @@ interface ProviderItem {
 
 interface ProvidersPageProps {
   initialSelectedId?: string | null
+  onInitialSelectionConsumed?: () => void
   openAddNonce?: number
   onAddNonceConsumed?: () => void
   openEditNonce?: number
@@ -367,6 +368,7 @@ interface ProvidersPageProps {
 
 export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   initialSelectedId,
+  onInitialSelectionConsumed,
   openAddNonce,
   onAddNonceConsumed,
   openEditNonce,
@@ -391,8 +393,12 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     if (initialSelectedId) {
       setSelectedId(initialSelectedId)
       setTestResult('')
+      // One-shot navigation intent: clear it in App so returning to this
+      // page via the sidebar does not reopen the drawer. Internal
+      // selectedId keeps the drawer open for this visit.
+      onInitialSelectionConsumed?.()
     }
-  }, [initialSelectedId])
+  }, [initialSelectedId, onInitialSelectionConsumed])
 
   const batchBusyRef = useRef(false)
 

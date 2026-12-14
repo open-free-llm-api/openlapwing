@@ -22,6 +22,7 @@ export const App: React.FC = () => {
   const [playgroundModel, setPlaygroundModel] = useState<string>('')
   const [playgroundProvider, setPlaygroundProvider] = useState<string>('')
   const [selectedProviderId, setSelectedProviderId] = useState<string>('')
+  const handleInitialSelectionConsumed = useCallback(() => setSelectedProviderId(''), [])
   const [providerOpenAddNonce, setProviderOpenAddNonce] = useState<number>(0)
   const [providerOpenEditNonce, setProviderOpenEditNonce] = useState<number>(0)
   const [logsProviderId, setLogsProviderId] = useState<string>('all')
@@ -432,6 +433,7 @@ export const App: React.FC = () => {
           {currentTab === 'providers' && (
             <ProvidersPage
               initialSelectedId={selectedProviderId}
+              onInitialSelectionConsumed={handleInitialSelectionConsumed}
               openAddNonce={providerOpenAddNonce}
               onAddNonceConsumed={() => setProviderOpenAddNonce(0)}
               openEditNonce={providerOpenEditNonce}
@@ -442,7 +444,9 @@ export const App: React.FC = () => {
               onNotify={showToast}
               onNavigateTab={(tab, extra) => {
                 if (extra?.provider) {
-                  setSelectedProviderId(extra.provider)
+                  // Leaving Providers for logs/playground must not write the
+                  // one-shot selection intent, or returning via the sidebar
+                  // would reopen this provider's drawer.
                   if (tab === 'logs') {
                     setLogsProviderId(extra.provider)
                   }
