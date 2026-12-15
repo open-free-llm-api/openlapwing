@@ -215,6 +215,12 @@ export interface ProviderConfig {
   model_status?: Record<string, ModelHealth>
 }
 
+export interface SyncedRunningAgent {
+  id: string
+  name: string
+  running_sessions: number
+}
+
 export interface RouteTarget {
   provider?: string
   model: string
@@ -236,6 +242,7 @@ export interface RouteTargetStatus {
   available: boolean
   matched_providers?: string[]
   reason?: string
+  latency_ms?: number
 }
 
 export interface RouteStatusItem {
@@ -639,7 +646,21 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
       return {} as T
     }
     try {
-      return JSON.parse(rawText) as T
+      const parsed = JSON.parse(rawText)
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        Array.isArray((parsed as any).synced_running_agents) &&
+        (parsed as any).synced_running_agents.length > 0 &&
+        typeof window !== 'undefined'
+      ) {
+        window.dispatchEvent(
+          new CustomEvent<SyncedRunningAgent[]>('lapwing:agent-sync-notice', {
+            detail: (parsed as any).synced_running_agents,
+          })
+        )
+      }
+      return parsed as T
     } catch {
       throw new Error(
         `Unexpected non-JSON response (HTTP ${res.status}): ${rawText.slice(0, 120)}`

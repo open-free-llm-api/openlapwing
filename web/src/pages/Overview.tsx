@@ -22,6 +22,8 @@ import {
   AlertCircle,
   Info,
   Plus,
+  Wifi,
+  Loader2,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -35,6 +37,7 @@ import {
   getProviderIcon,
 } from '../components/ProviderIcons'
 import { OverviewSetup, SetupAgentNudge } from '../components/OverviewSetup'
+import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatProviderLabel } from '../utils/providerDisplay'
@@ -109,6 +112,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const [directConfirmTarget, setDirectConfirmTarget] = useState<{ id: string; name: string; provider?: string } | null>(null)
   const [isPaused, setIsPaused] = useState(false)
   const [isReloading, setIsReloading] = useState(false)
+  const [quickVerifying, setQuickVerifying] = useState(false)
   const [copiedEndpoint, setCopiedEndpoint] = useState(false)
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null)
   const toastTimerRef = useRef<number | null>(null)
@@ -431,8 +435,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   useEffect(() => {
     loadData()
-    const timer = setInterval(loadData, 10000)
-    return () => { clearInterval(timer); latestLoad.current++ }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadData()
+      }
+    }, 15000)
+    return () => { window.clearInterval(timer); latestLoad.current++ }
   }, [chartRange])
 
   useEffect(() => {
@@ -638,10 +646,124 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       {!showSetup && updateInfo && onOpenAbout && <UpdateBanner info={updateInfo} onView={onOpenAbout} />}
 
       {showSetup ? (
-        <OverviewSetup config={config} activity={stats.setup_activity} agents={agentList} paused={isPaused}
-          onNavigate={(tab, extra) => onNavigateTab?.(tab, extra)} onOpenCloudImport={onOpenCloudImport}
-          onResume={handleTogglePause} onSkip={() => chooseDashboard('skipped')} />
+        <OverviewSetup
+          config={config}
+          activity={stats.setup_activity}
+          agents={agentList}
+          paused={isPaused}
+          onNavigate={(tab, extra) => onNavigateTab?.(tab, extra)}
+          onOpenCloudImport={onOpenCloudImport}
+          onResume={handleTogglePause}
+          onSkip={() => chooseDashboard('skipped')}
+          onVerified={() => loadData()}
+          onNotify={showToast}
+        />
       ) : <>
+      {(() => {
+        const activeList = config.active_providers
+        const activeLower = activeList ? new Set(activeList.map((n) => n.toLowerCase())) : null
+        const activeProviders = (config.providers || []).filter((p) =>
+          activeLower ? activeLower.has(p.name.toLowerCase()) : true
+        )
+        const verifiedModels =
+          stats?.available_models !== undefined
+            ? stats.available_models
+            : activeProviders.reduce((acc, p) => {
+                const count = (p.models || []).filter(
+                  (m) => p.model_status?.[m]?.available === true && !p.model_status?.[m]?.disabled
+                ).length
+                return acc + count
+              }, 0)
+        if (verifiedModels > 0 || isPaused) return null
+        const hasActiveToVerify = activeProviders.length > 0
+        const handleVerifyActive = async () => {
+          if (quickVerifying || activeProviders.length === 0) return
+          setQuickVerifying(true)
+          try {
+            let okCount = 0
+            for (const p of activeProviders.slice(0, 3)) {
+              const res = await api.testProvider(p.name).catch(() => null)
+              if (res?.status === 'healthy' && !res.error) okCount++
+            }
+            await loadData()
+            if (okCount > 0) {
+              showToast(t('setup.toast_verify_batch_ok', { count: okCount }), 'success')
+            } else {
+              showToast(t('setup.toast_verify_none_ok'), 'info')
+              onNavigateTab?.('providers', { selectedId: activeProviders[0].name })
+            }
+          } finally {
+            setQuickVerifying(false)
+          }
+        }
+        return (
+          <div className="rounded-2xl border border-amber-200/80 bg-amber-50/55 dark:bg-amber-500/10 p-4 space-y-3 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-amber-100/90 dark:bg-amber-500/20 text-label-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                  <Wifi className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-label-slate-900">
+                    {hasActiveToVerify
+                      ? t('setup.banner_need_verify_title')
+                      : t('setup.banner_no_channel_title')}
+                  </div>
+                  <p className="text-[11px] text-label-slate-600 mt-0.5 leading-relaxed">
+                    {hasActiveToVerify
+                      ? t('setup.banner_need_verify_desc', { count: activeProviders.length })
+                      : t('setup.banner_no_channel_desc')}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                {hasActiveToVerify ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={quickVerifying}
+                      onClick={() => void handleVerifyActive()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60"
+                    >
+                      {quickVerifying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wifi className="w-3.5 h-3.5" />}
+                      <span>{quickVerifying ? t('common.testing') : t('setup.action_verify_now')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab?.('providers', { selectedId: activeProviders[0].name })}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200/90 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-700 transition-colors cursor-pointer"
+                    >
+                      <span>{t('setup.action_models')}</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab?.('providers', { action: 'add' })}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{t('setup.action_channel')}</span>
+                    </button>
+                    {onOpenCloudImport && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenCloudImport('catalog')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200/90 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-700 transition-colors cursor-pointer"
+                      >
+                        <Cloud className="w-3.5 h-3.5 text-label-slate-500" />
+                        <span>{t('providers.empty_cloud_import')}</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            {!hasActiveToVerify && <FreeProviderQuickBar campaign="overview_empty_guide" compact />}
+          </div>
+        )
+      })()}
       {setupDone && !agentConnectedForSetup && !agentNudgeDismissed && (
         <SetupAgentNudge agents={agentList} onNavigate={(tab, extra) => onNavigateTab?.(tab, extra)} onDismiss={dismissAgentNudge} />
       )}
@@ -660,7 +782,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     if (activeLower && !activeLower.has(p.name.toLowerCase())) return
                     ;(p.models || []).forEach((m) => {
                       const st = p.model_status?.[m]
-                      if (st === undefined || (st.available !== false && !st.disabled)) unique.add(m)
+                      if (st && st.available === true && !st.disabled) unique.add(m)
                     })
                   })
                   return unique.size

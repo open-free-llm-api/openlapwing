@@ -32,17 +32,31 @@ func TestModelsMultiProviderAggregation(t *testing.T) {
 			{
 				Name:   "gcp",
 				Type:   "gcp_vertex_ai",
-				Models: []string{"gemini-3.8-flash", "gemini-4-carbon"},
+				APIKey: "test-gcp-key",
+				Models: []string{"gemini-3.8-flash", "gemini-4-carbon", "untested-gemini"},
+				ModelStatus: map[string]config.ModelHealth{
+					"gemini-3.8-flash": {Available: true, LatencyMs: 120},
+					"gemini-4-carbon":  {Available: true, LatencyMs: 220},
+				},
 			},
 			{
 				Name:   "aistudio",
 				Type:   "google_ai_studio",
+				APIKey: "test-ai-key",
 				Models: []string{"gemini-3.8-flash", "gemini-2.5-pro"},
+				ModelStatus: map[string]config.ModelHealth{
+					"gemini-3.8-flash": {Available: true, LatencyMs: 150},
+					"gemini-2.5-pro":   {Available: true, LatencyMs: 190},
+				},
 			},
 			{
 				Name:   "inactive-prov",
 				Type:   "openai_compatible",
+				APIKey: "test-inactive-key",
 				Models: []string{"gpt-4o"},
+				ModelStatus: map[string]config.ModelHealth{
+					"gpt-4o": {Available: true},
+				},
 			},
 		},
 	}
@@ -83,6 +97,9 @@ func TestModelsMultiProviderAggregation(t *testing.T) {
 		}
 		if m["id"] == "gpt-4o" {
 			t.Fatalf("inactive provider model should not appear in default /v1/models")
+		}
+		if m["id"] == "untested-gemini" {
+			t.Fatalf("untested model should not appear in default /v1/models")
 		}
 	}
 	if !foundShared {

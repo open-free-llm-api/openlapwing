@@ -24,6 +24,7 @@ func TestRoutesCRUDAndModelsExposure(t *testing.T) {
 			{
 				Name:   "openrouter",
 				Type:   "openai_chat",
+				APIKey: "sk-openrouter",
 				Models: []string{"claude-sonnet-4-6", "qwen/qwen3-coder:free", "untested-model"},
 				ModelStatus: map[string]config.ModelHealth{
 					"claude-sonnet-4-6":     {Available: true},
@@ -33,6 +34,7 @@ func TestRoutesCRUDAndModelsExposure(t *testing.T) {
 			{
 				Name:   "groq",
 				Type:   "openai_chat",
+				APIKey: "sk-groq",
 				Models: []string{"llama-3.3-70b"},
 				ModelStatus: map[string]config.ModelHealth{
 					"llama-3.3-70b": {Available: true},
@@ -63,8 +65,8 @@ func TestRoutesCRUDAndModelsExposure(t *testing.T) {
 	if len(listResp.Routes) != 1 || listResp.Routes[0].ID != "auto" || !listResp.Routes[0].Builtin {
 		t.Fatalf("expected built-in auto route first, got %+v", listResp.Routes)
 	}
-	if len(listResp.Routes[0].Targets) != 2 || listResp.Routes[0].PoolProviders != 2 || listResp.Routes[0].PoolModels != 3 {
-		t.Fatalf("expected auto route to expose live ranked targets (2) and pool counts (2 providers, 3 models), got %+v", listResp.Routes[0])
+	if len(listResp.Routes[0].Targets) != 3 || listResp.Routes[0].PoolProviders != 2 || listResp.Routes[0].PoolModels != 3 {
+		t.Fatalf("expected auto route to expose all live ranked pool targets (3) and pool counts (2 providers, 3 models), got %+v", listResp.Routes[0])
 	}
 
 	// 2. POST /api/routes creates custom route + override route.
@@ -174,5 +176,79 @@ func TestRoutesCRUDAndModelsExposure(t *testing.T) {
 	}
 	if _, ok := reloaded.FindRoute("claude-sonnet-4-6"); !ok {
 		t.Fatalf("expected route claude-sonnet-4-6 to persist in TOML config")
+	}
+
+	// 7. Disabled providers' exclusive models must not appear in auto pool or trigger overrides_model.
+	cfgWithDisabled := s.GetConfig().Clone()
+	cfgWithDisabled.Providers = append(cfgWithDisabled.Providers, config.ProviderConfig{
+		Name:   "disabled-prov",
+		Type:   "openai_chat",
+		APIKey: "sk-dis",
+		Models: []string{"disabled-only-model"},
+		ModelStatus: map[string]config.ModelHealth{
+			"disabled-only-model": {Available: true, LatencyMs: 50},
+		},
+	})
+	cfgWithDisabled.Routes = append(cfgWithDisabled.Routes, config.RouteConfig{
+		ID:       "disabled-only-model",
+		Strategy: config.RouteStrategyPriority,
+		Enabled:  config.BoolPtr(true),
+		Targets:  []config.RouteTarget{{Provider: "groq", Model: "llama-3.3-70b", Enabled: config.BoolPtr(true)}},
+	})
+	statuses := evaluateRoutesStatus(cfgWithDisabled, router.NewRouter(cfgWithDisabled, client, nil, adapter.NewRegistry()).PreviewAutoPool()...)
+	for _, st := range statuses {
+		if st.ID == "auto" {
+			for _, tgt := range st.Targets {
+				if tgt.Provider == "disabled-prov" {
+					t.Fatalf("disabled provider leaked into auto pool targets: %+v", st.Targets)
+				}
+			}
+		}
+		if st.ID == "disabled-only-model" && st.OverridesModel {
+			t.Fatalf("model exclusive to disabled provider must not set overrides_model=true")
+		}
+	}
+
+	// 8. When all providers are disabled, auto_pool returns zero targets even if legacy targets existed.
+	cfgAllOff := cfgWithDisabled.Clone()
+	cfgAllOff.ActiveProviders = []string{}
+	cfgAllOff.Routes = []config.RouteConfig{{
+		ID:       "auto",
+		Strategy: config.RouteStrategyAutoPool,
+		Targets:  []config.RouteTarget{{Provider: "groq", Model: "llama-3.3-70b", Enabled: config.BoolPtr(true)}},
+	}}
+	offStatuses := evaluateRoutesStatus(cfgAllOff)
+	if len(offStatuses) != 1 || len(offStatuses[0].Targets) != 0 || offStatuses[0].Available {
+		t.Fatalf("expected empty unavailable auto route when all providers disabled, got %+v", offStatuses)
+	}
+
+	// 9. Agent model sync includes only verified chat models from active credentialed providers.
+	cfgAgentSync := &config.Config{
+		ActiveProviders: []string{"openrouter"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:   "openrouter",
+				Type:   "openai_chat",
+				APIKey: "sk-or",
+				Models: []string{"qwen3-coder", "untested-chat-model", "text-embedding-3-small"},
+				ModelStatus: map[string]config.ModelHealth{
+					"qwen3-coder":            {Available: true},
+					"text-embedding-3-small": {Available: true},
+				},
+			},
+			{
+				Name:   "disabled-prov",
+				Type:   "openai_chat",
+				APIKey: "sk-dis",
+				Models: []string{"secret-disabled-model"},
+				ModelStatus: map[string]config.ModelHealth{
+					"secret-disabled-model": {Available: true},
+				},
+			},
+		},
+	}
+	syncedModels := collectAvailableModelNames(cfgAgentSync)
+	if len(syncedModels) != 1 || syncedModels[0] != "qwen3-coder" {
+		t.Fatalf("expected only active verified chat model [qwen3-coder] synced to agents, got %v", syncedModels)
 	}
 }

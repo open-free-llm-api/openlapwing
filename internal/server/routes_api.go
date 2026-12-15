@@ -18,6 +18,7 @@ type RouteTargetStatus struct {
 	Available        bool     `json:"available"`
 	MatchedProviders []string `json:"matched_providers,omitempty"`
 	Reason           string   `json:"reason,omitempty"`
+	LatencyMs        int64    `json:"latency_ms,omitempty"`
 }
 
 type RouteStatusItem struct {
@@ -86,10 +87,14 @@ func evaluateRoutesStatus(cfg *config.Config, autoPool ...router.AutoPoolCandida
 	providerByLower := make(map[string]config.ProviderConfig, len(cfg.Providers))
 	realModelIDs := make(map[string]bool)
 	for _, p := range cfg.Providers {
-		providerByLower[strings.ToLower(p.Name)] = p
+		lowerName := strings.ToLower(p.Name)
+		providerByLower[lowerName] = p
+		if !activeSet[lowerName] {
+			continue
+		}
 		for _, m := range p.Models {
 			trimmed := strings.TrimSpace(m)
-			if trimmed == "" {
+			if trimmed == "" || isProviderModelDisabled(p, trimmed) {
 				continue
 			}
 			realModelIDs[strings.ToLower(trimmed)] = true
@@ -160,10 +165,10 @@ func evaluateRoutesStatus(cfg *config.Config, autoPool ...router.AutoPoolCandida
 		if isAuto && strategy == config.RouteStrategyAutoPool {
 			poolProviders = activePoolProviders
 			poolModels = activePoolModels
+			targetStatuses = make([]RouteTargetStatus, 0, len(autoPool))
+			enabledCount = len(autoPool)
+			availCount = 0
 			if len(autoPool) > 0 {
-				targetStatuses = make([]RouteTargetStatus, 0, len(autoPool))
-				enabledCount = len(autoPool)
-				availCount = 0
 				for _, ap := range autoPool {
 					isAvail := ap.CooldownMs <= 0
 					reason := ""
@@ -179,6 +184,7 @@ func evaluateRoutesStatus(cfg *config.Config, autoPool ...router.AutoPoolCandida
 						Available:        isAvail,
 						MatchedProviders: []string{ap.Provider},
 						Reason:           reason,
+						LatencyMs:        ap.LatencyMs,
 					})
 				}
 				routeAvail = availCount > 0 || activePoolModels > 0
@@ -365,13 +371,17 @@ func (s *Server) handleAPIRoutes(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.syncConfiguredAgents(updated)
+		syncedRunning := s.syncConfiguredAgentsWithPrev(curCfg, updated)
 		s.trackRouteSaved(incoming.EffectiveStrategy(), len(incoming.Targets))
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		resp := map[string]interface{}{
 			"status": "ok",
 			"routes": s.currentRoutesStatus(updated),
-		})
+		}
+		if len(syncedRunning) > 0 {
+			resp["synced_running_agents"] = syncedRunning
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 		return
 
 	case http.MethodPut:
@@ -435,12 +445,16 @@ func (s *Server) handleAPIRoutes(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.syncConfiguredAgents(updated)
+		syncedRunning := s.syncConfiguredAgentsWithPrev(curCfg, updated)
 		s.trackRouteSaved(incoming.EffectiveStrategy(), len(incoming.Targets))
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		resp := map[string]interface{}{
 			"status": "ok",
 			"routes": s.currentRoutesStatus(updated),
-		})
+		}
+		if len(syncedRunning) > 0 {
+			resp["synced_running_agents"] = syncedRunning
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 		return
 
 	case http.MethodDelete:
@@ -477,11 +491,15 @@ func (s *Server) handleAPIRoutes(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.syncConfiguredAgents(updated)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		syncedRunning := s.syncConfiguredAgentsWithPrev(curCfg, updated)
+		resp := map[string]interface{}{
 			"status": "ok",
 			"routes": s.currentRoutesStatus(updated),
-		})
+		}
+		if len(syncedRunning) > 0 {
+			resp["synced_running_agents"] = syncedRunning
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 		return
 
 	default:

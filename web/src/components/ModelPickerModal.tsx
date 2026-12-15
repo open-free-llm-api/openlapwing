@@ -1,9 +1,11 @@
 import { ModalSurface } from './ModalSurface'
 import React, { useState, useMemo, useEffect } from 'react'
-import { X, Search, Sparkles, Check } from 'lucide-react'
+import { X, Search, Sparkles, Check, GitBranch } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { ModelItem } from '../api'
 import { getProviderIcon } from './ProviderIcons'
+import { getModelCategoryInfo } from './ProviderModelSelector'
+import { formatLatencyMs } from '../utils/latency'
 
 interface ModelPickerModalProps {
   isOpen: boolean
@@ -64,6 +66,17 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
     }
   }, [isOpen])
 
+  // Defensively exclude built-in `auto` (already rendered as the dedicated top banner when allowAuto=true)
+  // and non-chat models (such as embedding/TTS/image) from chat model pickers.
+  const selectableModels = useMemo(() => {
+    return models.filter((m) => {
+      if (m.available === false) return false
+      if (allowAuto && (m.is_auto || m.id.toLowerCase() === 'auto')) return false
+      if (!m.is_route && !getModelCategoryInfo(m.id).isChat) return false
+      return true
+    })
+  }, [models, allowAuto])
+
   const { providerOptions, providerCounts, totalAvailableCount } = useMemo(() => {
     const counts: Record<string, number> = {}
     const provSet = new Set<string>(providerOptionsOverride || [])
@@ -73,28 +86,30 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
       })
     }
     let total = 0
-    models.forEach((m) => {
-      if (m.available !== false) {
-        total++
-        m.providers?.forEach((p) => {
-          provSet.add(p)
-          counts[p] = (counts[p] || 0) + 1
-        })
-      }
+    selectableModels.forEach((m) => {
+      total++
+      if (m.is_route) return
+      m.providers?.forEach((p) => {
+        provSet.add(p)
+        counts[p] = (counts[p] || 0) + 1
+      })
     })
     return {
       providerOptions: Array.from(provSet),
       providerCounts: counts,
       totalAvailableCount: total,
     }
-  }, [models, providerOptionsOverride])
+  }, [selectableModels, providerOptionsOverride])
 
   const filteredModels = useMemo(() => {
-    return models
-      .filter((m) => m.available !== false)
-      .filter((m) => selectedProvider === 'all' || m.providers?.includes(selectedProvider))
+    return selectableModels
+      .filter((m) => {
+        if (selectedProvider === 'all') return true
+        if (m.is_route) return false
+        return m.providers?.includes(selectedProvider)
+      })
       .filter((m) => !search || m.id.toLowerCase().includes(search.toLowerCase()))
-  }, [models, selectedProvider, search])
+  }, [selectableModels, selectedProvider, search])
 
   if (!isOpen) return null
 
@@ -335,17 +350,18 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
           )}
 
           {filteredModels.map((m) => {
+            const isVirtualRoute = Boolean(m.is_route)
             const scopedProv = providerScoped ? m.owned_by || m.providers?.[0] || '' : ''
-            const matchedPinned = !providerScoped
+            const matchedPinned = !providerScoped && !isVirtualRoute
               ? m.providers?.find((p) => defaultModel === `${p}/${m.id}`) || ''
               : ''
-            const chosenGatewayProv = !providerScoped
+            const chosenGatewayProv = !providerScoped && !isVirtualRoute
               ? selectedProvider !== 'all'
                 ? rowProviderOverrides[m.id] ?? selectedProvider
                 : rowProviderOverrides[m.id] ?? matchedPinned
               : ''
-            const targetModelValue = !providerScoped && chosenGatewayProv ? `${chosenGatewayProv}/${m.id}` : m.id
-            const visibleProviders = !providerScoped && chosenGatewayProv ? [chosenGatewayProv] : m.providers || []
+            const targetModelValue = !providerScoped && !isVirtualRoute && chosenGatewayProv ? `${chosenGatewayProv}/${m.id}` : m.id
+            const visibleProviders = !providerScoped && !isVirtualRoute && chosenGatewayProv ? [chosenGatewayProv] : m.providers || []
             const itemKey = providerScoped && scopedProv ? `${scopedProv}::${m.id}` : targetModelValue
             const isCur = providerScoped
               ? defaultModel === m.id && (!defaultProvider || defaultProvider === scopedProv)
@@ -362,15 +378,23 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
                   <div className="shrink-0 flex items-center gap-1">
-                    {visibleProviders.slice(0, 3).map((p) => (
-                      <span key={p} title={formatProviderWithLabel(p)} className="shrink-0">
-                        {getProviderIcon(p)}
-                      </span>
-                    ))}
-                    {visibleProviders.length > 3 && (
-                      <span className="text-[10px] font-mono font-semibold text-label-slate-400 px-1">
-                        +{visibleProviders.length - 3}
-                      </span>
+                    {isVirtualRoute ? (
+                      <div className="w-7 h-7 rounded-xl bg-violet-50 border border-violet-200/80 text-label-violet-600 flex items-center justify-center shrink-0">
+                        <GitBranch className="w-3.5 h-3.5" />
+                      </div>
+                    ) : (
+                      <>
+                        {visibleProviders.slice(0, 3).map((p) => (
+                          <span key={p} title={formatProviderWithLabel(p)} className="shrink-0">
+                            {getProviderIcon(p)}
+                          </span>
+                        ))}
+                        {visibleProviders.length > 3 && (
+                          <span className="text-[10px] font-mono font-semibold text-label-slate-400 px-1">
+                            +{visibleProviders.length - 3}
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -378,7 +402,12 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
                       <span className="font-mono font-semibold text-xs text-label-slate-900 select-all break-all">
                         {targetModelValue}
                       </span>
-                      {m.latency_ms && m.latency_ms > 0 ? (
+                      {isVirtualRoute && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-100 text-label-violet-700 font-semibold shrink-0">
+                          {t('routes.badge_route')}
+                        </span>
+                      )}
+                      {!isVirtualRoute && m.latency_ms !== undefined && m.latency_ms > 0 ? (
                         <span
                           className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-medium shrink-0 ${
                             m.latency_ms < 1000
@@ -386,11 +415,15 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
                               : 'bg-amber-50 text-label-amber-700 border border-amber-200/60'
                           }`}
                         >
-                          {(m.latency_ms / 1000).toFixed(1)}s
+                          {formatLatencyMs(m.latency_ms)}
                         </span>
                       ) : null}
                     </div>
-                    {visibleProviders.length > 0 && (
+                    {isVirtualRoute && m.description ? (
+                      <div className="mt-0.5 text-[11px] text-label-slate-400 font-sans truncate" title={m.description}>
+                        {m.description}
+                      </div>
+                    ) : visibleProviders.length > 0 ? (
                       <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-label-slate-400 font-sans min-w-0">
                         <span className="shrink-0 whitespace-nowrap">{t('models.th_source_provider')}:</span>
                         <span
@@ -400,12 +433,12 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
                           {visibleProviders.map((p) => formatProviderWithLabel(p)).join(', ')}
                         </span>
                       </div>
-                    )}
+                    ) : null}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {!providerScoped && m.providers && m.providers.length > 0 && (
+                  {!providerScoped && !isVirtualRoute && m.providers && m.providers.length > 0 && (
                     <select
                       value={chosenGatewayProv}
                       onChange={(e) =>

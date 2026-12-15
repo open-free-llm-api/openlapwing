@@ -21,13 +21,21 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getProviderIcon } from '../components/ProviderIcons'
+import { getModelCategoryInfo } from '../components/ProviderModelSelector'
+import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
 import { copyToClipboard } from '../utils/clipboard'
+import { formatLatencyMs } from '../utils/latency'
 
 interface ModelRowData {
   id: string
   providers: { id: string; name: string }[]
   capabilities: string[]
   status: 'available' | 'offline'
+  isChat: boolean
+  isRoute?: boolean
+  isVerified?: boolean
+  offlineReason?: 'provider_disabled' | 'model_disabled' | 'probe_failed'
+  offlineError?: string
   latency_ms?: number
 }
 
@@ -166,6 +174,10 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
           const lower = item.id.toLowerCase()
           const caps: string[] = []
 
+          const catInfo = getModelCategoryInfo(item.id)
+          const isRoute = Boolean(item.is_route)
+          const isChat = isRoute || catInfo.isChat
+
           if (lower.includes('transcribe')) {
             caps.push(t('models.cap_audio_input'), 'Transcribe')
           } else if (lower.includes('-tts') || lower.includes('tts-preview')) {
@@ -178,6 +190,8 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
             caps.push(t('models.cap_robotics'))
           } else if (lower.includes('computer-use')) {
             caps.push(t('models.cap_os_control'))
+          } else if (lower.includes('embedding')) {
+            caps.push('Embedding')
           } else {
             caps.push('Chat')
             if (
@@ -213,24 +227,51 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
 
           const isAvailable = item.available !== false
           let minLatency: number | undefined = item.latency_ms && item.latency_ms > 0 ? item.latency_ms : undefined
+          let isVerified = isRoute
+          let hasActiveProvider = false
+          let hasProbeFailed = false
+          let hasModelDisabled = false
+          let offlineError = ''
           if (cfgRes?.config?.providers) {
             const activeList = cfgRes.config.active_providers
             const activeLowerSet = activeList ? new Set(activeList.map((n) => n.toLowerCase())) : null
             for (const p of cfgRes.config.providers) {
+              if (!provs.some((pr) => pr.id === p.name)) continue
               const provActive = activeLowerSet === null ? true : activeLowerSet.has(p.name.toLowerCase())
-              if (!provActive) continue
-              if (provs.some((pr) => pr.id === p.name) && p.model_status?.[item.id] !== undefined) {
-                const st = p.model_status[item.id]
-                const hasMeasuredLatency =
-                  (typeof st.latency_ms === 'number' && st.latency_ms > 0) ||
-                  (typeof st.updated_at === 'number' && st.updated_at > 0)
-                if (st.available !== false && !st.disabled && hasMeasuredLatency) {
-                  const latVal = typeof st.latency_ms === 'number' && st.latency_ms > 0 ? st.latency_ms : 0
-                  if (minLatency === undefined || latVal < minLatency) {
-                    minLatency = latVal
+              const st = p.model_status?.[item.id]
+              if (provActive) {
+                hasActiveProvider = true
+                if (st !== undefined) {
+                  if (st.disabled) {
+                    hasModelDisabled = true
+                  } else if (st.available === false) {
+                    hasProbeFailed = true
+                    if (!offlineError && st.error) offlineError = st.error
+                  } else if (st.available) {
+                    isVerified = true
+                    const hasMeasuredLatency =
+                      (typeof st.latency_ms === 'number' && st.latency_ms > 0) ||
+                      (typeof st.updated_at === 'number' && st.updated_at > 0)
+                    if (hasMeasuredLatency) {
+                      const latVal = typeof st.latency_ms === 'number' && st.latency_ms > 0 ? st.latency_ms : 0
+                      if (minLatency === undefined || latVal < minLatency) {
+                        minLatency = latVal
+                      }
+                    }
                   }
                 }
               }
+            }
+          }
+
+          let offlineReason: 'provider_disabled' | 'model_disabled' | 'probe_failed' | undefined
+          if (!isAvailable) {
+            if (!hasActiveProvider) {
+              offlineReason = 'provider_disabled'
+            } else if (hasProbeFailed && !hasModelDisabled) {
+              offlineReason = 'probe_failed'
+            } else {
+              offlineReason = 'model_disabled'
             }
           }
 
@@ -239,6 +280,11 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
             providers: provs,
             capabilities: caps,
             status: isAvailable ? 'available' : 'offline',
+            isChat,
+            isRoute,
+            isVerified,
+            offlineReason,
+            offlineError: offlineError || undefined,
             latency_ms: minLatency,
           }
         })
@@ -314,6 +360,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
   const providerCounts = React.useMemo(() => {
     const map: Record<string, number> = {}
     statusFilteredModels.forEach((m) => {
+      if (m.isRoute) return
       m.providers.forEach((p) => {
         map[p.id] = (map[p.id] || 0) + 1
       })
@@ -322,6 +369,8 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
   }, [statusFilteredModels])
 
   const showAutoRow =
+    modelList.length > 0 &&
+    (selectedStatus !== 'available' || autoRouteAvailable) &&
     selectedProvider === 'all' &&
     selectedStatus !== 'offline' &&
     (!search || 'auto'.includes(search.toLowerCase()))
@@ -620,12 +669,12 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
         <div className="overflow-x-hidden">
           <table className="w-full table-fixed text-left text-xs">
             <colgroup>
-              <col className="w-[29%]" />
-              <col className="w-[80px]" />
               <col className="w-[27%]" />
-              <col className="w-[15%]" />
-              <col className="w-[68px]" />
-              <col className="w-[152px]" />
+              <col className="w-[82px]" />
+              <col className="w-[25%]" />
+              <col className="w-[14%]" />
+              <col className="w-[104px]" />
+              <col className="w-[158px]" />
             </colgroup>
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50/50 text-[11px] text-label-slate-400 font-medium select-none whitespace-nowrap">
@@ -719,18 +768,19 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                     {loading && modelList.length === 0 ? (
                       <span>{t('common.loading')}</span>
                     ) : providerOptions.length === 0 && modelList.length === 0 ? (
-                      <div className="space-y-3">
-                        <p>{t('models.empty_no_providers')}</p>
+                      <div className="max-w-xl mx-auto space-y-4">
+                        <p className="text-xs text-label-slate-500">{t('models.empty_no_providers')}</p>
                         {onNavigateTab && (
                           <button
                             type="button"
                             onClick={() => onNavigateTab('providers', { action: 'add' })}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             <span>{t('overview.add_upstream')}</span>
                           </button>
                         )}
+                        <FreeProviderQuickBar campaign="models_empty_guide" compact className="text-left" />
                       </div>
                     ) : modelList.length === 0 ? (
                       <span>{t('models.empty_no_models')}</span>
@@ -785,13 +835,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                           }`}
                           title={t('models.tip_latency_ms', { ms: m.latency_ms })}
                         >
-                          <span>
-                            {m.latency_ms === 0
-                              ? '<1ms'
-                              : m.latency_ms >= 1000
-                              ? `${(m.latency_ms / 1000).toFixed(1)}s`
-                              : `${m.latency_ms}ms`}
-                          </span>
+                          <span>{formatLatencyMs(m.latency_ms)}</span>
                         </span>
                       ) : (
                         <span className="text-slate-300 font-mono text-xs pl-2">-</span>
@@ -811,7 +855,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                                 onNavigateTab('providers', { selectedId: p.id })
                               }
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100/90 hover:bg-violet-50 text-label-slate-700 hover:text-label-violet-700 border border-slate-200/80 hover:border-violet-300 text-[11px] font-medium transition-all shadow-2xs cursor-pointer active:scale-95 group whitespace-nowrap min-w-0 max-w-[110px]"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100/90 hover:bg-violet-50 text-label-slate-700 hover:text-label-violet-700 border border-slate-200/80 hover:border-violet-300 text-[11px] font-medium transition-all shadow-2xs cursor-pointer active:scale-95 group whitespace-nowrap min-w-0 max-w-[148px]"
                             title={t('models.tip_manage_provider', { name: p.name })}
                           >
                             <span className="shrink-0">{getProviderIcon(p.id)}</span>
@@ -856,9 +900,32 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
 
                     <td className="py-2.5 px-2.5 whitespace-nowrap">
                       {m.status === 'available' ? (
-                        <span className="inline-flex items-center gap-1.5 text-[11px] text-label-emerald-600 font-medium whitespace-nowrap">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-xs shadow-emerald-500/50 shrink-0"></span>
-                          {t('models.status_available')}
+                        m.isVerified || !m.isChat ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-label-emerald-600 font-medium whitespace-nowrap">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-xs shadow-emerald-500/50 shrink-0"></span>
+                            {t('models.status_available')}
+                          </span>
+                        ) : (
+                          <span
+                            title={t('models.tip_untested_status')}
+                            className="inline-flex items-center gap-1.5 text-[11px] text-label-slate-500 font-medium whitespace-nowrap"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0"></span>
+                            {t('providers.status_untested')}
+                          </span>
+                        )
+                      ) : m.offlineReason === 'probe_failed' ? (
+                        <span
+                          title={m.offlineError || t('models.status_probe_failed')}
+                          className="inline-flex items-center gap-1.5 text-[11px] text-label-rose-600 font-medium whitespace-nowrap"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
+                          {t('models.status_probe_failed')}
+                        </span>
+                      ) : m.offlineReason === 'provider_disabled' ? (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-label-slate-400 font-medium whitespace-nowrap">
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-300 shrink-0"></span>
+                          {t('models.status_provider_disabled')}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 text-[11px] text-label-slate-400 font-medium whitespace-nowrap">
@@ -869,6 +936,13 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                     </td>
 
                     <td className="py-2.5 px-4 text-right relative whitespace-nowrap">
+                      {(() => {
+                        const actionsDisabled = m.status !== 'available' || !m.isChat
+                        const disabledTip =
+                          m.status !== 'available'
+                            ? t('models.tip_action_unavailable')
+                            : t('models.tip_action_non_chat')
+                        return (
                       <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                         {m.id === defaultModel ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 text-label-purple-700 text-[11px] font-semibold border border-purple-200/80 shadow-2xs whitespace-nowrap">
@@ -878,22 +952,33 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => handleSetDefaultModel(m.id)}
-                            title={t('models.set_as_default_tooltip')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:border-purple-300 bg-panel hover:bg-purple-50 text-label-slate-700 hover:text-label-purple-700 text-[11px] font-medium transition-all shadow-2xs active:scale-95 cursor-pointer whitespace-nowrap"
+                            disabled={actionsDisabled}
+                            onClick={() => !actionsDisabled && handleSetDefaultModel(m.id)}
+                            title={actionsDisabled ? disabledTip : t('models.set_as_default_tooltip')}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-all shadow-2xs whitespace-nowrap ${
+                              actionsDisabled
+                                ? 'border-slate-200/70 bg-slate-50 text-label-slate-400 opacity-50 cursor-not-allowed'
+                                : 'border-slate-200 hover:border-purple-300 bg-panel hover:bg-purple-50 text-label-slate-700 hover:text-label-purple-700 active:scale-95 cursor-pointer'
+                            }`}
                           >
-                            <Sparkles className="w-3 h-3 text-label-purple-500 shrink-0" />
+                            <Sparkles className={`w-3 h-3 shrink-0 ${actionsDisabled ? 'text-label-slate-400' : 'text-label-purple-500'}`} />
                             <span>{t('models.set_default')}</span>
                           </button>
                         )}
 
                         <button
                           type="button"
-                          onClick={() => onNavigateToPlayground?.(m.id)}
-                          title={t('models.test_in_playground')}
-                          className="p-1.5 rounded-lg border border-slate-200 hover:bg-violet-50 hover:border-violet-300 text-label-slate-600 hover:text-label-violet-600 transition-all shadow-xs group cursor-pointer"
+                          disabled={actionsDisabled}
+                          onClick={() => !actionsDisabled && onNavigateToPlayground?.(m.id)}
+                          title={actionsDisabled ? disabledTip : t('models.test_in_playground')}
+                          aria-label={t('models.test_in_playground')}
+                          className={`p-1.5 rounded-lg border transition-all shadow-xs group ${
+                            actionsDisabled
+                              ? 'border-slate-200/70 bg-slate-50 text-label-slate-300 opacity-50 cursor-not-allowed'
+                              : 'border-slate-200 hover:bg-violet-50 hover:border-violet-300 text-label-slate-600 hover:text-label-violet-600 cursor-pointer'
+                          }`}
                         >
-                          <Play className="w-3.5 h-3.5 text-label-slate-500 fill-slate-500 group-hover:text-label-violet-600 group-hover:fill-violet-600" />
+                          <Play className={`w-3.5 h-3.5 ${actionsDisabled ? 'text-label-slate-400 fill-slate-400' : 'text-label-slate-500 fill-slate-500 group-hover:text-label-violet-600 group-hover:fill-violet-600'}`} />
                         </button>
 
                         <button
@@ -901,6 +986,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                             menuTriggerRefs.current[m.id] = el
                           }}
                           type="button"
+                          aria-label={t('models.th_actions')}
                           onClick={(e) => {
                             e.stopPropagation()
                             setOpenMenuId(openMenuId === m.id ? null : m.id)
@@ -914,6 +1000,8 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                           <MoreHorizontal className="w-4 h-4" />
                         </button>
                       </div>
+                        )
+                      })()}
                     </td>
                   </tr>
                   )
@@ -940,7 +1028,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
             className="w-48 bg-panel rounded-xl shadow-xl border border-slate-200/80 py-1 z-[80] text-xs text-label-slate-700 animate-in fade-in duration-100 divide-y divide-slate-100"
           >
             <div className="py-1">
-              {activeMenuModel.id !== defaultModel && (
+              {activeMenuModel.id !== defaultModel && activeMenuModel.status === 'available' && activeMenuModel.isChat && (
                 <button
                   type="button"
                   onClick={() => {
@@ -953,17 +1041,19 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                   <span>{t('models.set_default')}</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenuId(null)
-                  onNavigateToPlayground?.(activeMenuModel.id)
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-violet-50 hover:text-label-violet-700 font-medium transition-colors cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5 text-label-violet-500 fill-violet-500" />
-                <span>{t('models.test_in_playground')}</span>
-              </button>
+              {activeMenuModel.status === 'available' && activeMenuModel.isChat && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenuId(null)
+                    onNavigateToPlayground?.(activeMenuModel.id)
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-violet-50 hover:text-label-violet-700 font-medium transition-colors cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 text-label-violet-500 fill-violet-500" />
+                  <span>{t('models.test_in_playground')}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={async () => {

@@ -1554,6 +1554,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 				emitted = true
 			}
 			chunk.ProviderUsed = cand.Name
+			chunk.ExecutedModel = actualModel
 			if onChunk != nil {
 				return onChunk(chunk)
 			}
@@ -1563,6 +1564,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 		res, execErr := adp.ExecuteStream(ctx, r.client, cand, actualModel, req, func(chunk model.StreamChunk) error {
 			chunksSent++
 			chunk.ProviderUsed = cand.Name
+			chunk.ExecutedModel = actualModel
 			return rescueStream.OnChunk(chunk)
 		})
 		releaseLease()
@@ -1676,6 +1678,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 						emitted = true
 					}
 					chunk.ProviderUsed = cand.Name
+					chunk.ExecutedModel = altModel
 					if onChunk != nil {
 						return onChunk(chunk)
 					}
@@ -1684,6 +1687,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 				releaseLease2 := r.pool.acquireLease(cand, altModel)
 				res2, execErr2 := adp.ExecuteStream(ctx, r.client, cand, altModel, req, func(chunk model.StreamChunk) error {
 					chunk.ProviderUsed = cand.Name
+					chunk.ExecutedModel = altModel
 					return rescueStream2.OnChunk(chunk)
 				})
 				releaseLease2()
@@ -1778,6 +1782,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 					emitted = true
 				}
 				chunk.ProviderUsed = cand.Name
+				chunk.ExecutedModel = fallbackModel
 				if onChunk != nil {
 					return onChunk(chunk)
 				}
@@ -1787,6 +1792,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 			res, execErr := adp.ExecuteStream(ctx, r.client, cand, fallbackModel, req, func(chunk model.StreamChunk) error {
 				chunksSent++
 				chunk.ProviderUsed = cand.Name
+				chunk.ExecutedModel = fallbackModel
 				return rescueStreamFB.OnChunk(chunk)
 			})
 			releaseLease()

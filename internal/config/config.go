@@ -762,6 +762,25 @@ func (dt *DynamicTransport) Current() *http.Transport {
 func LoadConfig(path string) (*Config, error) {
 	path = ResolveConfigPath(path)
 
+	defaultProviders := []ProviderConfig{}
+	if gcpKey, gcpProject := getEnv("GCP_API_KEY", ""), getEnv("GCP_PROJECT_ID", ""); gcpKey != "" || gcpProject != "" {
+		defaultProviders = append(defaultProviders, ProviderConfig{
+			Name:      "gcp",
+			Type:      "gcp_vertex_ai",
+			ProjectID: gcpProject,
+			APIKey:    gcpKey,
+			Models:    []string{"gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"},
+		})
+	}
+	if aiKey := getEnv("AI_STUDIO_KEY", ""); aiKey != "" {
+		defaultProviders = append(defaultProviders, ProviderConfig{
+			Name:   "aistudio",
+			Type:   "google_ai_studio",
+			APIKey: aiKey,
+			Models: []string{"gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro"},
+		})
+	}
+
 	cfg := &Config{
 		Host:         getEnv("HOST", "127.0.0.1"),
 		Port:         getEnv("PORT", DefaultPort),
@@ -769,9 +788,8 @@ func LoadConfig(path string) (*Config, error) {
 		DBPath:       GetDefaultDBPath(),
 		APIKey:       getEnv("GATEWAY_API_KEY", ""),
 		DefaultModel: getEnv("DEFAULT_MODEL", "auto"),
-		// No provider is enabled by default: the seeded presets below carry no
-		// credentials, so a new user enables one explicitly after configuring
-		// it. Stored state (SQLite/TOML) overrides this on later runs.
+		// No provider is enabled by default; fresh installs start clean without
+		// credential-less placeholder providers unless explicitly supplied via env.
 		ActiveProviders:  []string{},
 		AffinityPolicy:   "sticky",
 		AllowLAN:         os.Getenv("ALLOW_LAN") == "true",
@@ -779,21 +797,7 @@ func LoadConfig(path string) (*Config, error) {
 		LaunchAtLogin:    BoolPtr(true),
 		MinimizeToTray:   BoolPtr(true),
 		TelemetryEnabled: BoolPtr(true),
-		Providers: []ProviderConfig{
-			{
-				Name:      "gcp",
-				Type:      "gcp_vertex_ai",
-				ProjectID: getEnv("GCP_PROJECT_ID", ""),
-				APIKey:    getEnv("GCP_API_KEY", ""),
-				Models:    []string{"gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"},
-			},
-			{
-				Name:   "aistudio",
-				Type:   "google_ai_studio",
-				APIKey: getEnv("AI_STUDIO_KEY", ""),
-				Models: []string{"gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro"},
-			},
-		},
+		Providers:        defaultProviders,
 	}
 
 	if path == "" {

@@ -14,10 +14,11 @@ type AutoPoolCandidate struct {
 	Provider   string `json:"provider"`
 	Model      string `json:"model"`
 	CooldownMs int64  `json:"cooldown_ms,omitempty"`
+	LatencyMs  int64  `json:"latency_ms,omitempty"`
 }
 
-// PreviewAutoPool returns the live ranked (provider, model) list that the built-in
-// auto route currently selects from when running in auto_pool mode.
+// PreviewAutoPool returns the full live ranked (provider, model) list that the
+// built-in auto route can select from when running in auto_pool mode.
 func (r *Router) PreviewAutoPool() []AutoPoolCandidate {
 	if r == nil {
 		return nil
@@ -35,13 +36,14 @@ func (r *Router) PreviewAutoPool() []AutoPoolCandidate {
 	if strings.EqualFold(autoTarget, "auto") {
 		autoTarget = ""
 	}
-	ranked := r.rankPoolChoices(cfg, activeNames, providerByName, autoTarget)
+	ranked := r.rankAllPoolChoices(cfg, activeNames, providerByName, autoTarget)
 	out := make([]AutoPoolCandidate, 0, len(ranked))
 	for _, pc := range ranked {
 		out = append(out, AutoPoolCandidate{
 			Provider:   pc.Provider.Name,
 			Model:      pc.Model,
 			CooldownMs: pc.Cooldown.Milliseconds(),
+			LatencyMs:  pc.LatencyMs,
 		})
 	}
 	return out

@@ -520,7 +520,7 @@ func (s *Server) Routes() http.Handler {
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, x-goog-api-key, anthropic-version, anthropic-beta, x-opencode-session, X-Target-Provider, X-Provider, X-Gateway-Provider, X-Codex-Version, X-No-Fallback, X-Test")
-		w.Header().Set("Access-Control-Expose-Headers", "X-Provider, X-Gateway-Upstream, X-Request-ID")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Provider, X-Gateway-Upstream, X-Gateway-Model, X-Request-ID")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -969,6 +969,9 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Provider", res.ProviderUsed)
 		w.Header().Set("X-Gateway-Upstream", res.ProviderUsed)
 	}
+	if res.ExecutedModel != "" {
+		w.Header().Set("X-Gateway-Model", res.ExecutedModel)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(responseObj)
 }
@@ -1103,6 +1106,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Provider", res.ProviderUsed)
 		w.Header().Set("X-Gateway-Upstream", res.ProviderUsed)
 	}
+	if res.ExecutedModel != "" {
+		w.Header().Set("X-Gateway-Model", res.ExecutedModel)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(responseObj)
 }
@@ -1146,14 +1152,13 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().Unix()
 
 	for _, prov := range cfg.Providers {
-		provActive := cfg.IsProviderNameActive(prov.Name)
+		provActive := cfg.IsProviderNameActive(prov.Name) && prov.HasRequiredCredentials()
 		if !showAll && !provActive {
 			continue
 		}
 		for _, m := range prov.Models {
 			health, hasHealth := prov.ModelStatus[m]
-			disabledOnProv := isProviderModelDisabled(prov, m)
-			effAvail := provActive && !disabledOnProv
+			effAvail := provActive && isProviderModelVerifiedAvailable(prov, m)
 			if !showAll && !effAvail {
 				continue
 			}
@@ -1345,6 +1350,43 @@ func (s *Server) applyHotTransport(proxyURL string) {
 	}
 }
 
+type SyncedRunningAgent struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	RunningSessions int    `json:"running_sessions"`
+}
+
+func isStaticModelCatalogAgent(agentID string) bool {
+	switch strings.ToLower(strings.TrimSpace(agentID)) {
+	case "codex", "opencode", "pi", "openclaw":
+		return true
+	default:
+		return false
+	}
+}
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func isProviderModelVerifiedAvailable(p config.ProviderConfig, modelName string) bool {
+	if len(p.ModelStatus) == 0 {
+		return false
+	}
+	if st, ok := config.LookupModelStatus(p.ModelStatus, modelName); ok {
+		return st.IsVerifiedHealthyAndEnabled()
+	}
+	return false
+}
+
 func collectAvailableModelNames(cfg *config.Config) []string {
 	if cfg == nil {
 		return nil
@@ -1363,15 +1405,15 @@ func collectAvailableModelNames(cfg *config.Config) []string {
 		}
 	}
 	for _, p := range cfg.Providers {
-		if !cfg.IsProviderNameActive(p.Name) {
+		if !cfg.IsProviderNameActive(p.Name) || !p.HasRequiredCredentials() {
 			continue
 		}
 		for _, m := range p.Models {
 			m = strings.TrimSpace(m)
-			if m == "" || seen[m] {
+			if m == "" || seen[m] || !config.IsChatCapableModelName(m) {
 				continue
 			}
-			if isProviderModelDisabled(p, m) {
+			if !isProviderModelVerifiedAvailable(p, m) {
 				continue
 			}
 			seen[m] = true
@@ -1387,7 +1429,7 @@ func collectProviderAvailableModels(src *config.ProviderConfig) []string {
 	}
 	var availModels []string
 	for _, m := range src.Models {
-		if isProviderModelDisabled(*src, m) {
+		if !config.IsChatCapableModelName(m) || isProviderModelDisabled(*src, m) {
 			continue
 		}
 		availModels = append(availModels, m)
@@ -1395,17 +1437,21 @@ func collectProviderAvailableModels(src *config.ProviderConfig) []string {
 	return availModels
 }
 
-func (s *Server) syncConfiguredAgents(cfg *config.Config) {
+func (s *Server) syncConfiguredAgents(cfg *config.Config) []SyncedRunningAgent {
+	return s.syncConfiguredAgentsWithPrev(nil, cfg)
+}
+
+func (s *Server) syncConfiguredAgentsWithPrev(prevCfg, cfg *config.Config) []SyncedRunningAgent {
 	if cfg == nil {
-		return
+		return nil
 	}
 	// Always target the currently bound gateway address rather than an unapplied port change.
 	gwURL := s.getGatewayURL()
 	agents, err := agent.ListAgents(gwURL)
 	if err != nil {
-		return
+		return nil
 	}
-	gatewayConfigured := make(map[string]string)
+	gatewayConfigured := make(map[string]model.AgentInfo)
 	var directConfigured []model.AgentInfo
 	for _, ag := range agents {
 		if ag.ActiveMode == "direct_provider" && strings.TrimSpace(ag.ActiveProvider) != "" {
@@ -1416,23 +1462,44 @@ func (s *Server) syncConfiguredAgents(cfg *config.Config) {
 			continue
 		}
 		if ag.Status == "configured" && ag.ActiveMode == "gateway" {
-			gatewayConfigured[ag.ID] = ag.ActiveModel
+			gatewayConfigured[ag.ID] = ag
 		}
+	}
+
+	var runningNotice []SyncedRunningAgent
+	seenNotice := make(map[string]bool)
+	recordRunningNotice := func(ag model.AgentInfo) {
+		if ag.RunningSessions <= 0 || !isStaticModelCatalogAgent(ag.ID) || seenNotice[ag.ID] {
+			return
+		}
+		seenNotice[ag.ID] = true
+		name := strings.TrimSpace(ag.Name)
+		if name == "" {
+			name = ag.ID
+		}
+		runningNotice = append(runningNotice, SyncedRunningAgent{
+			ID:              ag.ID,
+			Name:            name,
+			RunningSessions: ag.RunningSessions,
+		})
 	}
 
 	if len(gatewayConfigured) > 0 {
 		activeModels := collectAvailableModelNames(cfg)
-		for agID, activeModel := range gatewayConfigured {
-			targetModel := activeModel
+		catalogChanged := prevCfg == nil || !stringSlicesEqual(collectAvailableModelNames(prevCfg), activeModels)
+		for agID, ag := range gatewayConfigured {
+			targetModel := ag.ActiveModel
 			if targetModel == "" {
 				targetModel = cfg.DefaultModel
 			}
-			_ = agent.ApplyAgentWithOptions(agID, agent.ApplyOptions{
+			if err := agent.ApplyAgentWithOptions(agID, agent.ApplyOptions{
 				GatewayURL:   gwURL,
 				DefaultModel: targetModel,
 				APIKey:       cfg.APIKey,
 				Models:       activeModels,
-			})
+			}); err == nil && catalogChanged {
+				recordRunningNotice(ag)
+			}
 		}
 	}
 
@@ -1449,6 +1516,17 @@ func (s *Server) syncConfiguredAgents(cfg *config.Config) {
 			continue
 		}
 		availModels := collectProviderAvailableModels(src)
+		directCatalogChanged := prevCfg == nil
+		if prevCfg != nil {
+			var prevSrc *config.ProviderConfig
+			for i := range prevCfg.Providers {
+				if strings.EqualFold(prevCfg.Providers[i].Name, strings.TrimSpace(ag.ActiveProvider)) {
+					prevSrc = &prevCfg.Providers[i]
+					break
+				}
+			}
+			directCatalogChanged = prevSrc == nil || !stringSlicesEqual(collectProviderAvailableModels(prevSrc), availModels)
+		}
 		targetModel := strings.TrimSpace(ag.ActiveModel)
 		if strings.EqualFold(targetModel, "auto") {
 			targetModel = ""
@@ -1473,8 +1551,11 @@ func (s *Server) syncConfiguredAgents(cfg *config.Config) {
 			Models:          availModels,
 		}); err != nil {
 			log.Printf("[Agents] failed to auto-sync direct agent config (agent=%s, provider=%s): %v", ag.ID, src.Name, err)
+		} else if directCatalogChanged {
+			recordRunningNotice(ag)
 		}
 	}
+	return runningNotice
 }
 
 func (s *Server) listeningStateSnapshot() (listenPort string, listenAllowLAN bool, cfgPort string, cfgAllowLAN bool, pendingRestart bool, paused bool) {
@@ -1877,11 +1958,11 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 	availModelsCount := 0
 	uniqueModels := make(map[string]bool)
 	for _, p := range curCfg.Providers {
-		if !curCfg.IsProviderNameActive(p.Name) {
+		if !curCfg.IsProviderNameActive(p.Name) || !p.HasRequiredCredentials() {
 			continue
 		}
 		for _, m := range p.Models {
-			if !isProviderModelDisabled(p, m) {
+			if config.IsChatCapableModelName(m) && isProviderModelVerifiedAvailable(p, m) {
 				availModelsCount++
 				uniqueModels[m] = true
 			}
@@ -2374,7 +2455,7 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		s.syncConfiguredAgents(cfgSnapshot)
+		syncedRunning := s.syncConfiguredAgentsWithPrev(curCfg, cfgSnapshot)
 
 		newListenLAN := newCfg.AllowLAN || newCfg.Host == "0.0.0.0"
 		restartRequired := (listenPort != "" && newCfg.Port != listenPort) || (newListenLAN != listenAllowLAN)
@@ -2383,11 +2464,15 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 			msg = "Configuration saved (port or LAN bind changes take effect after gateway restart)"
 		}
 
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		resp := map[string]interface{}{
 			"success":          true,
 			"restart_required": restartRequired,
 			"message":          msg,
-		})
+		}
+		if len(syncedRunning) > 0 {
+			resp["synced_running_agents"] = syncedRunning
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 		return
 	}
 
@@ -2837,7 +2922,7 @@ func (s *Server) recordProviderModelProbe(providerName, modelName string, availa
 			}
 			prev, hadPrev := nextCfg.Providers[i].ModelStatus[modelName]
 			wasDisabled = prev.Disabled
-			prevEffectiveAvail := !hadPrev || !prev.IsServingDisabled()
+			prevEffectiveAvail := hadPrev && prev.IsVerifiedHealthyAndEnabled()
 			nextEffectiveAvail := available && !prev.Disabled
 			availabilityChanged = prevEffectiveAvail != nextEffectiveAvail
 			nextCfg.Providers[i].ModelStatus[modelName] = config.ModelHealth{
@@ -2979,6 +3064,7 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 	errMsg := ""
 	var updatedAt int64
 	providerDisabled := false
+	prevCfg := cfg.Clone()
 
 	for idx, cand := range candidates {
 		testModel = cand
@@ -3008,7 +3094,10 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if status != "healthy" {
+	var syncedRunning []SyncedRunningAgent
+	if status == "healthy" {
+		syncedRunning = s.syncConfiguredAgentsWithPrev(prevCfg, s.GetConfig())
+	} else {
 		if s.metrics != nil {
 			probeErr := fmt.Errorf("%s", errMsg)
 			if strings.TrimSpace(errMsg) == "" {
@@ -3018,7 +3107,7 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 		}
 		providerDisabled = s.disableProviderIfNoAvailableModels(provName)
 	}
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	resp := map[string]interface{}{
 		"provider":          provName,
 		"model":             testModel,
 		"status":            status,
@@ -3026,7 +3115,11 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 		"error":             errMsg,
 		"updated_at":        updatedAt,
 		"provider_disabled": providerDisabled,
-	})
+	}
+	if len(syncedRunning) > 0 {
+		resp["synced_running_agents"] = syncedRunning
+	}
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // classifyModel identifies non-chat models so text health probes skip audio, image, and embedding endpoints.
@@ -3289,7 +3382,8 @@ func (s *Server) handleAPIProviderModelsStatus(w http.ResponseWriter, r *http.Re
 	}
 
 	s.configWriteMu.Lock()
-	nextCfg := s.GetConfig()
+	prevCfg := s.GetConfig()
+	nextCfg := prevCfg.Clone()
 	targetIdx := -1
 	for i := range nextCfg.Providers {
 		if strings.EqualFold(nextCfg.Providers[i].Name, req.Provider) {
@@ -3354,13 +3448,17 @@ func (s *Server) handleAPIProviderModelsStatus(w http.ResponseWriter, r *http.Re
 		s.metrics.SyncProviderHealthFromModelStatus(targetProvSnapshot)
 	}
 
-	s.syncConfiguredAgents(cfgSnapshot)
+	syncedRunning := s.syncConfiguredAgentsWithPrev(prevCfg, cfgSnapshot)
 
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	resp := map[string]interface{}{
 		"success":           true,
 		"message":           "Model availability saved and applied",
 		"provider_disabled": providerDisabled,
-	})
+	}
+	if len(syncedRunning) > 0 {
+		resp["synced_running_agents"] = syncedRunning
+	}
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleAPIFetchModels(w http.ResponseWriter, r *http.Request) {
@@ -3732,6 +3830,7 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, r *http.Request, c
 	var streamMu sync.Mutex
 	sseStarted := false
 	activeProvider := codexReq.TargetProvider
+	activeModel := ""
 
 	baseRespSnapshot := map[string]interface{}{
 		"id":         respID,
@@ -3763,6 +3862,9 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, r *http.Request, c
 		if activeProvider != "" {
 			w.Header().Set("X-Provider", activeProvider)
 			w.Header().Set("X-Gateway-Upstream", activeProvider)
+		}
+		if activeModel != "" {
+			w.Header().Set("X-Gateway-Model", activeModel)
 		}
 		sendEventLocked("response.created", map[string]interface{}{
 			"response": baseRespSnapshot,
@@ -4035,9 +4137,14 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, r *http.Request, c
 
 	streamedToolCount := 0
 	res, err := s.executeLLMStreamWithTelemetry(r.Context(), telemetry.ProtocolOpenAIResponses, codexReq, func(chunk model.StreamChunk) error {
-		if chunk.ProviderUsed != "" {
+		if chunk.ProviderUsed != "" || chunk.ExecutedModel != "" {
 			streamMu.Lock()
-			activeProvider = chunk.ProviderUsed
+			if chunk.ProviderUsed != "" {
+				activeProvider = chunk.ProviderUsed
+			}
+			if chunk.ExecutedModel != "" {
+				activeModel = chunk.ExecutedModel
+			}
 			streamMu.Unlock()
 		}
 		// Close any open message item before starting a new reasoning item so each segment has its own ID.
@@ -4266,7 +4373,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, codexR
 		sendRawLocked(fmt.Sprintf("data: %s\n\n", string(b)))
 	}
 
-	ensureSSEStartedLocked := func(provider string) {
+	ensureSSEStartedLocked := func(provider, executedModel string) {
 		if sseStarted {
 			return
 		}
@@ -4282,6 +4389,9 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, codexR
 			w.Header().Set("X-Provider", provider)
 			w.Header().Set("X-Gateway-Upstream", provider)
 		}
+		if executedModel != "" {
+			w.Header().Set("X-Gateway-Model", executedModel)
+		}
 		sendChunkLocked(map[string]interface{}{"role": "assistant", "content": ""}, nil)
 	}
 
@@ -4294,10 +4404,10 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, codexR
 		sendRawLocked(msg)
 	}
 
-	sendChunk := func(provider string, delta map[string]interface{}, finishReason interface{}) {
+	sendChunk := func(provider, executedModel string, delta map[string]interface{}, finishReason interface{}) {
 		streamMu.Lock()
 		defer streamMu.Unlock()
-		ensureSSEStartedLocked(provider)
+		ensureSSEStartedLocked(provider, executedModel)
 		sendChunkLocked(delta, finishReason)
 	}
 
@@ -4350,11 +4460,11 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, codexR
 	res, err := s.executeLLMStreamWithTelemetry(r.Context(), telemetry.ProtocolOpenAIChat, codexReq, func(chunk model.StreamChunk) error {
 		if chunk.ReasoningText != "" {
 			emittedReasoning = true
-			sendChunk(chunk.ProviderUsed, map[string]interface{}{"reasoning_content": chunk.ReasoningText}, nil)
+			sendChunk(chunk.ProviderUsed, chunk.ExecutedModel, map[string]interface{}{"reasoning_content": chunk.ReasoningText}, nil)
 		}
 		if chunk.Text != "" {
 			emittedText = true
-			sendChunk(chunk.ProviderUsed, map[string]interface{}{"content": chunk.Text}, nil)
+			sendChunk(chunk.ProviderUsed, chunk.ExecutedModel, map[string]interface{}{"content": chunk.Text}, nil)
 		}
 		if len(chunk.ToolCalls) > 0 {
 			hasToolCalls = true
@@ -4376,7 +4486,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, codexR
 				}
 				calls = append(calls, c)
 			}
-			sendChunk(chunk.ProviderUsed, map[string]interface{}{"tool_calls": calls}, nil)
+			sendChunk(chunk.ProviderUsed, chunk.ExecutedModel, map[string]interface{}{"tool_calls": calls}, nil)
 		}
 		return nil
 	})
@@ -4412,13 +4522,15 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, codexR
 	}
 
 	finalProvider := ""
+	finalModel := ""
 	if res != nil {
 		finalProvider = res.ProviderUsed
+		finalModel = res.ExecutedModel
 		if !emittedReasoning && res.ReasoningText != "" {
-			sendChunk(finalProvider, map[string]interface{}{"reasoning_content": res.ReasoningText}, nil)
+			sendChunk(finalProvider, finalModel, map[string]interface{}{"reasoning_content": res.ReasoningText}, nil)
 		}
 		if !emittedText && res.Text != "" {
-			sendChunk(finalProvider, map[string]interface{}{"content": res.Text}, nil)
+			sendChunk(finalProvider, finalModel, map[string]interface{}{"content": res.Text}, nil)
 		}
 		if len(res.ToolCalls) > 0 {
 			var missing []map[string]interface{}
@@ -4434,18 +4546,18 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, codexR
 			}
 			if len(missing) > 0 {
 				hasToolCalls = true
-				sendChunk(finalProvider, map[string]interface{}{"tool_calls": missing}, nil)
+				sendChunk(finalProvider, finalModel, map[string]interface{}{"tool_calls": missing}, nil)
 			}
 		}
 	}
 	if hasToolCalls || (res != nil && len(res.ToolCalls) > 0) {
-		sendChunk(finalProvider, map[string]interface{}{}, "tool_calls")
+		sendChunk(finalProvider, finalModel, map[string]interface{}{}, "tool_calls")
 	} else if res != nil && (res.FinishReason == "length" || res.FinishReason == "max_tokens") {
-		sendChunk(finalProvider, map[string]interface{}{}, "length")
+		sendChunk(finalProvider, finalModel, map[string]interface{}{}, "length")
 	} else if res != nil && res.FinishReason == "content_filter" {
-		sendChunk(finalProvider, map[string]interface{}{}, "content_filter")
+		sendChunk(finalProvider, finalModel, map[string]interface{}{}, "content_filter")
 	} else {
-		sendChunk(finalProvider, map[string]interface{}{}, "stop")
+		sendChunk(finalProvider, finalModel, map[string]interface{}{}, "stop")
 	}
 
 	if res != nil {

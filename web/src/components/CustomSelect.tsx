@@ -15,6 +15,7 @@ export interface CustomSelectProps {
   onChange: (value: string) => void
   options: SelectOption[]
   placeholder?: string
+  searchPlaceholder?: string
   searchable?: boolean
   allowCustom?: boolean
   mono?: boolean
@@ -30,6 +31,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   onChange,
   options,
   placeholder,
+  searchPlaceholder,
   searchable,
   allowCustom = false,
   mono = false,
@@ -243,7 +245,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder={t('models.search_placeholder')}
+                    placeholder={searchPlaceholder || t('common.search')}
                     className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 bg-panel text-xs text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:border-violet-500"
                   />
                 </div>

@@ -16,6 +16,8 @@ import {
   AlertCircle,
   RefreshCw,
   Lock,
+  ArrowRight,
+  ChevronLeft,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -122,7 +124,7 @@ function sliceCollapsedChips(chips: DiffChip[], limit: number): DiffChip[] {
 
 export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   open,
-  mode,
+  mode: initialMode,
   initialUpgrade = false,
   session,
   onClose,
@@ -134,6 +136,13 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   const { t } = useTranslation()
   const msg = (key: string) => t(`cloud.panel_${key}`)
 
+  const [activeTab, setActiveTab] = useState<'vault' | 'catalog'>(initialMode)
+  const mode = activeTab
+  const activeTabRef = useRef<'vault' | 'catalog'>(initialMode)
+  useEffect(() => {
+    activeTabRef.current = activeTab
+  }, [activeTab])
+
   const [loading, setLoading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -141,19 +150,33 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   const [pendingAuthUrl, setPendingAuthUrl] = useState('')
   const [account, setAccount] = useState<CloudAccountState | null>(null)
   const [liveSession, setLiveSession] = useState<CloudSession | null>(session || null)
-  const [preview, setPreview] = useState<CloudResourcePreview | null>(null)
-  const [selected, setSelected] = useState<string[]>([])
+  const [vaultPreview, setVaultPreview] = useState<CloudResourcePreview | null>(null)
+  const [catalogPreview, setCatalogPreview] = useState<CloudResourcePreview | null>(null)
+  const [vaultSelected, setVaultSelected] = useState<string[]>([])
+  const [catalogSelected, setCatalogSelected] = useState<string[]>([])
+  const [vaultSyncError, setVaultSyncError] = useState<CloudImportError | null>(null)
+  const [catalogSyncError, setCatalogSyncError] = useState<CloudImportError | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [onlyChanged, setOnlyChanged] = useState(false)
   const [showSyncedList, setShowSyncedList] = useState(false)
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [upgradeReason, setUpgradeReason] = useState<'' | 'plus_provider_selected'>('')
   const [isRestoreMode, setIsRestoreMode] = useState(false)
-  const [syncError, setSyncError] = useState<CloudImportError | null>(null)
   const [publicPlusHintName, setPublicPlusHintName] = useState('')
   const [expandedModelRows, setExpandedModelRows] = useState<Record<string, boolean>>({})
   const reqIdRef = useRef(0)
   const openedDashboardRef = useRef(false)
+
+  const preview = mode === 'vault' ? vaultPreview : catalogPreview
+  const selected = mode === 'vault' ? vaultSelected : catalogSelected
+  const syncError = mode === 'vault' ? vaultSyncError : catalogSyncError
+  const setSelected: React.Dispatch<React.SetStateAction<string[]>> = (updater) => {
+    if (mode === 'vault') {
+      setVaultSelected(updater)
+    } else {
+      setCatalogSelected(updater)
+    }
+  }
 
   useEffect(() => {
     setLiveSession(session || null)
@@ -174,22 +197,26 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     setLoading(true)
     setError('')
     setInfo('')
-    setPreview(null)
-    setSelected([])
+    setVaultPreview(null)
+    setCatalogPreview(null)
+    setVaultSelected([])
+    setCatalogSelected([])
+    setVaultSyncError(null)
+    setCatalogSyncError(null)
+    setActiveTab('catalog')
     setSearchQuery('')
     setOnlyChanged(false)
     setShowSyncedList(false)
     setShowUpgrade(false)
     setUpgradeReason('')
     setIsRestoreMode(false)
-    setSyncError(null)
     setPublicPlusHintName('')
     setExpandedModelRows({})
 
     try {
       const data = await api.cloudPreviewResources('catalog')
       if (reqId !== reqIdRef.current) return
-      setPreview(data)
+      setCatalogPreview(data)
     } catch (e: any) {
       if (reqId !== reqIdRef.current) return
       setError(e?.message || msg('failed'))
@@ -198,20 +225,110 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     }
   }
 
-  const loadPreview = async (forceRestore = false) => {
+  const computeInitialVaultSelected = (
+    data: CloudResourcePreview | null,
+    isProNow: boolean,
+    accState: CloudAccountState | null
+  ): string[] => {
+    if (!data?.providers?.length) return []
+    const newIDs = data.providers
+      .filter((p) => !p.diff_status || p.diff_status === 'new')
+      .map((p) => p.id)
+    if (!isProNow) {
+      const limit = data.vault_free_limit ?? accState?.vault_free_limit ?? 5
+      const boundSet = new Set(data.vault_imported_ids || accState?.vault_imported_ids || [])
+      const remaining = Math.max(0, limit - boundSet.size)
+      const initial: string[] = []
+      let usedNew = 0
+      for (const id of newIDs) {
+        if (boundSet.has(id)) {
+          initial.push(id)
+        } else if (usedNew < remaining) {
+          initial.push(id)
+          usedNew++
+        }
+      }
+      return initial
+    }
+    return newIDs.slice(0, 100)
+  }
+
+  const computeInitialCatalogSelected = (
+    data: CloudResourcePreview | null,
+    isProNow: boolean,
+    claimedNow: boolean,
+    slugsNow: string[] | undefined,
+    forceRestore: boolean
+  ): string[] => {
+    if (!data?.providers?.length) return []
+    if (forceRestore) {
+      return data.providers
+        .filter(
+          (p) =>
+            p.diff_status !== 'custom' &&
+            !p.provider_deprecated &&
+            (!p.diff_status || p.diff_status === 'new')
+        )
+        .map((p) => p.id)
+    }
+    if (!isProNow && !claimedNow) {
+      return data.providers
+        .filter(
+          (p) =>
+            isProviderFreeEligible(p, slugsNow) &&
+            p.diff_status !== 'custom' &&
+            !p.provider_deprecated
+        )
+        .map((p) => p.id)
+    }
+    if (isProNow) {
+      if (!claimedNow) {
+        return data.providers
+          .filter(
+            (p) =>
+              p.diff_status !== 'custom' &&
+              !p.provider_deprecated &&
+              (!p.diff_status || p.diff_status === 'new')
+          )
+          .map((p) => p.id)
+      }
+      const modelDeltaIDs = data.providers
+        .filter(
+          (p) =>
+            p.diff_status !== 'custom' &&
+            hasProviderModelDelta(p) &&
+            !(p.provider_deprecated && p.diff_status === 'new')
+        )
+        .map((p) => p.id)
+      if (modelDeltaIDs.length > 0) return modelDeltaIDs
+      const changedIDs = data.providers.filter((p) => hasProviderCatalogDiff(p)).map((p) => p.id)
+      if (changedIDs.length > 0) return changedIDs
+      if (data.has_catalog_changes === true) {
+        return data.providers.filter((p) => p.diff_status !== 'custom').map((p) => p.id)
+      }
+    }
+    return []
+  }
+
+  const loadPreview = async (forceRestore = false, preserveTab = false) => {
     const reqId = ++reqIdRef.current
     setLoading(true)
     setError('')
     setInfo('')
-    setPreview(null)
-    setSelected([])
+    if (!forceRestore) {
+      setVaultPreview(null)
+      setVaultSelected([])
+      setVaultSyncError(null)
+    }
+    setCatalogPreview(null)
+    setCatalogSelected([])
+    setCatalogSyncError(null)
     setSearchQuery('')
     setOnlyChanged(false)
     setShowSyncedList(false)
     setShowUpgrade(false)
     setUpgradeReason('')
     setIsRestoreMode(forceRestore)
-    setSyncError(null)
     setPublicPlusHintName('')
     setExpandedModelRows({})
 
@@ -222,136 +339,108 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       setAccount(acc.account_state)
 
       if (!acc.session?.logged_in) {
-        if (mode === 'catalog') {
-          const publicData = await api.cloudPreviewResources('catalog')
-          if (reqId !== reqIdRef.current) return
-          setPreview(publicData)
-        }
+        setActiveTab('catalog')
+        const publicData = await api.cloudPreviewResources('catalog')
+        if (reqId !== reqIdRef.current) return
+        setCatalogPreview(publicData)
         return
       }
 
       setPendingAuthUrl('')
       if (initialUpgrade && !acc.session.is_pro && !forceRestore) {
+        setActiveTab(initialMode)
         setShowUpgrade(true)
         return
       }
 
-      const data = await api.cloudPreviewResources(mode, forceRestore ? { restore: true } : undefined)
-      if (reqId !== reqIdRef.current) return
-      setPreview(data)
-
       const isProNow = !!acc.session.is_pro
-      const claimedNow =
-        !!data.catalog_claimed || !!acc.account_state?.catalog_claimed || !!acc.session?.catalog_claimed
-      const slugsNow = data.free_catalog_slugs ?? acc.account_state?.free_catalog_slugs
 
-      if (data.providers?.length) {
-        if (mode === 'vault') {
-          const newIDs = data.providers
-            .filter((p) => !p.diff_status || p.diff_status === 'new')
-            .map((p) => p.id)
-          if (!isProNow) {
-            const limit = data.vault_free_limit ?? acc.account_state?.vault_free_limit ?? 5
-            const boundSet = new Set(data.vault_imported_ids || acc.account_state?.vault_imported_ids || [])
-            const remaining = Math.max(0, limit - boundSet.size)
-            const initial: string[] = []
-            let usedNew = 0
-            for (const id of newIDs) {
-              if (boundSet.has(id)) {
-                initial.push(id)
-              } else if (usedNew < remaining) {
-                initial.push(id)
-                usedNew++
-              }
-            }
-            setSelected(initial)
-          } else {
-            setSelected(newIDs.slice(0, 100))
-          }
-        } else if (forceRestore) {
-          const restoreIDs = data.providers
-            .filter(
-              (p) =>
-                p.diff_status !== 'custom' &&
-                !p.provider_deprecated &&
-                (!p.diff_status || p.diff_status === 'new')
-            )
-            .map((p) => p.id)
-          setSelected(restoreIDs)
-        } else if (!isProNow && !claimedNow) {
-          // Branch 1: Free user first sync -> pre-select ONLY free-eligible providers
-          const freeIDs = data.providers
-            .filter(
-              (p) =>
-                isProviderFreeEligible(p, slugsNow) &&
-                p.diff_status !== 'custom' &&
-                !p.provider_deprecated
-            )
-            .map((p) => p.id)
-          setSelected(freeIDs)
-        } else if (isProNow) {
-          if (!claimedNow) {
-            const initialIDs = data.providers
-              .filter(
-                (p) =>
-                  p.diff_status !== 'custom' &&
-                  !p.provider_deprecated &&
-                  (!p.diff_status || p.diff_status === 'new')
-              )
-              .map((p) => p.id)
-            setSelected(initialIDs)
-          } else {
-            const modelDeltaIDs = data.providers
-              .filter(
-                (p) =>
-                  p.diff_status !== 'custom' &&
-                  hasProviderModelDelta(p) &&
-                  !(p.provider_deprecated && p.diff_status === 'new')
-              )
-              .map((p) => p.id)
-            if (modelDeltaIDs.length > 0) {
-              setSelected(modelDeltaIDs)
-            } else {
-              const changedIDs = data.providers.filter((p) => hasProviderCatalogDiff(p)).map((p) => p.id)
-              if (changedIDs.length > 0) {
-                setSelected(changedIDs)
-              } else if (data.has_catalog_changes === true) {
-                setSelected(data.providers.filter((p) => p.diff_status !== 'custom').map((p) => p.id))
-              } else {
-                setSelected([])
-              }
-            }
+      const [vaultSettled, catalogSettled] = await Promise.allSettled([
+        forceRestore ? Promise.resolve(vaultPreview) : api.cloudPreviewResources('vault'),
+        api.cloudPreviewResources('catalog', forceRestore ? { restore: true } : undefined),
+      ])
+      if (reqId !== reqIdRef.current) return
+
+      let nextVaultSel: string[] = forceRestore ? vaultSelected : []
+      let vaultFailedErr = ''
+      if (vaultSettled.status === 'fulfilled') {
+        const vData = vaultSettled.value
+        setVaultPreview(vData)
+        if (!forceRestore) {
+          nextVaultSel = computeInitialVaultSelected(vData, isProNow, acc.account_state)
+        }
+      } else {
+        const vErr = vaultSettled.reason as CloudImportError
+        if (vErr?.code === 'pro_required') {
+          setLiveSession((prev) => (prev ? { ...prev, is_pro: false } : prev))
+          setVaultSyncError(vErr)
+        } else {
+          vaultFailedErr = vErr?.message || msg('failed')
+        }
+      }
+
+      let catalogFailedErr = ''
+      let nextCatalogSel: string[] = []
+      if (catalogSettled.status === 'fulfilled') {
+        const cData = catalogSettled.value
+        setCatalogPreview(cData)
+        const claimedNow =
+          !!cData.catalog_claimed || !!acc.account_state?.catalog_claimed || !!acc.session?.catalog_claimed
+        const slugsNow = cData.free_catalog_slugs ?? acc.account_state?.free_catalog_slugs
+        nextCatalogSel = computeInitialCatalogSelected(cData, isProNow, claimedNow, slugsNow, forceRestore)
+      } else {
+        const cErr = catalogSettled.reason as CloudImportError
+        if (cErr?.code === 'pro_required') {
+          setLiveSession((prev) => (prev ? { ...prev, is_pro: false } : prev))
+          setCatalogSyncError(cErr)
+          if (cErr.reason === 'plus_provider_selected') {
+            setUpgradeReason('plus_provider_selected')
+            setShowUpgrade(true)
           }
         } else {
-          setSelected([])
+          catalogFailedErr = cErr?.message || msg('failed')
         }
+      }
+
+      let targetTab: 'vault' | 'catalog' = activeTabRef.current
+      if (forceRestore) {
+        targetTab = 'catalog'
+      } else if (!preserveTab) {
+        if (initialMode === 'vault') {
+          targetTab = 'vault'
+        } else if (nextCatalogSel.length === 0 && nextVaultSel.length > 0) {
+          // Catalog has no pending actions while Vault has ready keys -> jump straight to Step 2
+          targetTab = 'vault'
+        } else {
+          // Default left-to-right 2-step flow: Step 1 (Catalog) -> Step 2 (Vault Keys)
+          targetTab = 'catalog'
+        }
+      }
+      setActiveTab(targetTab)
+
+      if (forceRestore) {
+        setCatalogSelected(nextCatalogSel)
+      } else if (initialMode === 'vault' && !preserveTab) {
+        // Explicit Vault entry -> select Vault keys only; user can still click Step 1 if desired
+        setVaultSelected(nextVaultSel)
+        setCatalogSelected([])
+      } else {
+        // Guided 2-step flow: pre-select eligible items for Step 1 and Step 2 (Step 1 advances to Step 2 before syncing)
+        setCatalogSelected(nextCatalogSel)
+        setVaultSelected(nextVaultSel)
+      }
+
+      if (vaultFailedErr && catalogFailedErr) {
+        setError(catalogFailedErr)
+      } else if (vaultFailedErr && targetTab === 'vault') {
+        setError(vaultFailedErr)
+      } else if (catalogFailedErr && targetTab === 'catalog') {
+        setError(catalogFailedErr)
       }
     } catch (e: any) {
       if (reqId !== reqIdRef.current) return
       const cloudErr = e as CloudImportError
-      if (cloudErr?.code === 'pro_required') {
-        setLiveSession((prev) => (prev ? { ...prev, is_pro: false } : prev))
-        setSyncError(cloudErr)
-        if (mode === 'catalog' && cloudErr.has_catalog_changes === false) {
-          setShowUpgrade(false)
-        } else if (mode === 'catalog' && cloudErr.reason === 'plus_provider_selected') {
-          setUpgradeReason('plus_provider_selected')
-          setShowUpgrade(true)
-        } else if (
-          mode === 'catalog' &&
-          !forceRestore &&
-          cloudErr.has_catalog_changes !== false &&
-          (cloudErr.reason === 'catalog_update_requires_plus' ||
-            cloudErr.has_catalog_changes === true ||
-            cloudErr.can_free_sync === false)
-        ) {
-          setShowUpgrade(false)
-        } else {
-          setShowUpgrade(true)
-        }
-      } else {
-        setError(cloudErr?.message || msg('failed'))
-      }
+      setError(cloudErr?.message || msg('failed'))
     } finally {
       if (reqId === reqIdRef.current) setLoading(false)
     }
@@ -366,41 +455,24 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     if (!session?.logged_in) {
       setAccount(null)
       setPendingAuthUrl('')
-      if (mode === 'catalog') {
-        void loadPublicCatalogPreview()
-      } else {
-        setError('')
-        setInfo('')
-        setPreview(null)
-        setSelected([])
-        setSearchQuery('')
-        setOnlyChanged(false)
-        setShowSyncedList(false)
-        setShowUpgrade(false)
-        setUpgradeReason('')
-        setIsRestoreMode(false)
-        setSyncError(null)
-        setPublicPlusHintName('')
-        setExpandedModelRows({})
-        setLoading(false)
-      }
+      void loadPublicCatalogPreview()
       return
     }
     setPendingAuthUrl('')
-    void loadPreview(false)
-  }, [open, mode, initialUpgrade, session?.logged_in, session?.user_id])
+    void loadPreview(false, false)
+  }, [open, initialMode, initialUpgrade, session?.logged_in, session?.user_id])
 
-  // Auto-refresh Vault preview once when returning from the browser after opening FreeLLM Dashboard.
+  // Auto-refresh previews once when returning from the browser after opening FreeLLM Dashboard.
   useEffect(() => {
-    if (!open || !liveSession?.logged_in || mode !== 'vault') return
+    if (!open || !liveSession?.logged_in) return
     const onFocus = () => {
       if (!openedDashboardRef.current) return
       openedDashboardRef.current = false
-      void loadPreview(false)
+      void loadPreview(false, true)
     }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
-  }, [open, liveSession?.logged_in, mode])
+  }, [open, liveSession?.logged_in])
 
   const isLoggedIn = !!liveSession?.logged_in
   const isPro = !!liveSession?.is_pro
@@ -677,9 +749,6 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   if (!open) return null
 
   const buildImportSuccessMessage = (res: CloudSyncResult): string => {
-    if (mode !== 'catalog') {
-      return msg('imported')
-    }
     if (res.not_modified) {
       return t('cloud.toast_catalog_up_to_date')
     }
@@ -720,47 +789,109 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     }
   }
 
-  const handleConfirmImport = async () => {
+  const handleConfirmImport = async (overrideKind?: 'vault' | 'catalog') => {
     if (submitting) return
+    const catalogClaimedGlobal =
+      !!catalogPreview?.catalog_claimed || !!account?.catalog_claimed || !!liveSession?.catalog_claimed
+    const catalogBlockedGlobal =
+      !isRestoreMode &&
+      !isPro &&
+      catalogClaimedGlobal &&
+      (Boolean(catalogSyncError) ||
+        catalogPreview?.has_catalog_changes === true ||
+        account?.has_catalog_changes === true)
+    const catalogZeroGlobal =
+      !isRestoreMode &&
+      !isPro &&
+      catalogClaimedGlobal &&
+      !catalogBlockedGlobal &&
+      catalogPreview?.has_catalog_changes === false
+
+    const wantVault =
+      !isRestoreMode &&
+      overrideKind !== 'catalog' &&
+      vaultSelected.length > 0 &&
+      Boolean(vaultPreview?.providers?.length)
+    const wantCatalog =
+      overrideKind !== 'vault' &&
+      catalogSelected.length > 0 &&
+      Boolean(catalogPreview?.providers?.length) &&
+      (isRestoreMode || (!catalogBlockedGlobal && !catalogZeroGlobal))
+
+    if (!wantVault && !wantCatalog) return
+
     setSubmitting(true)
     setError('')
+    let catalogRes: CloudSyncResult | null = null
+    let vaultRes: CloudSyncResult | null = null
+    let anySucceeded = false
+
     try {
-      const importMode: 'claim' | 'update' | 'restore' | '' =
-        mode === 'vault'
-          ? ''
-          : isRestoreMode
+      if (wantCatalog) {
+        const importMode: 'claim' | 'update' | 'restore' = isRestoreMode
           ? 'restore'
           : isPro
           ? 'update'
-          : claimed
+          : catalogClaimedGlobal
           ? 'update'
           : 'claim'
+        catalogRes = await api.cloudImportResources('catalog', importMode, catalogSelected)
+        anySucceeded = true
+      }
 
-      const res = await api.cloudImportResources(mode, importMode, selected)
+      if (wantVault) {
+        vaultRes = await api.cloudImportResources('vault', '', vaultSelected)
+        anySucceeded = true
+      }
+
       await onSessionChanged()
-      await onImported(buildImportSuccessMessage(res))
+      let summaryMsg: string
+      if (vaultRes && catalogRes) {
+        summaryMsg = t('cloud.toast_unified_synced', {
+          vaultCount: vaultRes.vault_count || vaultSelected.length,
+          catalogCount: catalogRes.curated_count || catalogSelected.length,
+        })
+      } else if (vaultRes) {
+        summaryMsg = t('cloud.toast_vault_synced', {
+          count: vaultRes.vault_count || vaultSelected.length,
+        })
+      } else if (catalogRes) {
+        summaryMsg = buildImportSuccessMessage(catalogRes)
+      } else {
+        summaryMsg = msg('imported')
+      }
+      await onImported(summaryMsg)
       onClose()
     } catch (e: any) {
+      if (anySucceeded) {
+        await Promise.resolve(onSessionChanged()).catch(() => {})
+      }
       const cloudErr = e as CloudImportError
+      const failedKind: 'vault' | 'catalog' = wantCatalog && !catalogRes ? 'catalog' : 'vault'
       if (cloudErr?.code === 'pro_required') {
         setLiveSession((prev) => (prev ? { ...prev, is_pro: false } : prev))
-        setSyncError(cloudErr)
-        if (mode === 'vault') {
+        if (failedKind === 'vault') {
+          setVaultSyncError(cloudErr)
+          setActiveTab('vault')
           setShowUpgrade(true)
-        } else if (cloudErr.has_catalog_changes === false) {
-          setShowUpgrade(false)
-        } else if (cloudErr.reason === 'plus_provider_selected') {
-          setUpgradeReason('plus_provider_selected')
-          setShowUpgrade(true)
-        } else if (
-          !isRestoreMode &&
-          (cloudErr.reason === 'catalog_update_requires_plus' ||
-            cloudErr.has_catalog_changes === true ||
-            cloudErr.can_free_sync === false)
-        ) {
-          setShowUpgrade(false)
         } else {
-          setShowUpgrade(true)
+          setCatalogSyncError(cloudErr)
+          setActiveTab('catalog')
+          if (cloudErr.has_catalog_changes === false) {
+            setShowUpgrade(false)
+          } else if (cloudErr.reason === 'plus_provider_selected') {
+            setUpgradeReason('plus_provider_selected')
+            setShowUpgrade(true)
+          } else if (
+            !isRestoreMode &&
+            (cloudErr.reason === 'catalog_update_requires_plus' ||
+              cloudErr.has_catalog_changes === true ||
+              cloudErr.can_free_sync === false)
+          ) {
+            setShowUpgrade(false)
+          } else {
+            setShowUpgrade(true)
+          }
         }
       } else {
         setError(cloudErr?.message || msg('failed'))
@@ -914,7 +1045,51 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     : 'https://freellm.net/pricing?utm_source=lapwing&utm_campaign=catalog_update'
   const isEmptyVault = mode === 'vault' && preview !== null && preview.providers.length === 0
   const effectiveVersion =
-    syncError?.catalog_version || preview?.catalog_version || account?.catalog_version
+    catalogSyncError?.catalog_version ||
+    catalogPreview?.catalog_version ||
+    syncError?.catalog_version ||
+    preview?.catalog_version ||
+    account?.catalog_version
+
+  const vaultTotalCount = vaultPreview?.providers?.length ?? 0
+  const catalogTotalCount = catalogPreview?.providers?.length ?? 0
+  const vaultReadyCount = !isRestoreMode && vaultTotalCount > 0 ? vaultSelected.length : 0
+  const catalogClaimedGlobal =
+    !!catalogPreview?.catalog_claimed || !!account?.catalog_claimed || !!liveSession?.catalog_claimed
+  const catalogBlockedGlobal =
+    !isRestoreMode &&
+    !isPro &&
+    catalogClaimedGlobal &&
+    (Boolean(catalogSyncError) ||
+      catalogPreview?.has_catalog_changes === true ||
+      account?.has_catalog_changes === true)
+  const catalogZeroGlobal =
+    !isRestoreMode &&
+    !isPro &&
+    catalogClaimedGlobal &&
+    !catalogBlockedGlobal &&
+    catalogPreview?.has_catalog_changes === false
+  const catalogReadyCount =
+    catalogTotalCount > 0 && (isRestoreMode || (!catalogBlockedGlobal && !catalogZeroGlobal))
+      ? catalogSelected.length
+      : 0
+  const isCombinedSync = !isRestoreMode && vaultReadyCount > 0 && catalogReadyCount > 0
+  const totalCombinedCount = isRestoreMode ? catalogReadyCount : vaultReadyCount + catalogReadyCount
+  const hasVaultStep = isLoggedIn && !isRestoreMode && vaultTotalCount > 0
+  const showEmptyVaultNudgeOnCatalog =
+    isLoggedIn &&
+    mode === 'catalog' &&
+    !isRestoreMode &&
+    !showUpgrade &&
+    vaultPreview !== null &&
+    vaultTotalCount === 0
+
+  const goToStep = (nextStep: 'catalog' | 'vault') => {
+    setActiveTab(nextStep)
+    setSearchQuery('')
+    setOnlyChanged(false)
+    setError('')
+  }
 
   const handleOpenDashboard = (campaign: 'empty_vault' | 'manage_vault' = 'empty_vault') => {
     openedDashboardRef.current = true
@@ -922,30 +1097,22 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   }
 
   const title = !isLoggedIn
-    ? mode === 'catalog' && preview
-      ? t('cloud.public_preview_title')
+    ? isUnauthPublicCatalog
+      ? t('cloud.unified_connect_title')
       : msg('connect')
     : showUpgrade
     ? msg('plus')
-    : mode === 'vault'
-    ? msg('vault')
     : isRestoreMode
     ? t('cloud.panel_restore_snapshot')
-    : isCatalogZeroChanges
-    ? t('cloud.panel_up_to_date_title')
-    : isCatalogFreeUpdateBlocked
-    ? t('cloud.update_gate_modal_title')
-    : isCatalogFreeFirstClaim
-    ? msg('claim')
-    : msg('update')
+    : t('cloud.unified_sync_title')
 
   const HeaderIcon =
-    mode === 'vault'
-      ? KeyRound
-      : showUpgrade
+    showUpgrade
       ? Sparkles
       : isRestoreMode
       ? RefreshCw
+      : mode === 'vault'
+      ? KeyRound
       : isCatalogZeroChanges
       ? CheckCircle2
       : Cloud
@@ -991,6 +1158,106 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
           </button>
         </div>
 
+        {/* Left-to-Right 2-Step Guided Stepper: ① Free Directory -> ② Sync API Keys */}
+        {isLoggedIn && !loading && !showUpgrade && !isRestoreMode && (
+          <div className="px-5 pt-3 pb-0 shrink-0">
+            <div
+              role="tablist"
+              aria-label={t('cloud.unified_sync_title')}
+              className="flex items-center gap-2 p-1.5 rounded-xl bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200/70"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'catalog'}
+                onClick={() => goToStep('catalog')}
+                className={`flex-1 min-w-0 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  activeTab === 'catalog'
+                    ? 'bg-panel text-label-slate-900 shadow-2xs border border-slate-200/80'
+                    : 'text-label-slate-600 hover:text-label-slate-900 border border-transparent'
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                    activeTab === 'catalog'
+                      ? 'bg-violet-600 text-white'
+                      : catalogReadyCount > 0 || catalogZeroGlobal
+                      ? 'bg-emerald-100 text-label-emerald-700'
+                      : 'bg-slate-200 text-label-slate-500'
+                  }`}
+                >
+                  {activeTab === 'vault' && (catalogReadyCount > 0 || catalogZeroGlobal) ? (
+                    <Check className="w-2.5 h-2.5" />
+                  ) : (
+                    '1'
+                  )}
+                </span>
+                <span className="truncate">{t('cloud.step_catalog_label')}</span>
+                {catalogReadyCount > 0 ? (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-none bg-violet-100 text-label-violet-700 shrink-0">
+                    {t('cloud.tab_badge_selected', { count: catalogReadyCount })}
+                  </span>
+                ) : catalogZeroGlobal ? (
+                  <span className="text-[10px] font-medium text-label-emerald-600 shrink-0">
+                    {t('cloud.settings_badge_up_to_date')}
+                  </span>
+                ) : catalogBlockedGlobal ? (
+                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-label-violet-600 shrink-0">
+                    <Lock className="w-2.5 h-2.5 shrink-0" />
+                    <span>Plus</span>
+                  </span>
+                ) : activeTab === 'vault' ? (
+                  <span className="text-[10px] font-medium text-label-slate-400 shrink-0">
+                    {t('cloud.step_skipped')}
+                  </span>
+                ) : null}
+              </button>
+
+              <ArrowRight className="w-3.5 h-3.5 text-label-slate-300 shrink-0" aria-hidden="true" />
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'vault'}
+                onClick={() => goToStep('vault')}
+                className={`flex-1 min-w-0 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  activeTab === 'vault'
+                    ? 'bg-panel text-label-slate-900 shadow-2xs border border-slate-200/80'
+                    : 'text-label-slate-600 hover:text-label-slate-900 border border-transparent'
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                    activeTab === 'vault'
+                      ? 'bg-violet-600 text-white'
+                      : vaultTotalCount > 0
+                      ? 'bg-violet-100 text-label-violet-700'
+                      : 'bg-slate-200 text-label-slate-400'
+                  }`}
+                >
+                  2
+                </span>
+                <span className="truncate">{t('cloud.step_vault_label')}</span>
+                {vaultReadyCount > 0 ? (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-none bg-violet-100 text-label-violet-700 shrink-0">
+                    {activeTab === 'vault'
+                      ? t('cloud.tab_badge_selected', { count: vaultReadyCount })
+                      : t('cloud.step_vault_ready_count', { count: vaultReadyCount })}
+                  </span>
+                ) : vaultTotalCount === 0 ? (
+                  <span className="text-[10px] font-medium text-label-slate-400 shrink-0">
+                    {t('cloud.step_vault_none')}
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-medium text-label-slate-400 shrink-0">
+                    {t('cloud.tab_badge_unselected')}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="p-5 overflow-y-auto space-y-4">
           {error && (
             <div
@@ -1029,31 +1296,62 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
             </div>
           ) : !isLoggedIn ? (
             isUnauthPublicCatalog && preview ? (
-              /* Unauthenticated Public Catalog Preview (all curated providers: 2 Free + 17 Plus) */
+              /* Unauthenticated Unified Preview (Vault Keys + Curated Free Directory) */
               <div className="space-y-3.5">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-label-emerald-700 border border-emerald-200/80">
-                      {t('cloud.public_badge_free_summary', { count: freeProviderCount })}
-                    </span>
-                    {plusProviderCount > 0 && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-violet-50 text-label-violet-700 border border-violet-200/80">
-                        <Lock className="w-2.5 h-2.5" />
-                        <span>{t('cloud.public_badge_plus_summary', { count: plusProviderCount })}</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="rounded-xl border border-violet-200/80 bg-violet-50/45 dark:bg-violet-500/10 p-3 space-y-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-label-slate-900 min-w-0">
+                        <span className="w-4 h-4 rounded-full bg-violet-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          1
+                        </span>
+                        <span className="truncate">{t('cloud.unified_card_catalog_title')}</span>
+                      </div>
+                      <span className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-panel text-label-slate-600 border border-slate-200/80 leading-none">
+                        {t('cloud.unified_badge_no_key')}
                       </span>
-                    )}
-                    {totalModelCount > 0 && (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-label-slate-600">
-                        {t('cloud.public_badge_models_summary', { count: totalModelCount })}
-                      </span>
-                    )}
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-label-slate-600">
+                      {t('cloud.unified_card_catalog_desc', {
+                        freeCount: freeProviderCount,
+                        plusCount: plusProviderCount,
+                        modelCount: totalModelCount,
+                      })}
+                    </p>
                   </div>
-                  <p className="text-xs leading-relaxed text-label-slate-500">
-                    {t('cloud.public_preview_desc', {
-                      freeCount: freeProviderCount,
-                      totalCount: totalProviderCount,
-                    })}
-                  </p>
+                  <div className="rounded-xl border border-slate-200/90 bg-slate-50/60 dark:bg-white/[0.04] p-3 space-y-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-label-slate-900 min-w-0">
+                        <span className="w-4 h-4 rounded-full bg-slate-200 text-label-slate-600 text-[10px] font-bold flex items-center justify-center shrink-0">
+                          2
+                        </span>
+                        <span className="truncate">{t('cloud.unified_card_vault_title')}</span>
+                      </div>
+                      <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-50 text-label-emerald-700 border border-emerald-200/80 leading-none">
+                        {t('cloud.unified_badge_instant_use')}
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-label-slate-600">
+                      {t('cloud.unified_card_vault_desc')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-label-emerald-700 border border-emerald-200/80">
+                    {t('cloud.public_badge_free_summary', { count: freeProviderCount })}
+                  </span>
+                  {plusProviderCount > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-violet-50 text-label-violet-700 border border-violet-200/80">
+                      <Lock className="w-2.5 h-2.5" />
+                      <span>{t('cloud.public_badge_plus_summary', { count: plusProviderCount })}</span>
+                    </span>
+                  )}
+                  {totalModelCount > 0 && (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-label-slate-600">
+                      {t('cloud.public_badge_models_summary', { count: totalModelCount })}
+                    </span>
+                  )}
                 </div>
 
                 {publicPlusHintName && (
@@ -1363,7 +1661,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void loadPreview(false)}
+                        onClick={() => void loadPreview(false, true)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
@@ -1419,8 +1717,8 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
               ) : preview.providers.length > 0 ? (
                 mode === 'vault' ? (
                   <div className="flex items-baseline justify-between gap-3 flex-wrap">
-                    <p className="text-xs leading-relaxed text-label-slate-500 flex-1 min-w-[200px]">
-                      {isFreeVaultQuotaActive ? t('cloud.panel_select_keys_free') : msg('select_keys')}
+                    <p className="text-xs leading-relaxed text-label-slate-600 flex-1 min-w-[200px]">
+                      {t('cloud.vault_instant_benefit_hint')}
                     </p>
                     <button
                       type="button"
@@ -1437,8 +1735,8 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                   </p>
                 ) : isCatalogFreeFirstClaim ? (
                   <div className="space-y-2.5">
-                    <p className="text-xs leading-relaxed text-label-slate-500">
-                      {t('cloud.panel_once_hint', { freeCount: freeProviderCount })}
+                    <p className="text-xs leading-relaxed text-label-slate-600">
+                      {t('cloud.catalog_no_key_note')}
                     </p>
                     {plusProviderCount > 0 && (
                       <div className="rounded-xl border border-violet-200/80 bg-violet-50/55 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
@@ -1462,7 +1760,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                 ) : (
                   <div className="space-y-2.5">
                     {catalogDelta.hasAnyDelta && <div>{renderDeltaBadges(false)}</div>}
-                    <p className="text-xs leading-relaxed text-label-slate-500">{msg('catalog_hint')}</p>
+                    <p className="text-xs leading-relaxed text-label-slate-600">{t('cloud.catalog_no_key_note')}</p>
                   </div>
                 )
               ) : null}
@@ -1771,7 +2069,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void loadPreview(false)}
+                        onClick={() => void loadPreview(false, true)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
@@ -1786,6 +2084,29 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
             </>
           ) : null}
         </div>
+
+        {/* Pinned non-interrupting Vault mental-model guidance when user has 0 saved cloud API keys */}
+        {showEmptyVaultNudgeOnCatalog && (
+          <div className="px-5 py-2.5 border-t border-violet-100 bg-violet-50/45 dark:bg-violet-500/10 flex items-start gap-2.5 shrink-0">
+            <KeyRound className="w-3.5 h-3.5 text-label-violet-600 shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-[11px] font-semibold text-label-slate-800">
+                {t('cloud.vault_nudge_title')}
+              </p>
+              <p className="text-[11px] leading-snug text-label-slate-600">
+                {t('cloud.vault_nudge_desc')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleOpenDashboard('empty_vault')}
+              className="shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold text-label-violet-700 hover:underline cursor-pointer mt-0.5"
+            >
+              <span>{t('cloud.vault_nudge_cta')}</span>
+              <ExternalLink className="w-3 h-3" />
+            </button>
+          </div>
+        )}
 
         {/* Footer for Unauthenticated Public Catalog Preview */}
         {!isLoggedIn && !loading && isUnauthPublicCatalog && (
@@ -1806,19 +2127,19 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50"
               >
                 {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
-                <span>{t('cloud.public_login_sync_free_btn', { count: freeProviderCount })}</span>
+                <span>{t('cloud.public_login_sync_unified_btn')}</span>
               </button>
             </div>
             <p className="text-[11px] text-label-slate-400 flex items-center gap-1.5 flex-wrap">
               <Lock className="w-3 h-3 text-label-emerald-600 shrink-0" />
-              <span>{t('cloud.local_only_privacy_note')}</span>
+              <span>{t('cloud.optional_sync_privacy_note')}</span>
               <span aria-hidden="true">·</span>
               <span>{msg('local_free')}</span>
             </p>
           </div>
         )}
 
-        {/* Footer for Branch 2 (Free claimed + Zero changes -> NO Plus CTA, on-demand restore link + Close) */}
+        {/* Footer for Branch 2 (Free claimed + Zero changes -> NO Plus CTA, on-demand restore link + Close / Next to Step 2) */}
         {isLoggedIn && !loading && isCatalogZeroChanges && (
           <div
             className={`px-5 py-3.5 border-t border-slate-100 bg-slate-50/60 flex items-center gap-3 flex-wrap shrink-0 ${
@@ -1835,17 +2156,34 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                 <span>{t('cloud.panel_restore_snapshot')}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-semibold text-label-slate-700 transition-colors cursor-pointer"
-            >
-              {msg('close')}
-            </button>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-semibold text-label-slate-700 transition-colors cursor-pointer"
+              >
+                {msg('close')}
+              </button>
+              {hasVaultStep && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => goToStep('vault')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-45"
+                >
+                  <span>
+                    {vaultReadyCount > 0
+                      ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
+                      : t('cloud.step_next_vault_plain_btn')}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         )}
 
-        {/* Footer for Branch 4 (Free claimed + Real model updates -> Upgrade Plus CTA + Not now + on-demand restore link) */}
+        {/* Footer for Branch 4 (Free claimed + Real model updates -> Upgrade Plus CTA + Not now + Next to Step 2) */}
         {isLoggedIn && !loading && isCatalogFreeUpdateBlocked && (
           <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/60 space-y-2.5 shrink-0">
             <div className="flex items-center justify-end gap-2.5 flex-wrap">
@@ -1856,6 +2194,21 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
               >
                 {msg('later')}
               </button>
+              {hasVaultStep && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => goToStep('vault')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-label-violet-700 text-xs font-semibold transition-all cursor-pointer disabled:opacity-45"
+                >
+                  <span>
+                    {vaultReadyCount > 0
+                      ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
+                      : t('cloud.step_next_vault_plain_btn')}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void api.openExternal(pricingUrl)}
@@ -1881,16 +2234,16 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
           </div>
         )}
 
-        {/* Footer for Vault (Free 5-key quota & Plus), Branch 1 (Free First Claim), Branch 3 (Plus Catalog), and Restore Mode */}
+        {/* Footer for Step 1 (Catalog), Step 2 (Vault), and Restore Mode */}
         {isLoggedIn &&
           !loading &&
           !showUpgrade &&
           !isCatalogZeroChanges &&
           !isCatalogFreeUpdateBlocked &&
           preview && (
-            <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2.5 shrink-0">
-              <div>
-                {isRestoreMode && (
+            <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2.5 flex-wrap shrink-0">
+              <div className="min-w-0 flex items-center gap-2.5">
+                {isRestoreMode ? (
                   <button
                     type="button"
                     disabled={submitting}
@@ -1899,55 +2252,131 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                   >
                     {msg('back')}
                   </button>
-                )}
+                ) : mode === 'vault' ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => goToStep('catalog')}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-label-slate-500 hover:text-label-violet-700 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>{t('cloud.step_prev_btn')}</span>
+                    </button>
+                    {totalCombinedCount > 0 && (
+                      <p className="text-[11px] font-medium text-label-slate-500 truncate">
+                        {isCombinedSync
+                          ? t('cloud.footer_summary_both', {
+                              vaultCount: vaultReadyCount,
+                              catalogCount: catalogReadyCount,
+                            })
+                          : vaultReadyCount > 0
+                          ? t('cloud.footer_summary_vault', { count: vaultReadyCount })
+                          : t('cloud.footer_summary_catalog', { count: catalogReadyCount })}
+                      </p>
+                    )}
+                  </>
+                ) : hasVaultStep ? (
+                  <p className="text-[11px] font-medium text-label-slate-500 truncate">
+                    {t('cloud.step_progress_1_of_2')}
+                  </p>
+                ) : catalogReadyCount > 0 ? (
+                  <p className="text-[11px] font-medium text-label-slate-500 truncate">
+                    {t('cloud.footer_summary_catalog', { count: catalogReadyCount })}
+                  </p>
+                ) : null}
               </div>
               <div className="flex items-center justify-end gap-2.5 flex-wrap">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={onClose}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isEmptyVault || (allUpToDate && selected.length === 0) ? msg('close') : t('cloud.cancel')}
-                </button>
-                {isEmptyVault ? null : showFooterUnlockCTA ? (
-                  <button
-                    type="button"
-                    onClick={() => void api.openExternal(pricingUrl)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{t('cloud.vault_quota_unlock_remaining_btn', { count: vaultLockedCount })}</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </button>
+                {mode === 'catalog' && !isRestoreMode && hasVaultStep ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => {
+                        setCatalogSelected([])
+                        goToStep('vault')
+                      }}
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {t('cloud.step_skip_catalog_btn')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => goToStep('vault')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-45"
+                    >
+                      <span>
+                        {vaultReadyCount > 0
+                          ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
+                          : t('cloud.step_next_vault_plain_btn')}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={submitting || !preview.providers.length || !selected.length}
-                    onClick={() => void handleConfirmImport()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                  >
-                    {submitting ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : allUpToDate && selected.length === 0 ? (
-                      <Check className="w-3.5 h-3.5" />
+                  <>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={onClose}
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {(isEmptyVault || allUpToDate) && totalCombinedCount === 0 ? msg('close') : t('cloud.cancel')}
+                    </button>
+                    {isEmptyVault && totalCombinedCount === 0 ? null : showFooterUnlockCTA && totalCombinedCount === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => void api.openExternal(pricingUrl)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{t('cloud.vault_quota_unlock_remaining_btn', { count: vaultLockedCount })}</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </button>
                     ) : (
-                      <Download className="w-3.5 h-3.5" />
+                      <button
+                        type="button"
+                        disabled={submitting || totalCombinedCount === 0}
+                        onClick={() => void handleConfirmImport()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        {submitting ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : allUpToDate && totalCombinedCount === 0 ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {allUpToDate && totalCombinedCount === 0
+                            ? t('cloud.panel_up_to_date_btn')
+                            : isRestoreMode
+                            ? `${t('cloud.panel_restore_confirm')} (${catalogReadyCount})`
+                            : isCombinedSync
+                            ? t('cloud.unified_sync_both_btn', {
+                                vaultCount: vaultReadyCount,
+                                catalogCount: catalogReadyCount,
+                              })
+                            : vaultReadyCount > 0 && catalogReadyCount === 0
+                            ? mode === 'vault' && allUpToDate
+                              ? `${t('cloud.panel_resync')} (${vaultReadyCount})`
+                              : t('cloud.unified_sync_vault_only_btn', { count: vaultReadyCount })
+                            : mode === 'catalog' && allUpToDate && selected.length > 0
+                            ? `${t('cloud.panel_resync')} (${selected.length})`
+                            : mode === 'catalog' && !hasVaultStep && catalogReadyCount > 0
+                            ? t('cloud.step_finish_catalog_only_btn', { count: catalogReadyCount })
+                            : isCatalogFreeFirstClaim
+                            ? t('cloud.free_claim_sync_selected_btn', { count: catalogReadyCount })
+                            : isCatalogProSync && claimed
+                            ? `${t('cloud.panel_sync_changes')} (${catalogReadyCount})`
+                            : catalogReadyCount > 0
+                            ? t('cloud.unified_sync_catalog_only_btn', { count: catalogReadyCount })
+                            : `${msg('confirm')} (${totalCombinedCount})`}
+                        </span>
+                      </button>
                     )}
-                    <span>
-                      {allUpToDate && selected.length === 0
-                        ? t('cloud.panel_up_to_date_btn')
-                        : isRestoreMode
-                        ? `${t('cloud.panel_restore_confirm')} (${selected.length})`
-                        : allUpToDate
-                        ? `${t('cloud.panel_resync')} (${selected.length})`
-                        : isCatalogFreeFirstClaim
-                        ? t('cloud.free_claim_sync_selected_btn', { count: selected.length })
-                        : isCatalogProSync && claimed
-                        ? `${t('cloud.panel_sync_changes')} (${selected.length})`
-                        : `${msg('confirm')} (${selected.length})`}
-                    </span>
-                  </button>
+                  </>
                 )}
               </div>
             </div>

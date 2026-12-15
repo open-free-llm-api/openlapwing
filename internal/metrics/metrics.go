@@ -1150,15 +1150,28 @@ func (m *Manager) QueryLogsAnalytics(clientFilter, provFilter, modelFilter, stat
 			}
 		}
 	}
+	modelFilterSet := make(map[string]bool)
 	if mRows, err := m.db.Query("SELECT DISTINCT model FROM requests"+appendWhereCondition(timeWhereSQL, "model IS NOT NULL AND model != ''")+" ORDER BY model ASC", timeArgs...); err == nil {
 		defer mRows.Close()
 		for mRows.Next() {
 			var v string
-			if err := mRows.Scan(&v); err == nil && v != "" {
+			if err := mRows.Scan(&v); err == nil && v != "" && !modelFilterSet[v] {
+				modelFilterSet[v] = true
 				res.Filters.Models = append(res.Filters.Models, v)
 			}
 		}
 	}
+	if rmRows, err := m.db.Query("SELECT DISTINCT requested_model FROM requests"+appendWhereCondition(timeWhereSQL, "requested_model IS NOT NULL AND requested_model != ''")+" ORDER BY requested_model ASC", timeArgs...); err == nil {
+		defer rmRows.Close()
+		for rmRows.Next() {
+			var v string
+			if err := rmRows.Scan(&v); err == nil && v != "" && !modelFilterSet[v] {
+				modelFilterSet[v] = true
+				res.Filters.Models = append(res.Filters.Models, v)
+			}
+		}
+	}
+	sort.Strings(res.Filters.Models)
 	if sRows, err := m.db.Query("SELECT DISTINCT COALESCE(NULLIF(status_code, 0), CASE WHEN success=1 THEN 200 ELSE 500 END) AS sc FROM requests"+appendWhereCondition(timeWhereSQL, "COALESCE(source, 'gateway') != 'session_log'")+" ORDER BY sc ASC", timeArgs...); err == nil {
 		defer sRows.Close()
 		for sRows.Next() {

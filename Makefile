@@ -16,7 +16,7 @@ ifneq ($(strip $(TELEMETRY_ENDPOINT)),)
 LDFLAGS    += -X github.com/open-free-llm-api/lapwing/internal/telemetry.DefaultEndpoint=$(TELEMETRY_ENDPOINT)
 endif
 
-.PHONY: all build build-frontend dev-frontend dev preview run desktop run-desktop test clean release-all version bump help
+.PHONY: all build build-frontend dev-frontend dev preview run desktop run-desktop tmp-desktop tmp-destop test clean release-all version bump help
 
 all: build
 
@@ -24,6 +24,7 @@ help:
 	@echo "OpenLapwing build targets:"
 	@echo "  make desktop        - Build native desktop app (with embedded frontend) into $(BIN_DIR)/"
 	@echo "  make run-desktop    - Build and run native desktop app (window + system tray)"
+	@echo "  make tmp-desktop    - Build and run native desktop app with a clean temporary data dir & port"
 	@echo "  make dev            - Start backend server and run Vite dev server (localhost:5173)"
 	@echo "  make preview        - Build frontend and run single-binary preview (localhost:8399)"
 	@echo "  make build          - Build single-binary CLI server into $(BIN_DIR)/"
@@ -65,6 +66,16 @@ desktop: build-frontend
 run-desktop: desktop
 	@echo "Starting native desktop app..."
 	GATEWAY_ENV=development ./$(DESKTOP_BINARY)
+
+tmp-desktop: desktop
+	@BIN="$(abspath $(DESKTOP_BINARY))"; \
+	TMP_DIR=$$(mktemp -d /tmp/lapwing-tmp.XXXXXX); \
+	TMP_P="$${TMP_PORT:-$$((18400 + ($$$$ % 900)))}"; \
+	echo "Starting clean temporary desktop app (data=$$TMP_DIR, port=$$TMP_P)..."; \
+	trap 'rm -rf "$$TMP_DIR"' EXIT INT TERM; \
+	(cd /tmp && GATEWAY_DATA_DIR="$$TMP_DIR" PORT="$$TMP_P" "$$BIN")
+
+tmp-destop: tmp-desktop
 
 preview: build
 	@echo "[preview] Starting single-binary server (http://127.0.0.1:8399)..."

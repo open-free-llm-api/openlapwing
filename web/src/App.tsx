@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Sidebar, TabType } from './components/Sidebar'
 import { DeepLinkModal } from './components/DeepLinkModal'
 import { SetupTour } from './components/SetupTour'
+import { AgentSyncNotice } from './components/AgentSyncNotice'
 import { CloudImportModal } from './components/CloudImportModal'
 import { OverviewPage } from './pages/Overview'
 import { ProvidersPage } from './pages/Providers'
@@ -131,7 +132,7 @@ export const App: React.FC = () => {
     }
   }, [waitingForCloudLogin])
 
-  const loadGlobalData = async () => {
+  const loadGlobalData = useCallback(async () => {
     try {
       const [cfgRes, statsRes, cloudRes, dlRes] = await Promise.all([
         api.getConfig().catch(() => null),
@@ -189,7 +190,7 @@ export const App: React.FC = () => {
     } catch (e) {
       console.error('Failed to load gateway config:', e)
     }
-  }
+  }, [showToast, t])
 
   useEffect(() => {
     let active = true
@@ -204,8 +205,12 @@ export const App: React.FC = () => {
   const lastFocusRefreshRef = useRef<number>(0)
 
   useEffect(() => {
-    loadGlobalData()
-    const timer = setInterval(loadGlobalData, 15000)
+    void loadGlobalData()
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadGlobalData()
+      }
+    }, 30000)
     const onFocus = () => {
       void api.getPendingDeepLink().then((res) => {
         if (res?.pending) setPendingDeepLink(res.pending)
@@ -225,7 +230,7 @@ export const App: React.FC = () => {
       clearInterval(timer)
       window.removeEventListener('focus', onFocus)
     }
-  }, [currentTab])
+  }, [loadGlobalData])
 
   // Global shortcuts: Cmd/Ctrl+, opens Settings; Cmd/Ctrl+1-7 switches tabs; Cmd/Ctrl+K focuses search.
   useEffect(() => {
@@ -298,9 +303,69 @@ export const App: React.FC = () => {
     }
   }
 
+  const autoVerifyImportedProviders = useCallback(async (preferredNames?: string[]) => {
+    try {
+      const cfgRes = await api.getConfig().catch(() => null)
+      const cfg = cfgRes?.config
+      if (!cfg?.providers?.length) return
+      const activeSet =
+        cfg.active_providers == null
+          ? null
+          : new Set(cfg.active_providers.map((n) => n.toLowerCase()))
+      const preferredSet = preferredNames?.length
+        ? new Set(preferredNames.map((n) => n.toLowerCase()))
+        : null
+      const candidates = cfg.providers
+        .filter((p) => {
+          if (activeSet && !activeSet.has(p.name.toLowerCase())) return false
+          if (preferredSet && !preferredSet.has(p.name.toLowerCase())) return false
+          if (!p.models?.length) return false
+          const hasVerified = p.models.some((m) => {
+            const st = p.model_status?.[m]
+            return Boolean(st && st.available === true && !st.disabled)
+          })
+          return !hasVerified
+        })
+        .slice(0, 3)
+      if (candidates.length === 0) return
+      await Promise.all(candidates.map((p) => api.testProvider(p.name).catch(() => null)))
+      await loadGlobalData()
+      setCloudRefreshNonce((n) => n + 1)
+    } catch {
+      // ignore non-fatal probe errors after import
+    }
+  }, [loadGlobalData])
+
+  const navigateToTab = useCallback((tab: string, extra?: any) => {
+    if (tab === 'playground') {
+      setPlaygroundProvider(extra?.provider || '')
+      setPlaygroundModel(extra?.model || '')
+    }
+    if (extra?.selectedId) {
+      setSelectedProviderId(extra.selectedId)
+    }
+    if (tab === 'providers' && extra?.action === 'add') {
+      setProviderOpenAddNonce((n) => n + 1)
+    }
+    if (tab === 'providers' && extra?.action === 'edit') {
+      setProviderOpenEditNonce((n) => n + 1)
+    }
+    if (tab === 'logs') {
+      setLogsProviderId(extra?.provider || 'all')
+    }
+    if (tab === 'settings' && extra?.section) {
+      setSettingsSection(extra.section)
+    }
+    setCurrentTab(tab as TabType)
+  }, [])
+
   return (
     <div className="flex h-screen bg-canvas text-label-slate-800 antialiased overflow-hidden font-sans">
       <SetupTour currentTab={currentTab} onBackToOverview={() => setCurrentTab('overview')} />
+      <AgentSyncNotice
+        onOpenAgents={() => setCurrentTab('agents')}
+        onNotify={showToast}
+      />
       {toastMsg && createPortal(
         <div role={toastMsg.type === 'error' ? 'alert' : 'status'}
           className={`fixed top-4 left-1/2 -translate-x-1/2 z-[9999] max-w-lg w-auto pointer-events-none flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-lg border text-xs font-semibold backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-200 ${
@@ -334,6 +399,7 @@ export const App: React.FC = () => {
             setCloudRefreshNonce((n) => n + 1)
             showToast(t('cloud.deeplink_imported', { name: res.name }), 'success')
             setCurrentTab('providers')
+            void autoVerifyImportedProviders(res.name ? [res.name] : undefined)
           } catch (err: any) {
             showToast(err.message || t('cloud.deeplink_failed'), 'error')
           }
@@ -357,6 +423,7 @@ export const App: React.FC = () => {
           await loadGlobalData()
           setCloudRefreshNonce((n) => n + 1)
           showToast(msg, 'success')
+          void autoVerifyImportedProviders()
         }}
       />
 
@@ -406,28 +473,7 @@ export const App: React.FC = () => {
                 setCurrentTab('settings')
               }}
               cloudRefreshNonce={cloudRefreshNonce}
-              onNavigateTab={(tab: string, extra?: any) => {
-                if (tab === 'playground') {
-                  setPlaygroundProvider(extra?.provider || '')
-                  setPlaygroundModel(extra?.model || '')
-                }
-                if (extra?.selectedId) {
-                  setSelectedProviderId(extra.selectedId)
-                }
-                if (tab === 'providers' && extra?.action === 'add') {
-                  setProviderOpenAddNonce((n) => n + 1)
-                }
-                if (tab === 'providers' && extra?.action === 'edit') {
-                  setProviderOpenEditNonce((n) => n + 1)
-                }
-                if (tab === 'logs') {
-                  setLogsProviderId(extra?.provider || 'all')
-                }
-                if (tab === 'settings' && extra?.section) {
-                  setSettingsSection(extra.section)
-                }
-                setCurrentTab(tab as TabType)
-              }}
+              onNavigateTab={navigateToTab}
             />
           )}
           {currentTab === 'providers' && (
@@ -473,18 +519,7 @@ export const App: React.FC = () => {
                 setSelectedProviderId(providerId)
                 setCurrentTab('providers')
               }}
-              onNavigateTab={(tab, extra) => {
-                if (extra?.selectedId) {
-                  setSelectedProviderId(extra.selectedId)
-                }
-                if (tab === 'providers' && extra?.action === 'add') {
-                  setProviderOpenAddNonce((n) => n + 1)
-                }
-                if (tab === 'providers' && extra?.action === 'edit') {
-                  setProviderOpenEditNonce((n) => n + 1)
-                }
-                setCurrentTab(tab as TabType)
-              }}
+              onNavigateTab={navigateToTab}
             />
           )}
           {currentTab === 'routes' && (
@@ -502,7 +537,8 @@ export const App: React.FC = () => {
           )}
           {currentTab === 'agents' && (
             <AgentsPage
-              onNavigateTab={(tab) => setCurrentTab(tab as TabType)}
+              onNavigateTab={navigateToTab}
+              onOpenCloudImport={(mode) => openCloudImport(mode)}
               refreshNonce={cloudRefreshNonce}
               onAgentStateChanged={loadGlobalData}
             />
@@ -513,6 +549,9 @@ export const App: React.FC = () => {
               initialModel={playgroundModel}
               initialProvider={playgroundProvider}
               refreshNonce={cloudRefreshNonce}
+              onNavigateTab={navigateToTab}
+              onOpenCloudImport={(mode) => openCloudImport(mode)}
+              onConfigChanged={loadGlobalData}
               onInitialModelConsumed={() => {
                 setPlaygroundModel('')
                 setPlaygroundProvider('')

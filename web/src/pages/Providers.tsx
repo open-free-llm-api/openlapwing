@@ -19,7 +19,6 @@ import {
   Trash2,
   RefreshCw,
   Play,
-  Zap,
   Loader2,
   SlidersHorizontal,
   Search,
@@ -30,7 +29,6 @@ import {
   Info,
   Cloud,
   ChevronDown,
-  ArrowUpDown,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -61,6 +59,7 @@ import { CustomSelect } from '../components/CustomSelect'
 import { Checkbox } from '../components/Checkbox'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatProviderLabel } from '../utils/providerDisplay'
+import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
 
 const normalizeFormProviderType = (rawType?: string): string => {
   const t = (rawType || '').trim().toLowerCase()
@@ -337,8 +336,8 @@ interface ProviderItem {
   isAiStudio?: boolean
   enabled?: boolean
   status: 'normal' | 'error' | 'untested'
-  priority: string
   modelsCount: number
+  verifiedModelsCount: number
   lastTested: string
   icon: React.ReactNode
   projectId?: string
@@ -791,8 +790,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     >
   >({})
   const [sourceFilter, setSourceFilter] = useState<'all' | 'local' | 'cloud'>('all')
-  const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'available' | 'unavailable'>('all')
-  const [sortMode, setSortMode] = useState<'name' | 'priority'>('name')
+  const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'available' | 'unavailable'>('available')
   const [checkedProviderIds, setCheckedProviderIds] = useState<string[]>([])
   const [bulkTesting, setBulkTesting] = useState(false)
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number; ok: number; fail: number } | null>(null)
@@ -2409,7 +2407,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       await api.saveConfig(newConfig)
       await loadConfigData(true)
       if (selectedId === providerName) {
-        setSelectedId(updatedProviders[0]?.name || '')
+        setSelectedId('')
         setTestResult('')
       }
       setDeleteConfirmName(null)
@@ -2479,40 +2477,26 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         active_providers: updatedActive,
       })
       await loadConfigData(true)
+      const targetProv = providers.find((item) => item.id === providerName)
+      const shouldAutoProbe =
+        nextEnabled &&
+        targetProv &&
+        targetProv.hasCredentials !== false &&
+        targetProv.verifiedModelsCount === 0 &&
+        targetProv.modelsCount > 0
       showToast(
         nextEnabled
-          ? t('providers.toast_provider_enabled', { name: providerName })
+          ? shouldAutoProbe
+            ? t('providers.toast_provider_enabled_probing', { name: providerName })
+            : t('providers.toast_provider_enabled', { name: providerName })
           : t('providers.toast_provider_disabled', { name: providerName }),
         nextEnabled ? 'success' : 'info'
       )
+      if (shouldAutoProbe) {
+        void handleTestConnection(providerName)
+      }
     } catch (err: any) {
       showToast(err.message || t('providers.toast_toggle_err'), 'error')
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
-  const handleSetPrimaryProvider = async (providerName: string) => {
-    if (isSaving) return
-    const target = providers.find((item) => item.id === providerName)
-    if (target && target.hasCredentials === false) {
-      showToast(t('providers.toast_need_api_key_before_enable'), 'info')
-      handleOpenEdit(providerName)
-      return
-    }
-    setIsSaving(true)
-    try {
-      const current = (await api.getConfig()).config
-      const rest = getEffectiveActiveList(current).filter((n) => n.toLowerCase() !== providerName.toLowerCase())
-      const updatedActive = [providerName, ...rest]
-      await api.saveConfig({
-        ...current,
-        active_providers: updatedActive,
-      })
-      await loadConfigData(true)
-      showToast(t('providers.toast_set_primary_ok', { name: providerName }), 'success')
-    } catch (err: any) {
-      showToast(err.message || t('providers.toast_set_primary_err'), 'error')
     } finally {
       setIsSaving(false)
     }
@@ -2665,6 +2649,11 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         }
         return true
       }).length || 0
+      const verifiedModelsCount = p.models?.filter((m) => {
+        if (!getModelCategoryInfo(m).isChat) return false
+        const st = p.model_status?.[m]
+        return Boolean(st && st.available === true && !st.disabled)
+      }).length || 0
 
       const lowerName = p.name.toLowerCase()
       const isGcp = isVertexProviderType(p.type) || lowerName === 'gcp' || lowerName.startsWith('gcp-')
@@ -2754,8 +2743,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         isAiStudio,
         enabled: isEnabled,
         status: derivedStatus,
-        priority: isEnabled ? `P${activeRank >= 0 ? activeRank + 1 : 1}` : 'OFF',
         modelsCount: availableModelsCount,
+        verifiedModelsCount,
         lastTested: formatLastTested(p.model_status),
         icon,
         projectId: p.project_id || '',
@@ -2773,6 +2762,11 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
   const finalizeCloseDetailDrawer = () => {
     closeInlineEdit()
+    cardDirtyEnabledRef.current = { provider: '', overrides: {} }
+    cardFetchedExtraModelsRef.current = { provider: '', models: [] }
+    cardRemovedModelsRef.current = { provider: '', models: new Set() }
+    setCardNewModelInput('')
+    setCardHasUnsavedChanges(false)
     const shouldRestoreFocus = lastRowWasKeyboard.current
     lastRowWasKeyboard.current = false
     setSelectedId('')
@@ -2783,8 +2777,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     }
   }
   const closeDetailDrawer = () => {
-    if (isSaving || isVerifyingAuth) return
-    if (isInlineEditing && draftValues !== originalDraft.current) {
+    if (isSaving || isVerifyingAuth || cardSaving) return
+    if ((isInlineEditing && draftValues !== originalDraft.current) || cardHasUnsavedChanges) {
       discardActionRef.current = 'close_drawer'
       setConfirmDiscard(true)
       return
@@ -3595,7 +3589,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         await api.saveConfig(newConfig)
         clearRowTestResult(formName.trim())
         await loadConfigData(true)
-        setSelectedId(newProvider.name)
+        setSelectedId('')
         setNewModelInput('')
         setSaveAuthFailure(null)
         setVerifiedAuth(null)
@@ -3667,10 +3661,6 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         }
         const cloudCount = providers.filter(isCloud).length
         const localCount = providers.length - cloudCount
-        const prioNum = (v?: string | number) => {
-          const m = String(v ?? '').match(/\d+/)
-          return m ? Number(m[0]) : 9999
-        }
         const sourceProviders = providers.filter((p) => {
           if (sourceFilter === 'cloud') return isCloud(p)
           if (sourceFilter === 'local') return !isCloud(p)
@@ -3678,6 +3668,9 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         })
         const availableCount = sourceProviders.filter(isProviderAvailable).length
         const unavailableCount = sourceProviders.length - availableCount
+        const unavailableTestableIds = sourceProviders
+          .filter((p) => !isProviderAvailable(p) && p.hasCredentials !== false)
+          .map((p) => p.id)
         const visibleProviders = sourceProviders
           .filter((p) => {
             if (availabilityFilter === 'available') return isProviderAvailable(p)
@@ -3685,17 +3678,6 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
             return true
           })
           .sort((a, b) => {
-            if (sortMode === 'priority') {
-              const aEnabled = a.enabled ? 1 : 0
-              const bEnabled = b.enabled ? 1 : 0
-              if (aEnabled !== bEnabled) return bEnabled - aEnabled
-              if (a.enabled && b.enabled) {
-                return prioNum(a.priority) - prioNum(b.priority)
-              }
-              const aHasCred = a.hasCredentials !== false ? 1 : 0
-              const bHasCred = b.hasCredentials !== false ? 1 : 0
-              if (aHasCred !== bHasCred) return bHasCred - aHasCred
-            }
             const nameCmp = (a.name || a.id).localeCompare(b.name || b.id, undefined, {
               sensitivity: 'base',
               numeric: true,
@@ -3939,30 +3921,6 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       )
                     })}
                   </div>
-
-                  <div className="inline-flex items-center gap-1.5 text-[11px] text-label-slate-500">
-                    <ArrowUpDown className="w-3 h-3 text-label-slate-400 shrink-0" />
-                    <span className="sr-only">{t('providers.sort_label')}</span>
-                    <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100/90 border border-slate-200/70">
-                      {(['name', 'priority'] as const).map((mode) => {
-                        const active = sortMode === mode
-                        return (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => setSortMode(mode)}
-                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
-                              active
-                                ? 'bg-panel text-label-slate-900 shadow-2xs font-semibold'
-                                : 'text-label-slate-500 hover:text-label-slate-800'
-                            }`}
-                          >
-                            {mode === 'name' ? t('providers.sort_name') : t('providers.sort_priority')}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
                 </div>
               )}
               <div className="overflow-auto max-h-[calc(100vh-168px)]">
@@ -3988,7 +3946,6 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       <th className="py-3 px-4">{t('providers.col_name')}</th>
                       <th className="py-3 px-4">{t('providers.col_type')}</th>
                       <th className="py-3 px-4">{t('providers.col_status')}</th>
-                      <th className="py-3 px-4">{t('providers.col_priority')}</th>
                       <th className="py-3 px-4 text-center">{t('providers.col_models_count')}</th>
                       <th className="py-3 px-4">{t('providers.col_last_test')}</th>
                       <th className="py-3 px-5 text-right">{t('providers.col_actions')}</th>
@@ -3997,7 +3954,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                   <tbody className="divide-y divide-slate-100">
                     {loadingConfig ? (
                       <tr>
-                        <td colSpan={8} className="py-10 text-center text-label-slate-400">
+                        <td colSpan={7} className="py-10 text-center text-label-slate-400">
                           <div className="inline-flex items-center gap-2">
                             <Loader2 className="w-4 h-4 animate-spin text-label-violet-600" />
                             <span>{t('common.loading')}</span>
@@ -4006,7 +3963,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       </tr>
                     ) : configLoadError ? (
                       <tr>
-                        <td colSpan={8} className="py-10 text-center text-label-rose-600 space-y-2.5">
+                        <td colSpan={7} className="py-10 text-center text-label-rose-600 space-y-2.5">
                           <div>{configLoadError}</div>
                           <button
                             type="button"
@@ -4023,45 +3980,148 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       </tr>
                     ) : providers.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="py-10 text-center text-label-slate-400 space-y-3">
-                          <div>{t('providers.empty_providers')}</div>
-                          <div className="flex items-center justify-center gap-2.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={handleOpenAdd}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>{t('providers.add_upstream')}</span>
-                            </button>
-                            {onOpenCloudImport && (
+                        <td colSpan={7} className="py-10 px-6 text-center">
+                          <div className="max-w-xl mx-auto space-y-4">
+                            <div className="w-10 h-10 rounded-2xl bg-violet-50/90 dark:bg-violet-500/15 border border-violet-200/75 dark:border-violet-400/25 flex items-center justify-center mx-auto">
+                              <Server className="w-5 h-5 text-label-violet-600" />
+                            </div>
+                            <div className="space-y-1">
+                              <h3 className="text-sm font-semibold text-label-slate-900">
+                                {t('providers.empty_available_title')}
+                              </h3>
+                              <p className="text-xs text-label-slate-500 leading-relaxed">
+                                {t('providers.empty_no_providers_desc')}
+                              </p>
+                            </div>
+                            <div className="flex items-center justify-center gap-2 flex-wrap">
                               <button
                                 type="button"
-                                onClick={() => onOpenCloudImport('catalog')}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 hover:border-violet-200 text-label-slate-600 hover:text-label-violet-700 text-xs font-medium transition-all cursor-pointer"
+                                onClick={handleOpenAdd}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95"
                               >
-                                <Cloud className="w-3.5 h-3.5 text-label-slate-400" />
-                                <span>{t('providers.empty_cloud_import')}</span>
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>{t('providers.add_upstream')}</span>
                               </button>
-                            )}
+                              {onOpenCloudImport && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenCloudImport('catalog')}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200/90 bg-panel hover:bg-slate-50 text-label-slate-700 text-xs font-medium transition-all cursor-pointer shadow-2xs"
+                                >
+                                  <Cloud className="w-3.5 h-3.5 text-label-slate-500" />
+                                  <span>{t('providers.empty_cloud_import')}</span>
+                                </button>
+                              )}
+                            </div>
+                            <FreeProviderQuickBar campaign="providers_empty_guide" compact className="text-left" />
                           </div>
                         </td>
                       </tr>
                     ) : null}
                     {!loadingConfig && !configLoadError && providers.length > 0 && visibleProviders.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="py-10 text-center text-label-slate-400 space-y-2.5">
-                          <div>{t('providers.empty_filtered')}</div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSourceFilter('all')
-                              setAvailabilityFilter('all')
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
-                          >
-                            {t('providers.filter_all')}
-                          </button>
+                        <td colSpan={7} className="py-12 px-6 text-center">
+                          {availabilityFilter === 'available' ? (
+                            <div className="max-w-xl mx-auto space-y-3.5">
+                              <div className="w-10 h-10 rounded-2xl bg-slate-100/90 dark:bg-white/10 border border-slate-200/80 dark:border-white/10 flex items-center justify-center mx-auto">
+                                <Wifi className="w-4.5 h-4.5 text-label-slate-500" />
+                              </div>
+                              <div className="space-y-1">
+                                <h3 className="text-sm font-semibold text-label-slate-900">
+                                  {t('providers.empty_available_title')}
+                                </h3>
+                                <p className="text-xs text-label-slate-500 leading-relaxed">
+                                  {unavailableTestableIds.length > 0
+                                    ? t('providers.empty_available_with_testable_desc', {
+                                        total: unavailableCount,
+                                        testable: unavailableTestableIds.length,
+                                      })
+                                    : unavailableCount > 0
+                                      ? t('providers.empty_available_with_unconfigured_desc', {
+                                          total: unavailableCount,
+                                        })
+                                      : t('providers.empty_available_source_desc')}
+                                </p>
+                              </div>
+                              <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
+                                {unavailableTestableIds.length > 0 ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={bulkTesting}
+                                      onClick={() => {
+                                        setAvailabilityFilter('unavailable')
+                                        void handleBulkTestProviders(unavailableTestableIds)
+                                      }}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+                                    >
+                                      <Wifi className="w-3.5 h-3.5" />
+                                      <span>
+                                        {t('providers.btn_test_existing_channels', {
+                                          count: unavailableTestableIds.length,
+                                        })}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setAvailabilityFilter('unavailable')}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200/90 bg-panel hover:bg-slate-50 text-label-slate-700 text-xs font-medium transition-all cursor-pointer shadow-2xs"
+                                    >
+                                      <span>
+                                        {t('providers.btn_view_existing_channels', {
+                                          count: unavailableCount,
+                                        })}
+                                      </span>
+                                    </button>
+                                  </>
+                                ) : unavailableCount > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setAvailabilityFilter('unavailable')}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95"
+                                  >
+                                    <KeyRound className="w-3.5 h-3.5" />
+                                    <span>
+                                      {t('providers.btn_configure_existing_channels', {
+                                        count: unavailableCount,
+                                      })}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSourceFilter('all')}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95"
+                                  >
+                                    <span>{t('providers.filter_all')}</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={handleOpenAdd}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200/90 bg-panel hover:bg-slate-50 text-label-slate-700 text-xs font-medium transition-all cursor-pointer shadow-2xs"
+                                >
+                                  <Plus className="w-3.5 h-3.5 text-label-slate-500" />
+                                  <span>{t('providers.add_upstream')}</span>
+                                </button>
+                              </div>
+                              <FreeProviderQuickBar campaign="providers_empty_guide" compact className="text-left" />
+                            </div>
+                          ) : (
+                            <div className="space-y-2.5 text-label-slate-400">
+                              <div>{t('providers.empty_filtered')}</div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSourceFilter('all')
+                                  setAvailabilityFilter('all')
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
+                              >
+                                {t('providers.filter_all')}
+                              </button>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ) : (
@@ -4174,19 +4234,28 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                                 )}
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 whitespace-nowrap">
-                              <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${p.priority === 'OFF'
-                                  ? 'bg-slate-100 text-label-slate-400 border border-slate-200/60'
-                                  : p.priority === 'P1'
-                                    ? 'bg-amber-50 text-label-amber-700 border border-amber-200/60'
-                                    : 'bg-violet-50 text-label-violet-700 border border-violet-200/60'
-                                  }`}
-                              >
-                                {p.priority}
-                              </span>
+                            <td className="py-3.5 px-4 text-center font-mono font-medium text-label-slate-700 whitespace-nowrap">
+                              <div className="inline-flex items-center justify-center gap-1.5">
+                                <span>{p.modelsCount}</span>
+                                {p.enabled &&
+                                  p.hasCredentials !== false &&
+                                  p.verifiedModelsCount === 0 &&
+                                  p.modelsCount > 0 &&
+                                  liveRes?.status !== 'testing' && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        void handleTestConnection(p.id)
+                                      }}
+                                      title={t('providers.tip_needs_verify')}
+                                      className="font-sans px-1.5 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-label-amber-700 border border-amber-200/80 text-[10px] font-medium transition-colors cursor-pointer"
+                                    >
+                                      {t('providers.badge_needs_verify')}
+                                    </button>
+                                  )}
+                              </div>
                             </td>
-                            <td className="py-3.5 px-4 text-center font-mono font-medium text-label-slate-700 whitespace-nowrap">{p.modelsCount}</td>
                             <td className="py-3.5 px-4 text-label-slate-400 text-[11px] whitespace-nowrap">
                               {liveRes?.status === 'testing' ? (
                                 <span className="inline-flex items-center gap-1 text-label-violet-600 font-medium">
@@ -4332,19 +4401,6 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                   <Plus className="w-3.5 h-3.5 text-label-violet-500" />
                   <span>{t('providers.menu_add_same_type')}</span>
                 </button>
-                {menuProv.priority !== 'P1' && menuProv.hasCredentials !== false && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenuId(null)
-                      void handleSetPrimaryProvider(menuProv.id)
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-amber-50 hover:text-label-amber-700 font-medium transition-colors cursor-pointer"
-                  >
-                    <Zap className="w-3.5 h-3.5 text-label-amber-500" />
-                    <span>{t('providers.menu_set_primary')}</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -6056,7 +6112,6 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                         onChange={(e) => {
                           setFormModels(e.target.value)
                           parsePillsFromString(e.target.value)
-                          setModalSelectorResetNonce((n) => n + 1)
                         }}
                         className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-panel text-label-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 font-mono text-xs transition-all"
                       />

@@ -36,7 +36,9 @@ import { ModalSurface } from '../components/ModalSurface'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { CustomSelect } from '../components/CustomSelect'
 import { ModelPickerModal } from '../components/ModelPickerModal'
+import { getModelCategoryInfo } from '../components/ProviderModelSelector'
 import { copyToClipboard } from '../utils/clipboard'
+import { formatLatencyMs } from '../utils/latency'
 
 interface RoutesPageProps {
   onConfigSaved?: () => Promise<void> | void
@@ -95,6 +97,19 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
   const [deletingRouteId, setDeletingRouteId] = useState<string | null>(null)
   const [deletingBusy, setDeletingBusy] = useState(false)
   const [expandedChains, setExpandedChains] = useState<Record<string, boolean>>({})
+  const [autoPoolSearch, setAutoPoolSearch] = useState('')
+  const [autoPoolProviderFilter, setAutoPoolProviderFilter] = useState('all')
+
+  const refreshModelsList = useCallback(async () => {
+    try {
+      const modelsRes = await api.getModels(true)
+      if (modelsRes?.data) {
+        setModelList(modelsRes.data.filter((m) => !m.is_auto))
+      }
+    } catch {
+      // ignore background model list refresh failures
+    }
+  }, [])
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -134,6 +149,11 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
     return new Set(config.active_providers.map((n) => n.toLowerCase()))
   }, [config, providers])
 
+  const activeProviders = useMemo(
+    () => providers.filter((p) => activeProviderSet.has(p.name.toLowerCase())),
+    [providers, activeProviderSet]
+  )
+
   const getAvailableModelsOfProvider = useCallback((p: ProviderConfig): string[] => {
     return (p.models || []).filter((m) => {
       const trimmed = m.trim()
@@ -146,8 +166,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
   const allLocalModels = useMemo(() => {
     const seen = new Set<string>()
     const list: string[] = []
-    for (const p of providers) {
-      if (!activeProviderSet.has(p.name.toLowerCase())) continue
+    for (const p of activeProviders) {
       for (const m of getAvailableModelsOfProvider(p)) {
         const trimmed = m.trim()
         if (!trimmed || seen.has(trimmed)) continue
@@ -156,18 +175,21 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       }
     }
     return list.sort((a, b) => a.localeCompare(b))
-  }, [providers, activeProviderSet, getAvailableModelsOfProvider])
+  }, [activeProviders, getAvailableModelsOfProvider])
 
   const realModelLowerSet = useMemo(() => {
     const set = new Set<string>()
-    for (const p of providers) {
+    for (const p of activeProviders) {
       for (const m of p.models || []) {
         const trimmed = m.trim()
-        if (trimmed) set.add(trimmed.toLowerCase())
+        if (!trimmed) continue
+        const st = p.model_status?.[trimmed]
+        if (st !== undefined && (st.available === false || st.disabled)) continue
+        set.add(trimmed.toLowerCase())
       }
     }
     return set
-  }, [providers])
+  }, [activeProviders])
 
   const getModelsForProvider = useCallback(
     (providerName: string, currentModel?: string): string[] => {
@@ -178,17 +200,111 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         return allLocalModels
       }
       const prov = providers.find((p) => p.name.toLowerCase() === providerName.toLowerCase())
-      if (!prov || !prov.models) return currentModel ? [currentModel] : []
+      if (!prov || !prov.models || !activeProviderSet.has(prov.name.toLowerCase())) {
+        return currentModel ? [currentModel] : []
+      }
       const avail = getAvailableModelsOfProvider(prov)
       if (currentModel && !avail.includes(currentModel)) {
         return [currentModel, ...avail]
       }
       return avail
     },
-    [allLocalModels, providers, getAvailableModelsOfProvider]
+    [allLocalModels, providers, activeProviderSet, getAvailableModelsOfProvider]
   )
 
   const autoRoute = useMemo(() => routes.find((r) => r.builtin) || null, [routes])
+
+  // Verified chat models currently participating in the live smart auto pool
+  // (identical to the verified models exposed to Agents via /v1/models).
+  const autoAgentCatalog = useMemo(() => {
+    interface AutoCatalogItem {
+      provider: string
+      model: string
+      rank: number
+      available: boolean
+      reason?: string
+      latencyMs?: number
+    }
+    const items: AutoCatalogItem[] = []
+    const seen = new Set<string>()
+    const poolTargets = autoRoute?.strategy === 'auto_pool' ? autoRoute.targets || [] : []
+    poolTargets.forEach((tgt, idx) => {
+      const prov = (tgt.provider || '').trim()
+      const mdl = (tgt.model || '').trim()
+      if (!prov || !mdl) return
+      const key = `${prov.toLowerCase()}::${mdl.toLowerCase()}`
+      if (seen.has(key)) return
+      seen.add(key)
+      items.push({
+        provider: prov,
+        model: mdl,
+        rank: idx + 1,
+        available: tgt.available,
+        reason: tgt.reason,
+        latencyMs: tgt.latency_ms,
+      })
+    })
+    return items
+  }, [autoRoute])
+
+  const untestedActiveChatCount = useMemo(() => {
+    const seen = new Set(autoAgentCatalog.map((x) => `${x.provider.toLowerCase()}::${x.model.toLowerCase()}`))
+    let count = 0
+    for (const p of activeProviders) {
+      const hasCreds =
+        Boolean((p.api_key || '').trim() || (p.credentials_json || '').trim()) ||
+        /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])/i.test(String(p.base_url || '').trim())
+      if (!hasCreds) continue
+      for (const rawM of p.models || []) {
+        const mdl = rawM.trim()
+        if (!mdl || !getModelCategoryInfo(mdl).isChat) continue
+        const st = p.model_status?.[mdl]
+        if (st !== undefined) continue
+        const key = `${p.name.toLowerCase()}::${mdl.toLowerCase()}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        count++
+      }
+    }
+    return count
+  }, [autoAgentCatalog, activeProviders])
+
+  const autoPoolProviderOptions = useMemo(() => {
+    const counts: Record<string, number> = {}
+    const order: string[] = []
+    for (const item of autoAgentCatalog) {
+      if (!(item.provider in counts)) {
+        order.push(item.provider)
+      }
+      counts[item.provider] = (counts[item.provider] || 0) + 1
+    }
+    return order.map((name) => ({ name, count: counts[name] }))
+  }, [autoAgentCatalog])
+
+  const effectiveAutoPoolProviderFilter = useMemo(() => {
+    if (autoPoolProviderFilter === 'all') return 'all'
+    return autoPoolProviderOptions.some((po) => po.name === autoPoolProviderFilter)
+      ? autoPoolProviderFilter
+      : 'all'
+  }, [autoPoolProviderFilter, autoPoolProviderOptions])
+
+  useEffect(() => {
+    if (autoPoolProviderFilter !== effectiveAutoPoolProviderFilter) {
+      setAutoPoolProviderFilter(effectiveAutoPoolProviderFilter)
+    }
+  }, [autoPoolProviderFilter, effectiveAutoPoolProviderFilter])
+
+  const filteredAutoAgentCatalog = useMemo(() => {
+    const q = autoPoolSearch.trim().toLowerCase()
+    return autoAgentCatalog.filter((item) => {
+      if (effectiveAutoPoolProviderFilter !== 'all' && item.provider !== effectiveAutoPoolProviderFilter) return false
+      if (!q) return true
+      return (
+        item.model.toLowerCase().includes(q) ||
+        item.provider.toLowerCase().includes(q)
+      )
+    })
+  }, [autoAgentCatalog, autoPoolSearch, effectiveAutoPoolProviderFilter])
   const customRouteCount = useMemo(() => routes.filter((r) => !r.builtin).length, [routes])
   const filteredRoutes = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -287,6 +403,8 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       })
     }
     setDraftTargets(mapped)
+    setAutoPoolSearch('')
+    setAutoPoolProviderFilter('all')
     setDrawerError(null)
     setDrawerOpen(true)
   }
@@ -380,7 +498,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         : await api.createRoute(payload)
       setRoutes(res.routes || [])
       setDrawerOpen(false)
-      await onConfigSaved?.()
+      await Promise.all([refreshModelsList(), Promise.resolve(onConfigSaved?.())])
       onNotify?.(
         editingOriginalId
           ? t('routes.toast_updated', { id: payload.id })
@@ -410,7 +528,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         })),
       })
       setRoutes(res.routes || [])
-      await onConfigSaved?.()
+      await Promise.all([refreshModelsList(), Promise.resolve(onConfigSaved?.())])
       onNotify?.(
         nextEnabled
           ? t('routes.toast_enabled', { id: item.id })
@@ -430,7 +548,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       setRoutes(res.routes || [])
       const removedId = deletingRouteId
       setDeletingRouteId(null)
-      await onConfigSaved?.()
+      await Promise.all([refreshModelsList(), Promise.resolve(onConfigSaved?.())])
       onNotify?.(t('routes.toast_deleted', { id: removedId }), 'success')
     } catch (e: any) {
       onNotify?.(e?.message || t('routes.err_delete'), 'error')
@@ -1290,7 +1408,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="font-semibold text-label-slate-800">
-                          {t('routes.auto_live_drawer_title')} ({autoRoute.targets.length})
+                          {t('routes.auto_live_drawer_title')} ({autoAgentCatalog.length})
                         </div>
                         <p className="text-[11px] text-label-slate-500">
                           {t('routes.auto_live_drawer_desc')}
@@ -1300,41 +1418,126 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                         <button
                           type="button"
                           onClick={() => setDraftStrategy('priority')}
-                          className="px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200/80 text-[11px] font-semibold text-label-violet-700 transition-colors cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200/80 text-[11px] font-semibold text-label-violet-700 transition-colors cursor-pointer shrink-0"
                         >
                           {t('routes.btn_customize_from_pool')}
                         </button>
                       )}
                     </div>
 
-                    {autoRoute.targets.length > 0 ? (
-                      <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-                        {autoRoute.targets.map((tgt, idx) => (
-                          <div
-                            key={`preview-${tgt.provider}-${tgt.model}-${idx}`}
-                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-panel border border-slate-200/80 text-[11px]"
-                          >
-                            <div className="flex items-center gap-2 min-w-0 font-mono">
-                              <span className="text-[10px] font-sans font-semibold text-label-slate-400 w-5 shrink-0">
-                                #{idx + 1}
-                              </span>
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  tgt.available ? 'bg-emerald-500' : 'bg-amber-500'
-                                }`}
-                              />
-                              <span className="font-sans text-label-slate-500 shrink-0">{tgt.provider}</span>
-                              <span className="text-label-slate-300">/</span>
-                              <span className="text-label-slate-900 truncate">{tgt.model}</span>
-                            </div>
-                            {!tgt.available && (
-                              <span className="text-[10px] text-label-amber-700 shrink-0">
-                                {targetReasonLabel(tgt.reason)}
-                              </span>
-                            )}
+                    {autoAgentCatalog.length > 0 ? (
+                      <>
+                        {/* Search + channel filter */}
+                        <div className="space-y-2">
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-label-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="search"
+                              value={autoPoolSearch}
+                              onChange={(e) => setAutoPoolSearch(e.target.value)}
+                              placeholder={t('routes.auto_pool_search_placeholder')}
+                              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-panel border border-slate-200 text-[11px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400"
+                            />
                           </div>
-                        ))}
-                      </div>
+
+                          {autoPoolProviderOptions.length > 1 && (
+                            <div className="flex flex-wrap items-center gap-1 max-h-16 overflow-y-auto">
+                              <button
+                                type="button"
+                                onClick={() => setAutoPoolProviderFilter('all')}
+                                className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${
+                                  effectiveAutoPoolProviderFilter === 'all'
+                                    ? 'bg-slate-800 text-white'
+                                    : 'bg-panel border border-slate-200 text-label-slate-600 hover:bg-slate-100'
+                                }`}
+                              >
+                                {t('routes.auto_filter_all_channels')}
+                              </button>
+                              {autoPoolProviderOptions.map((po) => (
+                                <button
+                                  key={po.name}
+                                  type="button"
+                                  onClick={() =>
+                                    setAutoPoolProviderFilter((prev) => (prev === po.name ? 'all' : po.name))
+                                  }
+                                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${
+                                    effectiveAutoPoolProviderFilter === po.name
+                                      ? 'bg-violet-600 text-white'
+                                      : 'bg-panel border border-slate-200 text-label-slate-600 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <span>{po.name}</span>
+                                  <span className="ml-1 opacity-75 font-mono">({po.count})</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {filteredAutoAgentCatalog.length === 0 ? (
+                          <div className="py-5 text-center text-[11px] text-label-slate-400">
+                            {t('playground.no_matching_models')}
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
+                            {filteredAutoAgentCatalog.map((item, idx) => (
+                              <div
+                                key={`preview-${item.provider}-${item.model}-${idx}`}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] bg-panel border-slate-200/80"
+                              >
+                                <div className="flex items-center gap-2 min-w-0 font-mono">
+                                  <span className="text-[10px] font-sans font-semibold text-label-slate-400 w-6 shrink-0 tabular-nums">
+                                    #{item.rank}
+                                  </span>
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                      item.available ? 'bg-emerald-500' : 'bg-amber-500'
+                                    }`}
+                                  />
+                                  <span className="font-sans text-label-slate-500 shrink-0">{item.provider}</span>
+                                  <span className="text-label-slate-300">/</span>
+                                  <span className="text-label-slate-900 truncate" title={item.model}>
+                                    {item.model}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {item.latencyMs !== undefined && item.latencyMs > 0 && (
+                                    <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 text-label-emerald-700 border border-emerald-200/60">
+                                      {formatLatencyMs(item.latencyMs)}
+                                    </span>
+                                  )}
+                                  {item.available ? (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-label-emerald-700 font-medium">
+                                      {t('routes.auto_badge_in_pool')}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] text-label-amber-700 font-medium">
+                                      {targetReasonLabel(item.reason)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {untestedActiveChatCount > 0 && onNavigateToProviders && (
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 text-[11px] text-label-slate-500">
+                            <span>{t('routes.auto_untested_footer', { count: untestedActiveChatCount })}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDrawerOpen(false)
+                                onNavigateToProviders()
+                              }}
+                              className="inline-flex items-center gap-0.5 font-semibold text-label-violet-700 hover:underline cursor-pointer shrink-0"
+                            >
+                              <span>{t('routes.btn_test_models_in_providers')}</span>
+                              <ChevronRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+                      </>
                     ) : (
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-[11px] text-label-amber-700">{t('routes.auto_pool_empty')}</p>
@@ -1416,19 +1619,24 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                 <div className="space-y-2.5">
                   {draftTargets.map((tgt, idx) => {
                     const modelSuggestions = getModelsForProvider(tgt.provider, tgt.model)
+                    const currentTargetProvInactive =
+                      Boolean(tgt.provider) && !activeProviderSet.has(tgt.provider.toLowerCase())
                     const providerSelectOptions = [
                       { value: '', label: t('routes.any_provider_opt') },
-                      ...providers.map((p) => {
-                        const isActive = activeProviderSet.has(p.name.toLowerCase())
-                        const availCount = getAvailableModelsOfProvider(p).length
-                        return {
-                          value: p.name,
-                          label: p.name,
-                          subLabel: !isActive
-                            ? t('routes.provider_inactive_tag')
-                            : `${availCount}`,
-                        }
-                      }),
+                      ...activeProviders.map((p) => ({
+                        value: p.name,
+                        label: p.name,
+                        subLabel: `${getAvailableModelsOfProvider(p).length}`,
+                      })),
+                      ...(currentTargetProvInactive
+                        ? [
+                            {
+                              value: tgt.provider,
+                              label: tgt.provider,
+                              subLabel: t('routes.provider_inactive_tag'),
+                            },
+                          ]
+                        : []),
                     ]
                     const modelSelectOptions = modelSuggestions.map((m) => ({
                       value: m,

@@ -357,14 +357,17 @@ func ClassifyLLMError(ctxErr, err error, statusCode int) (category string, code 
 		return ErrorCategoryTimeout, "deadline_exceeded", clampInt(st, 0, maxStatusCode)
 	}
 
-	// 3. No provider / unavailable route
+	// 3. No provider / no verified model / unavailable route
 	if strings.Contains(lower, "no active provider") ||
 		strings.Contains(lower, "no available provider") ||
+		strings.Contains(lower, "no verified available model") ||
 		(strings.Contains(lower, "target provider") && strings.Contains(lower, "not found")) ||
 		strings.Contains(lower, "has no enabled target models") ||
 		strings.Contains(lower, "has no available active targets") {
 		code := "no_provider_available"
-		if strings.Contains(lower, "target models") || strings.Contains(lower, "active targets") {
+		if strings.Contains(lower, "no verified available model") {
+			code = "no_verified_model"
+		} else if strings.Contains(lower, "target models") || strings.Contains(lower, "active targets") {
 			code = "route_unavailable"
 		}
 		st := explicitHTTP

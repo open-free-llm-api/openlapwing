@@ -259,6 +259,7 @@ type StreamChunk struct {
 	ReasoningTokens int
 	FinishReason    string
 	ProviderUsed    string
+	ExecutedModel   string
 }
 
 type GeminiRequest struct {

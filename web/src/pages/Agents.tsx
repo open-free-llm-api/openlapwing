@@ -25,6 +25,9 @@ import {
   Info,
   Activity,
   Loader2,
+  Plus,
+  Cloud,
+  Wifi,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -39,6 +42,8 @@ import {
 } from '../components/ProviderIcons'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { ModelPickerModal } from '../components/ModelPickerModal'
+import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
+import { getModelCategoryInfo } from '../components/ProviderModelSelector'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatProviderLabel } from '../utils/providerDisplay'
 
@@ -48,7 +53,8 @@ interface TestFeedback {
 }
 
 interface AgentsPageProps {
-  onNavigateTab?: (tab: string) => void
+  onNavigateTab?: (tab: string, extra?: any) => void
+  onOpenCloudImport?: (mode: 'vault' | 'catalog') => void
   refreshNonce?: number
   onAgentStateChanged?: () => Promise<void> | void
 }
@@ -183,6 +189,7 @@ const HoverTip: React.FC<{
 
 export const AgentsPage: React.FC<AgentsPageProps> = ({
   onNavigateTab,
+  onOpenCloudImport,
   refreshNonce,
   onAgentStateChanged,
 }) => {
@@ -197,6 +204,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
   const [gatewayHasApiKey, setGatewayHasApiKey] = useState<boolean>(false)
   const [gatewayMaskedApiKey, setGatewayMaskedApiKey] = useState<string>('')
   const [gatewayPaused, setGatewayPaused] = useState<boolean>(false)
+  const [quickVerifying, setQuickVerifying] = useState<boolean>(false)
   const [customPromptPreviewOpen, setCustomPromptPreviewOpen] = useState<boolean>(false)
   const [customPromptLang, setCustomPromptLang] = useState<'zh' | 'en' | null>(null)
   const [includeGatewayKeyInPrompt, setIncludeGatewayKeyInPrompt] = useState<boolean>(true)
@@ -311,6 +319,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
   const getAvailableModelsOfProvider = (p?: ProviderConfig): string[] => {
     if (!p || !Array.isArray(p.models)) return []
     return p.models.filter((m) => {
+      if (!getModelCategoryInfo(m).isChat) return false
       const st = p.model_status?.[m]
       return st === undefined || (st.available !== false && !st.disabled)
     })
@@ -623,7 +632,59 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
     }
   }
 
+  const verifiedReadyModelCount = providers.reduce((acc, p) => {
+    const count = (p.models || []).filter((m) => {
+      if (!getModelCategoryInfo(m).isChat) return false
+      const st = p.model_status?.[m]
+      return Boolean(st && st.available === true && !st.disabled)
+    }).length
+    return acc + count
+  }, 0)
+
+  const activeUnverifiedProviders = providers.filter((p) => {
+    if (!p.models?.length) return false
+    const hasVerified = p.models.some((m) => {
+      if (!getModelCategoryInfo(m).isChat) return false
+      const st = p.model_status?.[m]
+      return Boolean(st && st.available === true && !st.disabled)
+    })
+    return !hasVerified
+  })
+
+  const handleQuickVerifyInAgents = async () => {
+    if (quickVerifying || activeUnverifiedProviders.length === 0) return
+    setQuickVerifying(true)
+    try {
+      let okCount = 0
+      for (const p of activeUnverifiedProviders.slice(0, 3)) {
+        const res = await api.testProvider(p.name).catch(() => null)
+        if (res?.status === 'healthy' && !res.error) okCount++
+      }
+      await loadAll()
+      await onAgentStateChanged?.()
+      if (okCount > 0) {
+        showToast(t('setup.toast_verify_batch_ok', { count: okCount }), 'success')
+      } else {
+        showToast(t('setup.toast_verify_none_ok'), 'info')
+        onNavigateTab?.('providers', { selectedId: activeUnverifiedProviders[0].name })
+      }
+    } finally {
+      setQuickVerifying(false)
+    }
+  }
+
   const handleTest = async (id: string) => {
+    const targetAg = agents.find((a) => a.id === id)
+    if (targetAg?.active_mode !== 'direct_provider' && verifiedReadyModelCount === 0) {
+      setTestResult((prev) => ({
+        ...prev,
+        [id]: {
+          ok: false,
+          msg: t('agents.test_blocked_no_verified_model'),
+        },
+      }))
+      return
+    }
     setActing((prev) => ({ ...prev, [id]: 'test' }))
     try {
       const res = await api.testAgent(id)
@@ -924,23 +985,25 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
 
     return (
       <div
-        className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-[11px] transition-all ${
+        className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border backdrop-blur-md text-[11px] transition-all ${
           isLive
-            ? 'bg-emerald-50/75 border-emerald-200/70 text-label-emerald-800'
-            : 'bg-amber-50/80 border-amber-200/80 text-label-amber-900'
+            ? 'bg-emerald-50/75 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-400/20 text-label-emerald-800'
+            : 'bg-panel/90 border-slate-200/85 dark:border-white/10 shadow-2xs text-label-slate-700'
         }`}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {isLive ? (
             <Check className="w-3.5 h-3.5 text-label-emerald-600 shrink-0" />
           ) : (
-            <RefreshCw className="w-3.5 h-3.5 text-label-amber-600 shrink-0" />
+            <span className="w-5 h-5 rounded-lg bg-amber-50/90 dark:bg-amber-500/15 border border-amber-200/75 dark:border-amber-400/25 flex items-center justify-center shrink-0">
+              <RefreshCw className="w-3 h-3 text-label-amber-700" />
+            </span>
           )}
           <span className="font-medium truncate" title={hint.message}>
             {hint.message}
           </span>
           {!isLive && hint.runningCount > 0 && (
-            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-200/60 border border-amber-300/70 text-label-amber-950 text-[10px] font-semibold shrink-0 whitespace-nowrap">
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-50/90 dark:bg-amber-500/15 border border-amber-200/75 dark:border-amber-400/25 text-label-amber-800 text-[10px] font-semibold shrink-0 whitespace-nowrap">
               {t('agents.hint_running_sessions_warn', { count: hint.runningCount })}
             </span>
           )}
@@ -952,9 +1015,9 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
               type="button"
               onClick={() => handleLaunchTerminal(agentId)}
               disabled={acting[agentId] === 'terminal'}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-panel hover:bg-amber-100/70 border border-amber-300/80 text-label-amber-900 text-[11px] font-semibold transition-colors shadow-2xs cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/10 dark:hover:bg-white/15 border border-slate-200/80 dark:border-white/10 text-label-slate-800 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
-              <Terminal className="w-3 h-3 text-label-amber-700" />
+              <Terminal className="w-3 h-3 text-label-slate-500" />
               <span>{t('agents.btn_open_new_terminal')}</span>
             </button>
           )}
@@ -969,10 +1032,10 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
             }
             title={t('common.close')}
             aria-label={t('common.close')}
-            className={`p-1 rounded-md transition-colors cursor-pointer ${
+            className={`p-1 rounded-lg transition-colors cursor-pointer ${
               isLive
                 ? 'text-label-emerald-700/70 hover:text-label-emerald-950 hover:bg-emerald-200/50'
-                : 'text-label-amber-700/70 hover:text-label-amber-950 hover:bg-amber-200/50'
+                : 'text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100/90'
             }`}
           >
             <X className="w-3.5 h-3.5" />
@@ -1013,19 +1076,13 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
             : 'bg-panel/70 border-slate-200/80 hover:border-slate-300/90 hover:bg-panel'
         }`}
       >
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => toggleInstallExpand(id)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              toggleInstallExpand(id)
-            }
-          }}
-          className="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none rounded-2xl outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/35"
-        >
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="px-4 py-3 flex items-center justify-between gap-3 rounded-2xl">
+          <button
+            type="button"
+            onClick={() => toggleInstallExpand(id)}
+            aria-expanded={expanded}
+            className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer select-none rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-violet-500/35"
+          >
             <div className="grayscale opacity-55 shrink-0 scale-90 origin-left">{icon}</div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -1035,9 +1092,9 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
                 {subtitle}
               </p>
             </div>
-          </div>
+          </button>
 
-          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center gap-1 shrink-0">
             {docsURL && (
               <HoverTip label={t('agents.btn_install_docs')} align="right">
                 <a
@@ -1587,6 +1644,18 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
 
   const handleRunProtocolCheck = async () => {
     if (protocolCheckLoading) return
+    if (gatewayPaused) {
+      const msg = t('agents.custom_prompt_blocked_paused')
+      setProtocolCheckError(msg)
+      showToast(msg, 'error')
+      return
+    }
+    if (!customPromptHasAvailableModel || verifiedReadyModelCount === 0) {
+      const msg = t('agents.custom_prompt_blocked_no_provider')
+      setProtocolCheckError(msg)
+      showToast(msg, 'info')
+      return
+    }
     await runProtocolCheck()
   }
 
@@ -1787,6 +1856,84 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
           {totalInstalledCount === 0 && (
             <div className="rounded-2xl p-5 bg-panel border border-slate-200/80 text-center text-xs text-label-slate-500">
               {t('agents.empty_installed_hint')}
+            </div>
+          )}
+
+          {verifiedReadyModelCount === 0 && !gatewayPaused && (
+            <div className="rounded-2xl border border-amber-200/80 bg-amber-50/55 dark:bg-amber-500/10 p-4 space-y-3 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-amber-100/90 dark:bg-amber-500/20 text-label-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                    <Wifi className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-label-slate-900">
+                      {activeUnverifiedProviders.length > 0
+                        ? t('setup.banner_need_verify_title')
+                        : t('agents.banner_no_channel_title')}
+                    </div>
+                    <p className="text-[11px] text-label-slate-600 mt-0.5 leading-relaxed">
+                      {activeUnverifiedProviders.length > 0
+                        ? t('setup.banner_need_verify_desc', { count: activeUnverifiedProviders.length })
+                        : t('agents.banner_no_channel_desc')}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  {activeUnverifiedProviders.length > 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={quickVerifying}
+                        onClick={() => void handleQuickVerifyInAgents()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60"
+                      >
+                        {quickVerifying ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Wifi className="w-3.5 h-3.5" />
+                        )}
+                        <span>{quickVerifying ? t('common.testing') : t('setup.action_verify_now')}</span>
+                      </button>
+                      {onNavigateTab && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab('providers', { selectedId: activeUnverifiedProviders[0].name })}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200/90 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-700 transition-colors cursor-pointer"
+                        >
+                          <span>{t('setup.action_models')}</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {onNavigateTab && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab('providers', { action: 'add' })}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{t('setup.action_channel')}</span>
+                        </button>
+                      )}
+                      {onOpenCloudImport && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCloudImport('catalog')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200/90 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-700 transition-colors cursor-pointer"
+                        >
+                          <Cloud className="w-3.5 h-3.5 text-label-slate-500" />
+                          <span>{t('providers.empty_cloud_import')}</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+              {activeUnverifiedProviders.length === 0 && (
+                <FreeProviderQuickBar campaign="agents_empty_guide" compact />
+              )}
             </div>
           )}
 
@@ -3433,7 +3580,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
                 })
               })()
             : gatewayModels.length > 0
-            ? gatewayModels
+            ? gatewayModels.filter((m) => !m.is_auto && m.id.toLowerCase() !== 'auto')
             : gatewaySelectableModels
                 .filter((m) => m !== 'auto')
                 .map((m) => ({

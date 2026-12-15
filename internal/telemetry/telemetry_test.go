@@ -1052,6 +1052,8 @@ func TestLLMSanitizersAndErrorClassification(t *testing.T) {
 		{"network dial", nil, fmt.Errorf("dial tcp 10.0.0.1:443: connection refused"), 502, ErrorCategoryNetworkError, "connection_refused", 502},
 		{"protocol json", nil, fmt.Errorf("failed to decode upstream response: invalid json"), 502, ErrorCategoryProtocolError, "protocol_error", 502},
 		{"no provider", nil, fmt.Errorf("no active provider in [] supports model [gpt-5]"), 502, ErrorCategoryNoProvider, "no_provider_available", 503},
+		{"no verified model for auto", nil, fmt.Errorf("no verified available model across active providers [groq] for auto routing; test models in Providers first"), 502, ErrorCategoryNoProvider, "no_verified_model", 503},
+		{"route unavailable", nil, fmt.Errorf("route [coding] has no available active targets"), 502, ErrorCategoryNoProvider, "route_unavailable", 503},
 		{"canceled", context.Canceled, context.Canceled, 502, ErrorCategoryCanceled, "context_canceled", 0},
 		{"unknown", nil, fmt.Errorf("unexpected failure without code"), 0, ErrorCategoryUnknown, "unknown", 0},
 	}

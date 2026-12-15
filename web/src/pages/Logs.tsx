@@ -94,12 +94,14 @@ const formatCompactCount = (value?: number | null): string => {
 const formatDurationShort = (ms?: number | null): string => {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return '—'
   if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
-  return `${Math.round(ms)}ms`
+  return `${Math.round(ms)} ms`
 }
 
-const formatDurationSpace = (ms?: number | null): string => {
-  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return '-'
-  if (ms >= 1000) return `${(ms / 1000).toFixed(1)} s`
+const formatDurationSpace = (ms?: number | null, isSessionLog = false): string => {
+  if (isSessionLog) return '—'
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—'
+  if (ms < 1) return '<1 ms'
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
   return `${Math.round(ms)} ms`
 }
 
@@ -177,7 +179,6 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
     dir: 'desc',
   })
 
-  const [configuredProviders, setConfiguredProviders] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [lastSyncAt, setLastSyncAt] = useState<number>(0)
@@ -232,17 +233,6 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
     }, 300)
     return () => window.clearTimeout(timer)
   }, [search])
-
-  useEffect(() => {
-    api
-      .getConfig()
-      .then((res) => {
-        if (res?.config?.providers) {
-          setConfiguredProviders(res.config.providers.map((p) => p.name).filter(Boolean))
-        }
-      })
-      .catch(() => {})
-  }, [])
 
   const buildFilterParams = useCallback(
     (includePaging: boolean): Record<string, string | number> => {
@@ -416,7 +406,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
   }, [syncing, lastSyncAt, nowSec, t])
 
   const providerSelectOptions = useMemo(() => {
-    const set = new Set<string>([...configuredProviders, ...(analytics?.filters?.providers || [])])
+    const set = new Set<string>(analytics?.filters?.providers || [])
     if (selectedProvider && selectedProvider !== 'all') set.add(selectedProvider)
     return [
       { value: 'all', label: t('logs.all_providers') },
@@ -429,7 +419,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
           icon: getProviderIcon(p, 'w-3.5 h-3.5 shrink-0'),
         })),
     ]
-  }, [configuredProviders, analytics, selectedProvider, t])
+  }, [analytics, selectedProvider, t])
 
   const modelSelectOptions = useMemo(() => {
     const set = new Set<string>(analytics?.filters?.models || [])
@@ -1351,10 +1341,21 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
                             </td>
 
                             <td
-                              className="py-3 px-3 font-mono font-semibold text-label-slate-900 truncate max-w-[180px]"
-                              title={log.requested_model || log.model}
+                              className="py-3 px-3 font-mono max-w-[210px]"
+                              title={
+                                log.requested_model && log.model && log.requested_model !== log.model
+                                  ? `${log.requested_model} → ${log.model}`
+                                  : log.requested_model || log.model
+                              }
                             >
-                              {log.requested_model || log.model || '-'}
+                              <div className="font-semibold text-label-slate-900 truncate">
+                                {log.requested_model || log.model || '-'}
+                              </div>
+                              {log.requested_model && log.model && log.requested_model !== log.model && (
+                                <div className="text-[10px] text-label-slate-400 truncate mt-0.5">
+                                  → {log.model}
+                                </div>
+                              )}
                             </td>
 
                             <td className="py-3 px-3 text-right font-mono text-label-slate-700 tabular-nums whitespace-nowrap">
@@ -1882,7 +1883,9 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-label-slate-400 font-medium">{t('logs.detail_duration')}</span>
-                  <span className="font-mono text-label-slate-800">{formatDurationSpace(currentSelected.duration_ms)}</span>
+                  <span className="font-mono text-label-slate-800">
+                    {formatDurationSpace(currentSelected.duration_ms, currentSelected.source === 'session_log')}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-label-slate-400 font-medium">{t('logs.col_ttft')}</span>

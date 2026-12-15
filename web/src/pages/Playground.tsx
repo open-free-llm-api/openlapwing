@@ -1,15 +1,21 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { api } from '../api'
-import { Send, Sparkles, Cpu, Search, Check, Square, Copy, X, ChevronDown } from 'lucide-react'
+import { Send, Sparkles, Cpu, Search, Check, Square, Copy, X, ChevronDown, Plus, Cloud, Wifi, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getProviderIcon } from '../components/ProviderIcons'
+import { getModelCategoryInfo } from '../components/ProviderModelSelector'
+import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
 import { copyToClipboard } from '../utils/clipboard'
+import { formatElapsedMs } from '../utils/latency'
 
 interface PlaygroundPageProps {
   initialModel?: string
   initialProvider?: string
   onInitialModelConsumed?: () => void
   refreshNonce?: number
+  onNavigateTab?: (tab: string, extra?: any) => void
+  onOpenCloudImport?: (mode: 'vault' | 'catalog') => void
+  onConfigChanged?: () => Promise<void> | void
 }
 
 interface ModelOption {
@@ -26,6 +32,9 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
   initialProvider,
   onInitialModelConsumed,
   refreshNonce,
+  onNavigateTab,
+  onOpenCloudImport,
+  onConfigChanged,
 }) => {
   const { t } = useTranslation()
   const [activeApiTab, setActiveApiTab] = useState<'chat' | 'responses' | 'models'>('chat')
@@ -58,6 +67,11 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
   const [modelSearch, setModelSearch] = useState<string>('')
   const [providerOptions, setProviderOptions] = useState<string[]>([])
   const [providerLabels, setProviderLabels] = useState<Record<string, string>>({})
+  const [activeUnverifiedProviders, setActiveUnverifiedProviders] = useState<string[]>([])
+  const [hasDisabledProviders, setHasDisabledProviders] = useState(false)
+  const [quickVerifying, setQuickVerifying] = useState(false)
+  const [verifyNotice, setVerifyNotice] = useState<string>('')
+  const [localRefreshNonce, setLocalRefreshNonce] = useState(0)
   const [catalogLoaded, setCatalogLoaded] = useState(false)
 
   useEffect(() => {
@@ -89,16 +103,41 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
         const activeList = cRes?.config?.active_providers
         const activeLowerSet = activeList ? new Set(activeList.map((n: string) => n.toLowerCase())) : null
         if (cRes?.config?.providers) {
+          const unverifiedActive: string[] = []
+          let disabledCount = 0
           cfgProviders.forEach((p: any) => {
             provMap[p.name] = true
             if (p.label) labelMap[p.name] = p.label
+            const isAct = activeLowerSet === null ? true : activeLowerSet.has(String(p.name || '').toLowerCase())
+            const hasKey = Boolean((p.api_key || '').trim() || (p.credentials_json || '').trim()) ||
+              /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])/i.test(String(p.base_url || '').trim())
+            if (isAct && hasKey) {
+              const hasVerified = (p.models || []).some((m: string) => {
+                if (!getModelCategoryInfo(m).isChat) return false
+                const st = p.model_status?.[m]
+                return Boolean(st && st.available === true && !st.disabled)
+              })
+              if (!hasVerified && (p.models || []).length > 0) {
+                unverifiedActive.push(p.name)
+              }
+            } else {
+              disabledCount++
+            }
           })
+          setActiveUnverifiedProviders(unverifiedActive)
+          setHasDisabledProviders(disabledCount > 0)
           setProviderOptions(cfgProviders.map((p: any) => p.name))
           setProviderLabels(labelMap)
         }
 
         if (mRes && Array.isArray(mRes.data)) {
-          const list: ModelOption[] = mRes.data.map((m: any) => {
+          const list: ModelOption[] = mRes.data
+            .filter((m: any) => {
+              const isAuto = Boolean(m.is_auto || m.id === 'auto')
+              const isRoute = Boolean(m.is_route || isAuto)
+              return isRoute || getModelCategoryInfo(String(m.id || '')).isChat
+            })
+            .map((m: any) => {
             const isAuto = Boolean(m.is_auto || m.id === 'auto')
             const isRoute = Boolean(m.is_route || isAuto)
             const provs = m.providers && m.providers.length > 0 ? m.providers : isAuto ? ['auto'] : [m.owned_by || 'auto']
@@ -159,20 +198,20 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
             setModel(initialModel)
             setSelectedProvider('auto')
             onConsumedRef.current?.()
-          } else if (cfgDefault && cfgDefault !== 'auto' && list.some((m) => m.id === cfgDefault)) {
+          } else if (cfgDefault && list.some((m) => m.id === cfgDefault && m.status === 'available')) {
             // Keep an explicitly navigated-to model (e.g. from the setup
             // guide): this effect re-runs after the initial props are
             // consumed, and the config default must not clobber that pick.
             setModel((prev) => (prev && list.some((m) => m.id === prev) ? prev : cfgDefault))
           } else {
             setModel((prev) => {
-              if (prev && list.some((m) => m.id === prev)) {
+              if (prev && list.some((m) => m.id === prev && m.status === 'available')) {
                 return prev
               }
               const firstAvail =
+                list.find((m) => m.isAuto && m.status === 'available') ||
                 list.find((m) => !m.isAuto && m.status === 'available') ||
-                list.find((m) => m.status === 'available') ||
-                list[0]
+                list.find((m) => m.status === 'available')
               return firstAvail ? firstAvail.id : ''
             })
           }
@@ -184,13 +223,12 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
     return () => {
       active = false
     }
-  }, [initialModel, initialProvider, refreshNonce])
+  }, [initialModel, initialProvider, refreshNonce, localRefreshNonce])
 
   const statusCounts = useMemo(() => {
-    const countable = modelsList.filter((m) => !m.isAuto)
-    const available = countable.filter((m) => m.status === 'available').length
-    const offline = countable.filter((m) => m.status === 'offline').length
-    return { available, all: countable.length, offline }
+    const available = modelsList.filter((m) => m.status === 'available').length
+    const offline = modelsList.filter((m) => m.status === 'offline').length
+    return { available, all: modelsList.length, offline }
   }, [modelsList])
 
   const statusFilteredModels = useMemo(() => {
@@ -307,19 +345,19 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
     tokens: '-',
   })
 
+  // Reset displayed provider hint only when the user changes target model/provider
+  // (never when a request transitions loading true -> false, which would clobber the resolved upstream).
   useEffect(() => {
-    if (!loading) {
-      setMetaInfo((prev) => ({
-        ...prev,
-        provider:
-          selectedProvider === 'auto'
-            ? currentProviders.length > 1
-              ? t('playground.auto_routing_with', { providers: currentProviders.join(' / ') })
-              : currentProviders[0]
-            : selectedProvider,
-      }))
-    }
-  }, [model, selectedProvider, currentProviders, loading, t])
+    setMetaInfo((prev) => ({
+      ...prev,
+      provider:
+        selectedProvider === 'auto'
+          ? currentProviders.length > 1
+            ? t('playground.auto_routing_with', { providers: currentProviders.join(' / ') })
+            : currentProviders[0]
+          : selectedProvider,
+    }))
+  }, [model, selectedProvider, currentProviders, t])
 
   const handleStop = () => {
     if (!abortControllerRef.current) return
@@ -328,17 +366,37 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
     abortControllerRef.current = null
     setLoading(false)
     const elapsed = requestStartRef.current
-      ? `${((Date.now() - requestStartRef.current) / 1000).toFixed(1)}s`
-      : '-'
+      ? formatElapsedMs(Date.now() - requestStartRef.current)
+      : '—'
     setMetaInfo((prev) => ({
       ...prev,
       latency: elapsed,
     }))
   }
 
+  const handleQuickVerify = async () => {
+    if (quickVerifying || activeUnverifiedProviders.length === 0) return
+    setQuickVerifying(true)
+    setVerifyNotice('')
+    try {
+      let okCount = 0
+      for (const provId of activeUnverifiedProviders.slice(0, 3)) {
+        const res = await api.testProvider(provId).catch(() => null)
+        if (res?.status === 'healthy' && !res.error) okCount++
+      }
+      setLocalRefreshNonce((n) => n + 1)
+      await onConfigChanged?.()
+      if (okCount === 0) {
+        setVerifyNotice(t('setup.toast_verify_none_ok'))
+      }
+    } finally {
+      setQuickVerifying(false)
+    }
+  }
+
   const handleSend = async () => {
     if (loading) return
-    if (activeApiTab !== 'models' && !prompt.trim()) return
+    if (activeApiTab !== 'models' && (statusCounts.available === 0 || !prompt.trim())) return
 
     setLoading(true)
     setOutput('')
@@ -353,7 +411,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
       })
       try {
         const res = await api.getModels(false)
-        const dur = ((Date.now() - startTime) / 1000).toFixed(2) + 's'
+        const dur = formatElapsedMs(Date.now() - startTime)
         setOutput(JSON.stringify(res, null, 2))
         setMetaInfo({
           provider: 'gateway (/v1/models)',
@@ -361,7 +419,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
           tokens: `${res?.data?.length || 0} ${t('playground.models_unit')}`,
         })
       } catch (err: any) {
-        const dur = ((Date.now() - startTime) / 1000).toFixed(2) + 's'
+        const dur = formatElapsedMs(Date.now() - startTime)
         setOutput(t('playground.err_request', { msg: err.message || t('playground.err_fetch_models') }))
         setMetaInfo({
           provider: 'gateway (/v1/models)',
@@ -418,14 +476,18 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
       })
 
       const upstreamHdr = res.headers.get('X-Gateway-Upstream') || res.headers.get('X-Provider')
+      const resolvedModelHdr = res.headers.get('X-Gateway-Model') || ''
       if (upstreamHdr) {
-        effectiveProvider = upstreamHdr
+        effectiveProvider =
+          resolvedModelHdr && resolvedModelHdr !== (model || 'auto')
+            ? `${upstreamHdr} / ${resolvedModelHdr}`
+            : upstreamHdr
       }
 
       if (!res.ok) {
         const text = await res.text()
         setOutput(`${t('playground.err_upstream_http', { status: res.status })}\n${text}`)
-        const dur = ((Date.now() - startTime) / 1000).toFixed(1) + 's'
+        const dur = formatElapsedMs(Date.now() - startTime)
         setMetaInfo({
           provider: effectiveProvider,
           latency: dur,
@@ -520,7 +582,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
           }
         }
 
-        const dur = ((Date.now() - startTime) / 1000).toFixed(1) + 's'
+        const dur = formatElapsedMs(Date.now() - startTime)
         setMetaInfo({
           provider: effectiveProvider,
           latency: dur,
@@ -556,7 +618,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
         }
         setOutput(resultText)
 
-        const dur = ((Date.now() - startTime) / 1000).toFixed(1) + 's'
+        const dur = formatElapsedMs(Date.now() - startTime)
         const totalTok = data.usage?.total_tokens || Math.ceil((prompt.length + resultText.length) / 3)
         setMetaInfo({
           provider: effectiveProvider,
@@ -568,7 +630,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
       if (err.name === 'AbortError' && userAbortedRef.current) {
         return
       }
-      const dur = ((Date.now() - startTime) / 1000).toFixed(1) + 's'
+      const dur = formatElapsedMs(Date.now() - startTime)
       if (err.name === 'AbortError') {
         setOutput(t('playground.err_timeout'))
       } else {
@@ -736,7 +798,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
                 const overflowCount = activeProviderList.filter((p) => !inlineProviders.includes(p)).length
                 const q = providerPickerQuery.trim().toLowerCase()
                 const matchedProviders = activeProviderList.filter((p) => !q || matchesProviderQuery(p, q))
-                const allCountableCount = statusFilteredModels.filter((m) => !m.isAuto).length
+                const allCountableCount = statusFilteredModels.length
                 return (
                   <div ref={providerPickerRef} className="relative mb-2">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1113,6 +1175,98 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
             activeApiTab === 'models' ? 'lg:col-span-12' : 'lg:col-span-7'
           } bg-panel rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col justify-between space-y-4`}
         >
+          {catalogLoaded && activeApiTab !== 'models' && statusCounts.available === 0 ? (
+            <div className="my-auto py-8 px-4 text-center">
+              <div className="max-w-lg mx-auto space-y-4">
+                <div className="w-11 h-11 rounded-2xl bg-violet-50/90 dark:bg-violet-500/15 border border-violet-200/75 dark:border-violet-400/25 flex items-center justify-center mx-auto">
+                  {activeUnverifiedProviders.length > 0 ? (
+                    <Wifi className="w-5 h-5 text-label-violet-600" />
+                  ) : (
+                    <Sparkles className="w-5 h-5 text-label-violet-600" />
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className="text-sm font-semibold text-label-slate-900">
+                    {activeUnverifiedProviders.length > 0
+                      ? t('playground.empty_need_verify_title')
+                      : t('playground.empty_no_ready_title')}
+                  </h3>
+                  <p className="text-xs text-label-slate-500 leading-relaxed">
+                    {activeUnverifiedProviders.length > 0
+                      ? t('playground.empty_need_verify_desc', { count: activeUnverifiedProviders.length })
+                      : t('playground.empty_no_ready_desc')}
+                  </p>
+                  {verifyNotice && (
+                    <p className="text-xs text-label-amber-700 font-medium pt-1">{verifyNotice}</p>
+                  )}
+                </div>
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  {activeUnverifiedProviders.length > 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={quickVerifying}
+                        onClick={() => void handleQuickVerify()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60"
+                      >
+                        {quickVerifying ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Wifi className="w-3.5 h-3.5" />
+                        )}
+                        <span>{quickVerifying ? t('common.testing') : t('setup.action_verify_now')}</span>
+                      </button>
+                      {onNavigateTab && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab('providers', { selectedId: activeUnverifiedProviders[0] })}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200/90 bg-panel hover:bg-slate-50 text-label-slate-700 text-xs font-medium transition-all cursor-pointer shadow-2xs"
+                        >
+                          <span>{t('setup.action_models')}</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {onNavigateTab && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab('providers', { action: 'add' })}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{t('providers.add_upstream')}</span>
+                        </button>
+                      )}
+                      {onOpenCloudImport && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCloudImport('catalog')}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200/90 bg-panel hover:bg-slate-50 text-label-slate-700 text-xs font-medium transition-all cursor-pointer shadow-2xs"
+                        >
+                          <Cloud className="w-3.5 h-3.5 text-label-slate-500" />
+                          <span>{t('providers.empty_cloud_import')}</span>
+                        </button>
+                      )}
+                      {hasDisabledProviders && onNavigateTab && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab('providers')}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200/90 bg-panel hover:bg-slate-50 text-label-slate-700 text-xs font-medium transition-all cursor-pointer shadow-2xs"
+                        >
+                          <span>{t('setup.action_existing_channels')}</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+                {activeUnverifiedProviders.length === 0 && (
+                  <FreeProviderQuickBar campaign="playground_empty_guide" compact className="text-left" />
+                )}
+              </div>
+            </div>
+          ) : (
+          <>
           <div>
             <div className="flex items-center justify-between gap-2.5 pb-3">
               {activeApiTab !== 'models' ? (
@@ -1142,6 +1296,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
                   </button>
                 ) : (
                   <button
+                    data-tour="playground-hint"
                     type="button"
                     onClick={handleSend}
                     disabled={loading}
@@ -1162,7 +1317,6 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
             ) : (
               <div className="mb-4">
                 <textarea
-                  data-tour="playground-hint"
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   onKeyDown={(e) => {
@@ -1247,6 +1401,8 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
               </div>
             </div>
           </div>
+          </>
+          )}
         </div>
       </div>
     </div>

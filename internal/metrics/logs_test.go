@@ -325,10 +325,10 @@ func TestRecordWithOptionsTTFTStatusCodeAndAnalytics(t *testing.T) {
 		StatusCode:       200,
 	})
 
-	// 2. Non-streaming request (ttft_ms = 0 -> output_tps = 0)
+	// 2. Non-streaming request via virtual route (ttft_ms = 0 -> output_tps = 0)
 	mgr.RecordWithOptions(RecordOptions{
 		Client:           "Claude Code",
-		RequestedModel:   "claude-sonnet-4",
+		RequestedModel:   "auto",
 		Provider:         "prov-b",
 		Model:            "claude-sonnet-4",
 		PromptTokens:     500,
@@ -397,6 +397,19 @@ func TestRecordWithOptionsTTFTStatusCodeAndAnalytics(t *testing.T) {
 	}
 	if len(an.Filters.StatusCodes) != 2 {
 		t.Fatalf("expected 2 distinct status codes [200, 429], got %v", an.Filters.StatusCodes)
+	}
+	hasAutoFilter := false
+	hasClaudeFilter := false
+	for _, fm := range an.Filters.Models {
+		if fm == "auto" {
+			hasAutoFilter = true
+		}
+		if fm == "claude-sonnet-4" {
+			hasClaudeFilter = true
+		}
+	}
+	if !hasAutoFilter || !hasClaudeFilter {
+		t.Fatalf("expected Filters.Models to include both requested virtual route (auto) and resolved model (claude-sonnet-4), got %v", an.Filters.Models)
 	}
 
 	// Verify 24h and 7d series bucket counts

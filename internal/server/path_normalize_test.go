@@ -42,7 +42,15 @@ func TestDoubledV1AndTrailingSlashRouting(t *testing.T) {
 		Port:            "8399",
 		ActiveProviders: []string{"mock"},
 		Providers: []config.ProviderConfig{
-			{Name: "mock", Type: "openai_chat", Models: []string{"gpt-4o"}},
+			{
+				Name:   "mock",
+				Type:   "openai_chat",
+				APIKey: "sk-mock",
+				Models: []string{"gpt-4o"},
+				ModelStatus: map[string]config.ModelHealth{
+					"gpt-4o": {Available: true},
+				},
+			},
 		},
 	}
 	adps := adapter.NewRegistry()

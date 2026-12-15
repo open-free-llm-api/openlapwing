@@ -509,6 +509,7 @@ type pooledChoice struct {
 	Provider         config.ProviderConfig
 	Model            string
 	Cooldown         time.Duration
+	LatencyMs        int64
 	Score            float64
 	WebSearchCapable bool
 	ToolBenched      bool
@@ -563,6 +564,49 @@ func CountVerifiedAutoPool(cfg *config.Config) (providers int, models int) {
 
 func (r *Router) rankPoolChoices(cfg *config.Config, activeNames []string, providerByName map[string]config.ProviderConfig, defaultTarget string) []pooledChoice {
 	return r.rankPoolChoicesForOptions(cfg, activeNames, providerByName, defaultTarget, routeOptions{})
+}
+
+// rankAllPoolChoices returns every verified chat-capable (provider, model) pair across
+// active credentialed providers, ranked in live auto-pool priority order.
+func (r *Router) rankAllPoolChoices(cfg *config.Config, activeNames []string, providerByName map[string]config.ProviderConfig, defaultTarget string) []pooledChoice {
+	now := time.Now()
+	var choices []pooledChoice
+	defProv, defModel := splitExplicitProviderModel(cfg, defaultTarget)
+	if strings.EqualFold(defModel, "auto") {
+		defModel = ""
+	}
+	opts := routeOptions{}
+
+	for _, name := range activeNames {
+		p, ok := providerByName[name]
+		if !ok || providerMissingRequiredCredentials(p) {
+			continue
+		}
+		for _, m := range p.Models {
+			trimmed := strings.TrimSpace(m)
+			if trimmed == "" || !isChatCapableModelName(trimmed) || !isModelVerifiedAvailableOnProvider(p, m, trimmed) {
+				continue
+			}
+			cd := r.pool.cooldownRemaining(p.Name, trimmed, now)
+			lat := r.estimateProviderLatency(p, trimmed)
+			isDef := defModel != "" && strings.EqualFold(trimmed, defModel) && (defProv == "" || p.Name == defProv)
+			sc := r.pool.scoreMember(p, trimmed, lat, isDef)
+			choices = append(choices, pooledChoice{
+				Provider:         p,
+				Model:            trimmed,
+				Cooldown:         cd,
+				LatencyMs:        lat,
+				Score:            sc,
+				WebSearchCapable: false,
+				ToolBenched:      false,
+			})
+		}
+	}
+
+	sort.SliceStable(choices, func(i, j int) bool {
+		return poolChoiceBetter(choices[i], choices[j], opts)
+	})
+	return choices
 }
 
 func (r *Router) rankPoolChoicesForOptions(cfg *config.Config, activeNames []string, providerByName map[string]config.ProviderConfig, defaultTarget string, opts routeOptions) []pooledChoice {
