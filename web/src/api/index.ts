@@ -245,6 +245,11 @@ export interface RouteTargetStatus {
   latency_ms?: number
 }
 
+export interface FrozenProviderStatus {
+  provider: string
+  remaining_ms: number
+}
+
 export interface RouteStatusItem {
   id: string
   description?: string
@@ -834,7 +839,13 @@ export const api = {
 
   // 03 Models & Routes
   getModels: (all = false) => request<{ data: ModelItem[] }>(`/api/models${all ? '?all=true' : ''}`),
-  getRoutes: () => request<{ routes: RouteStatusItem[] }>('/api/routes'),
+  getRoutes: () =>
+    request<{ routes: RouteStatusItem[]; frozen_providers?: FrozenProviderStatus[] }>('/api/routes'),
+  unfreezeProvider: (provider: string) =>
+    request<{ status: string; was_frozen: boolean; frozen_providers?: FrozenProviderStatus[] }>(
+      '/api/providers/unfreeze',
+      { method: 'POST', body: JSON.stringify({ provider }) }
+    ),
   createRoute: (route: RouteConfig) =>
     request<{ status: string; routes: RouteStatusItem[] }>('/api/routes', {
       method: 'POST',

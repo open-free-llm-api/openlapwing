@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -290,6 +291,19 @@ func setContentTypeByPath(w http.ResponseWriter, path string) {
 	}
 }
 
+// setRetryAfterHeader emits Retry-After when the router fast-failed because
+// every candidate provider is frozen after repeated 429s.
+func setRetryAfterHeader(w http.ResponseWriter, err error) {
+	var ra interface{ RetryAfterDuration() time.Duration }
+	if errors.As(err, &ra) {
+		secs := int(ra.RetryAfterDuration().Round(time.Second).Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+	}
+}
+
 func writeJSONError(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -367,6 +381,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/agents/test", s.handleAPIAgentTest)
 	mux.HandleFunc("/api/agents/launch-terminal", s.handleAPIAgentLaunchTerminal)
 	mux.HandleFunc("/api/providers/test", s.handleAPIProviderTest)
+	mux.HandleFunc("/api/providers/unfreeze", s.handleAPIProviderUnfreeze)
 	mux.HandleFunc("/api/providers/secret", s.handleAPIProviderSecret)
 	mux.HandleFunc("/api/providers/gcp-local-adc", s.handleAPIGCPLocalADC)
 	mux.HandleFunc("/api/providers/fetch-models", s.handleAPIFetchModels)
@@ -853,6 +868,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	res, err := s.executeLLMWithTelemetry(r.Context(), telemetry.ProtocolOpenAIResponses, codexReq)
 	if err != nil {
 		log.Printf("[Responses] request error: %v", err)
+		setRetryAfterHeader(w, err)
 		statusCode, errType, errCode := classifyUpstreamError(err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
@@ -1036,6 +1052,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.executeLLMWithTelemetry(r.Context(), telemetry.ProtocolOpenAIChat, codexReq)
 	if err != nil {
+		setRetryAfterHeader(w, err)
 		statusCode, errType, errCode := classifyUpstreamError(err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
@@ -4215,6 +4232,7 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, r *http.Request, c
 
 	if err != nil {
 		log.Printf("[Responses] stream error: %v", err)
+		setRetryAfterHeader(w, err)
 		statusCode, errType, errCode := classifyUpstreamError(err)
 		streamMu.Lock()
 		alreadyStarted := sseStarted
@@ -4493,6 +4511,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, codexR
 
 	if err != nil {
 		log.Printf("[Chat] stream error: %v", err)
+		setRetryAfterHeader(w, err)
 		statusCode, errType, errCode := classifyUpstreamError(err)
 		streamMu.Lock()
 		alreadyStarted := sseStarted

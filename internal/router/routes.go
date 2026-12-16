@@ -15,6 +15,7 @@ type AutoPoolCandidate struct {
 	Model      string `json:"model"`
 	CooldownMs int64  `json:"cooldown_ms,omitempty"`
 	LatencyMs  int64  `json:"latency_ms,omitempty"`
+	Frozen     bool   `json:"frozen,omitempty"`
 }
 
 // PreviewAutoPool returns the full live ranked (provider, model) list that the
@@ -44,6 +45,7 @@ func (r *Router) PreviewAutoPool() []AutoPoolCandidate {
 			Model:      pc.Model,
 			CooldownMs: pc.Cooldown.Milliseconds(),
 			LatencyMs:  pc.LatencyMs,
+			Frozen:     pc.Frozen,
 		})
 	}
 	return out

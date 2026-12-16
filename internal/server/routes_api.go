@@ -333,7 +333,8 @@ func (s *Server) handleAPIRoutes(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		cfg := s.GetConfig()
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"routes": s.currentRoutesStatus(cfg),
+			"routes":           s.currentRoutesStatus(cfg),
+			"frozen_providers": s.frozenProviders(),
 		})
 		return
 
@@ -505,4 +506,41 @@ func (s *Server) handleAPIRoutes(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSONError(w, http.StatusMethodNotAllowed, "Method not allowed")
 	}
+}
+
+func (s *Server) frozenProviders() []router.FrozenProviderStatus {
+	if s.router == nil {
+		return nil
+	}
+	return s.router.FrozenProviders()
+}
+
+// handleAPIProviderUnfreeze manually lifts a provider's rate-limit freeze
+// (repeated 429s). Localhost only, like other admin endpoints.
+func (s *Server) handleAPIProviderUnfreeze(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !isLocalRequest(r) {
+		writeJSONError(w, http.StatusForbidden, "local requests only")
+		return
+	}
+	var body struct {
+		Provider string `json:"provider"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil || strings.TrimSpace(body.Provider) == "" {
+		writeJSONError(w, http.StatusBadRequest, "provider is required")
+		return
+	}
+	wasFrozen := false
+	if s.router != nil {
+		wasFrozen = s.router.UnfreezeProvider(strings.TrimSpace(body.Provider))
+	}
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":           "ok",
+		"was_frozen":       wasFrozen,
+		"frozen_providers": s.frozenProviders(),
+	})
 }

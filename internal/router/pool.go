@@ -18,6 +18,14 @@ const (
 	toolRejectionLimit  = 3
 	toolRejectionWindow = 1 * time.Hour
 	toolBenchDuration   = 2 * time.Hour
+
+	// Rate-limit freeze: a provider that returns 429 this many times within
+	// the window is frozen (skipped by fallback/auto) for the freeze
+	// duration, or until manually unfrozen. Prevents a quota-exhausted key
+	// from being hammered by client retries for hours.
+	rateLimitFreezeLimit    = 3
+	rateLimitFreezeWindow   = 1 * time.Hour
+	rateLimitFreezeDuration = 1 * time.Hour
 )
 
 type cooldownEntry struct {
@@ -40,6 +48,8 @@ type poolState struct {
 	dailyCounts      map[string]dailyBucket
 	toolRejections   map[string][]time.Time
 	toolBenchedUntil map[string]time.Time
+	rateLimit429s    map[string][]time.Time
+	frozenUntil      map[string]time.Time
 }
 
 type dailyBucket struct {
@@ -56,6 +66,8 @@ func newPoolState() *poolState {
 		dailyCounts:      make(map[string]dailyBucket),
 		toolRejections:   make(map[string][]time.Time),
 		toolBenchedUntil: make(map[string]time.Time),
+		rateLimit429s:    make(map[string][]time.Time),
+		frozenUntil:      make(map[string]time.Time),
 	}
 }
 
@@ -170,6 +182,11 @@ func (ps *poolState) markSuccessAt(providerName, modelName string, now time.Time
 	ps.mu.Lock()
 	delete(ps.cooldowns, mKey)
 	delete(ps.cooldowns, pKey)
+	// Any success on the provider proves quota is flowing again: reset the
+	// 429 freeze counter and lift an active freeze.
+	provKey := strings.ToLower(strings.TrimSpace(providerName))
+	delete(ps.rateLimit429s, provKey)
+	delete(ps.frozenUntil, provKey)
 	b := decayBucket(ps.reliability[mKey], now)
 	b.Successes += 1.0
 	ps.reliability[mKey] = b
@@ -301,6 +318,95 @@ func (ps *poolState) isToolBenched(providerName, modelName string, now time.Time
 	return true
 }
 
+// noteRateLimit429 records one client-request-level 429 for a provider and
+// freezes the provider once the limit is reached within the window. Callers
+// must dedupe fallback fan-out within a single client request so one request
+// counts at most once per provider. Returns true when this call froze it.
+func (ps *poolState) noteRateLimit429(providerName string) bool {
+	return ps.noteRateLimit429At(providerName, time.Now())
+}
+
+func (ps *poolState) noteRateLimit429At(providerName string, now time.Time) bool {
+	if ps == nil || strings.TrimSpace(providerName) == "" {
+		return false
+	}
+	key := strings.ToLower(strings.TrimSpace(providerName))
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if until, ok := ps.frozenUntil[key]; ok && until.After(now) {
+		return false
+	}
+	recent := pruneOlderThan(ps.rateLimit429s[key], now.Add(-rateLimitFreezeWindow))
+	recent = append(recent, now)
+	if len(recent) >= rateLimitFreezeLimit {
+		ps.frozenUntil[key] = now.Add(rateLimitFreezeDuration)
+		delete(ps.rateLimit429s, key)
+		return true
+	}
+	ps.rateLimit429s[key] = recent
+	return false
+}
+
+// frozenRemaining returns how long the provider stays frozen (0 = not
+// frozen). Expired freezes auto-unfreeze here.
+func (ps *poolState) frozenRemaining(providerName string, now time.Time) time.Duration {
+	if ps == nil || strings.TrimSpace(providerName) == "" {
+		return 0
+	}
+	key := strings.ToLower(strings.TrimSpace(providerName))
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	until, ok := ps.frozenUntil[key]
+	if !ok {
+		return 0
+	}
+	if !until.After(now) {
+		delete(ps.frozenUntil, key)
+		return 0
+	}
+	return until.Sub(now)
+}
+
+// unfreezeProvider manually lifts a freeze and resets the 429 counter.
+// Returns true when the provider was frozen.
+func (ps *poolState) unfreezeProvider(providerName string) bool {
+	if ps == nil || strings.TrimSpace(providerName) == "" {
+		return false
+	}
+	key := strings.ToLower(strings.TrimSpace(providerName))
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	_, wasFrozen := ps.frozenUntil[key]
+	delete(ps.frozenUntil, key)
+	delete(ps.rateLimit429s, key)
+	return wasFrozen
+}
+
+type frozenProviderInfo struct {
+	Name      string
+	Remaining time.Duration
+}
+
+// frozenProviders lists currently frozen providers with remaining time.
+// Names are the lowercased pool keys; callers map back to display names.
+func (ps *poolState) frozenProviders(now time.Time) []frozenProviderInfo {
+	if ps == nil {
+		return nil
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	var out []frozenProviderInfo
+	for key, until := range ps.frozenUntil {
+		if !until.After(now) {
+			delete(ps.frozenUntil, key)
+			continue
+		}
+		out = append(out, frozenProviderInfo{Name: key, Remaining: until.Sub(now)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
 func isToolRejectionError(err error, hasTools bool) bool {
 	if !hasTools || err == nil {
 		return false
@@ -412,6 +518,16 @@ func (ps *poolState) cooldownRemaining(providerName, modelName string, now time.
 			maxRem = rem
 		}
 	}
+	// A frozen provider reports its freeze remainder as cooldown so affinity,
+	// route health splits, and pool preview all treat it as unavailable.
+	provKey := strings.ToLower(strings.TrimSpace(providerName))
+	if until, ok := ps.frozenUntil[provKey]; ok {
+		if !until.After(now) {
+			delete(ps.frozenUntil, provKey)
+		} else if rem := until.Sub(now); rem > maxRem {
+			maxRem = rem
+		}
+	}
 	return maxRem
 }
 
@@ -513,6 +629,7 @@ type pooledChoice struct {
 	Score            float64
 	WebSearchCapable bool
 	ToolBenched      bool
+	Frozen           bool
 }
 
 func poolChoiceBetter(a, b pooledChoice, opts routeOptions) bool {
@@ -599,6 +716,7 @@ func (r *Router) rankAllPoolChoices(cfg *config.Config, activeNames []string, pr
 				Score:            sc,
 				WebSearchCapable: false,
 				ToolBenched:      false,
+				Frozen:           r.pool.frozenRemaining(p.Name, now) > 0,
 			})
 		}
 	}
@@ -620,6 +738,11 @@ func (r *Router) rankPoolChoicesForOptions(cfg *config.Config, activeNames []str
 	for _, name := range activeNames {
 		p, ok := providerByName[name]
 		if !ok || providerMissingRequiredCredentials(p) {
+			continue
+		}
+		// Frozen providers are skipped entirely by the auto pool, not merely
+		// deprioritized, so a quota-exhausted key stops receiving traffic.
+		if r.pool.frozenRemaining(p.Name, now) > 0 {
 			continue
 		}
 		var candModels []string
@@ -700,12 +823,25 @@ func (r *Router) deprioritizeCooledDown(cands []config.ProviderConfig, targetMod
 		return cands
 	}
 	now := time.Now()
+	// Frozen providers are dropped when any non-frozen candidate exists; when
+	// all are frozen they stay so execution can fast-fail with Retry-After
+	// instead of hitting upstream.
+	anyUnfrozen := false
+	for _, c := range cands {
+		if r.pool.frozenRemaining(c.Name, now) == 0 {
+			anyUnfrozen = true
+			break
+		}
+	}
 	var healthy []config.ProviderConfig
 	var cooled []struct {
 		p  config.ProviderConfig
 		cd time.Duration
 	}
 	for _, c := range cands {
+		if anyUnfrozen && r.pool.frozenRemaining(c.Name, now) > 0 {
+			continue
+		}
 		if cd := r.pool.cooldownRemaining(c.Name, targetModel, now); cd > 0 {
 			cooled = append(cooled, struct {
 				p  config.ProviderConfig
@@ -716,7 +852,10 @@ func (r *Router) deprioritizeCooledDown(cands []config.ProviderConfig, targetMod
 		}
 	}
 	if len(cooled) == 0 {
-		return cands
+		if len(healthy) == len(cands) {
+			return cands
+		}
+		return healthy
 	}
 	sort.SliceStable(cooled, func(i, j int) bool {
 		return cooled[i].cd < cooled[j].cd

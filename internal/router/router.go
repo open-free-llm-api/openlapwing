@@ -670,6 +670,111 @@ func isQuotaExhausted(err error) bool {
 		strings.Contains(lower, "quota")
 }
 
+// RateLimitFrozenError is returned locally, without hitting upstream, when
+// every candidate provider is frozen after repeated 429s. RetryAfter tells
+// the client how long to back off.
+type RateLimitFrozenError struct {
+	Providers  []string
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitFrozenError) Error() string {
+	secs := int(e.RetryAfter.Round(time.Second).Seconds())
+	if secs < 1 {
+		secs = 1
+	}
+	return fmt.Sprintf("HTTP 429: rate limit freeze active for provider(s) %s; retry after %ds", strings.Join(e.Providers, ", "), secs)
+}
+
+// RetryAfterDuration lets the HTTP layer emit a Retry-After header.
+func (e *RateLimitFrozenError) RetryAfterDuration() time.Duration { return e.RetryAfter }
+
+// markExecFailure records an upstream failure and counts 429s toward the
+// provider freeze, at most once per provider per client request (counted429
+// is request-scoped) so in-request fallback fan-out cannot freeze a provider
+// by itself.
+func (r *Router) markExecFailure(providerName, modelName string, err error, wantTools bool, counted429 map[string]bool) {
+	if isToolRejectionError(err, wantTools) {
+		r.pool.noteToolRejection(providerName, modelName)
+		return
+	}
+	r.pool.markFailure(providerName, modelName, err)
+	if isQuotaExhausted(err) {
+		key := strings.ToLower(strings.TrimSpace(providerName))
+		if counted429 != nil && !counted429[key] {
+			counted429[key] = true
+			if r.pool.noteRateLimit429(providerName) {
+				log.Printf("[Router] provider=%s frozen after repeated 429s; skipping until unfreeze or %s", providerName, rateLimitFreezeDuration)
+			}
+		}
+	}
+}
+
+// filterFrozenCandidates drops frozen providers from an execution candidate
+// list. Explicit target-provider requests and diagnostic probes bypass the
+// freeze (the user pinned that channel). When everything is frozen it
+// returns a RateLimitFrozenError for local fast-fail.
+func (r *Router) filterFrozenCandidates(cands []resolvedCandidate, req model.CodexRequest) ([]resolvedCandidate, error) {
+	if r.pool == nil || len(cands) == 0 || req.TargetProvider != "" || isExplicitDiagnosticProbeClient(req.Client) {
+		return cands, nil
+	}
+	now := time.Now()
+	out := make([]resolvedCandidate, 0, len(cands))
+	var frozenNames []string
+	var minRem time.Duration
+	for _, c := range cands {
+		if rem := r.pool.frozenRemaining(c.Provider.Name, now); rem > 0 {
+			frozenNames = append(frozenNames, c.Provider.Name)
+			if minRem == 0 || rem < minRem {
+				minRem = rem
+			}
+			continue
+		}
+		out = append(out, c)
+	}
+	if len(out) == 0 {
+		return nil, &RateLimitFrozenError{Providers: frozenNames, RetryAfter: minRem}
+	}
+	return out, nil
+}
+
+// FrozenProviderStatus is the API view of one frozen provider.
+type FrozenProviderStatus struct {
+	Provider    string `json:"provider"`
+	RemainingMs int64  `json:"remaining_ms"`
+}
+
+// FrozenProviders lists providers currently frozen by repeated 429s.
+func (r *Router) FrozenProviders() []FrozenProviderStatus {
+	if r == nil || r.pool == nil {
+		return nil
+	}
+	cfg := r.getConfig()
+	display := make(map[string]string)
+	if cfg != nil {
+		for _, p := range cfg.Providers {
+			display[strings.ToLower(strings.TrimSpace(p.Name))] = p.Name
+		}
+	}
+	var out []FrozenProviderStatus
+	for _, fp := range r.pool.frozenProviders(time.Now()) {
+		name := fp.Name
+		if d, ok := display[fp.Name]; ok {
+			name = d
+		}
+		out = append(out, FrozenProviderStatus{Provider: name, RemainingMs: fp.Remaining.Milliseconds()})
+	}
+	return out
+}
+
+// UnfreezeProvider manually lifts a provider's rate-limit freeze.
+func (r *Router) UnfreezeProvider(providerName string) bool {
+	if r == nil || r.pool == nil {
+		return false
+	}
+	return r.pool.unfreezeProvider(providerName)
+}
+
 func isNonRetryableClientError(err error) bool {
 	if err == nil {
 		return false
@@ -854,7 +959,7 @@ func (r *Router) getFallbackCandidates(cfg *config.Config, tried map[string]bool
 		}
 		for _, p := range cfg.Providers {
 			if p.Name == provName {
-				if providerMissingRequiredCredentials(p) {
+				if providerMissingRequiredCredentials(p) || r.pool.frozenRemaining(p.Name, time.Now()) > 0 {
 					break
 				}
 				if verifiedOnly {
@@ -1101,6 +1206,31 @@ func (t *finalRecordTracker) recordFinal(attempts []model.AttemptRecord) {
 
 func (t *finalRecordTracker) clear() { t.pending = nil }
 
+// frozenErrorIfQuotaFrozen converts a final quota failure into a
+// RateLimitFrozenError when a tried provider is now frozen, so the client
+// receives Retry-After instead of retrying immediately.
+func (r *Router) frozenErrorIfQuotaFrozen(lastErr error, tried map[string]bool) error {
+	if lastErr == nil || !isQuotaExhausted(lastErr) || r.pool == nil {
+		return nil
+	}
+	now := time.Now()
+	var names []string
+	var minRem time.Duration
+	for name := range tried {
+		if rem := r.pool.frozenRemaining(name, now); rem > 0 {
+			names = append(names, name)
+			if minRem == 0 || rem < minRem {
+				minRem = rem
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return &RateLimitFrozenError{Providers: names, RetryAfter: minRem}
+}
+
 func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req model.CodexRequest) (*model.ModelResult, error) {
 	cfg := r.getConfig()
 	originalRequestedModel := targetModel
@@ -1158,7 +1288,13 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 		}
 	}
 
+	candidates, err = r.filterFrozenCandidates(candidates, req)
+	if err != nil {
+		return nil, err
+	}
+
 	redactSecrets := collectRedactSecrets(cfg)
+	counted429 := make(map[string]bool)
 	tried := make(map[string]bool)
 	var attempts []model.AttemptRecord
 	var lastErr error
@@ -1202,11 +1338,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 		dur := time.Since(startTime)
 		execErr = trace.Redact(execErr, redactSecrets...)
 		if execErr != nil {
-			if isToolRejectionError(execErr, opts.wantTools) {
-				r.pool.noteToolRejection(cand.Name, actualModel)
-			} else {
-				r.pool.markFailure(cand.Name, actualModel, execErr)
-			}
+			r.markExecFailure(cand.Name, actualModel, execErr, opts.wantTools, counted429)
 		}
 		fields := map[string]interface{}{"attempt": attempt + 1, "provider": cand.Name, "model": actualModel, "duration_ms": dur.Milliseconds(), "success": execErr == nil}
 		if execErr != nil {
@@ -1289,13 +1421,14 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 
 		if !fromRoute && isQuotaExhausted(execErr) && cfg.IsAutoFallbackEnabled() && ctx.Err() == nil {
 			verifiedOnly := strings.EqualFold(originalRequestedModel, "auto")
-			if altModel := r.getInProviderFallbackModel(cand, actualModel, verifiedOnly); altModel != "" {
+			if altModel := r.getInProviderFallbackModel(cand, actualModel, verifiedOnly); altModel != "" && r.pool.frozenRemaining(cand.Name, time.Now()) == 0 {
 				log.Printf("[Router] rate limited (429) on provider=%s model=%s, retrying with model=%s", cand.Name, actualModel, altModel)
 				startTime2 := time.Now()
 				res2, execErr2 := adp.Execute(ctx, r.client, cand, altModel, req)
 				dur2 := time.Since(startTime2)
 				execErr2 = trace.Redact(execErr2, redactSecrets...)
 				if execErr2 == nil {
+					r.pool.markSuccess(cand.Name, altModel)
 					applyToolCallRescue(res2, req.Tools)
 					attempts = appendAttempt(attempts, cand.Name, altModel, "ok", http.StatusOK, dur2, nil)
 					res2.ProviderUsed = cand.Name
@@ -1321,11 +1454,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 					}
 					return res2, nil
 				}
-				if isToolRejectionError(execErr2, opts.wantTools) {
-					r.pool.noteToolRejection(cand.Name, altModel)
-				} else {
-					r.pool.markFailure(cand.Name, altModel, execErr2)
-				}
+				r.markExecFailure(cand.Name, altModel, execErr2, opts.wantTools, counted429)
 				statusCode2 := metrics.ExtractHTTPStatusCode(execErr2)
 				attempts = appendAttempt(attempts, cand.Name, altModel, classifyAttemptOutcome(execErr2), statusCode2, dur2, execErr2)
 				tracker.noteFailure(metrics.RecordOptions{
@@ -1415,11 +1544,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 				}
 				return res, nil
 			}
-			if isToolRejectionError(execErr, opts.wantTools) {
-				r.pool.noteToolRejection(cand.Name, fallbackModel)
-			} else {
-				r.pool.markFailure(cand.Name, fallbackModel, execErr)
-			}
+			r.markExecFailure(cand.Name, fallbackModel, execErr, opts.wantTools, counted429)
 			statusCode := metrics.ExtractHTTPStatusCode(execErr)
 			attempts = appendAttempt(attempts, cand.Name, fallbackModel, classifyAttemptOutcome(execErr), statusCode, dur, execErr)
 			tracker.noteFailure(metrics.RecordOptions{
@@ -1441,6 +1566,9 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 	}
 
 	tracker.recordFinal(attempts)
+	if ferr := r.frozenErrorIfQuotaFrozen(lastErr, tried); ferr != nil {
+		return nil, ferr
+	}
 	return nil, fmt.Errorf("all candidate providers failed: %v", lastErr)
 }
 
@@ -1501,7 +1629,13 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 		}
 	}
 
+	candidates, err = r.filterFrozenCandidates(candidates, req)
+	if err != nil {
+		return nil, err
+	}
+
 	redactSecrets := collectRedactSecrets(cfg)
+	counted429 := make(map[string]bool)
 	tried := make(map[string]bool)
 	var attempts []model.AttemptRecord
 	var lastErr error
@@ -1580,11 +1714,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 		dur := time.Since(startTime)
 		execErr = trace.Redact(execErr, redactSecrets...)
 		if execErr != nil {
-			if isToolRejectionError(execErr, opts.wantTools) {
-				r.pool.noteToolRejection(cand.Name, actualModel)
-			} else {
-				r.pool.markFailure(cand.Name, actualModel, execErr)
-			}
+			r.markExecFailure(cand.Name, actualModel, execErr, opts.wantTools, counted429)
 		}
 		fields := map[string]interface{}{"attempt": attempt + 1, "provider": cand.Name, "model": actualModel, "duration_ms": dur.Milliseconds(), "ttft_ms": ttft.Milliseconds(), "success": execErr == nil}
 		if execErr != nil {
@@ -1664,7 +1794,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 
 		if !fromRoute && isQuotaExhausted(execErr) && cfg.IsAutoFallbackEnabled() && !emitted && ctx.Err() == nil {
 			verifiedOnly := strings.EqualFold(originalRequestedModel, "auto")
-			if altModel := r.getInProviderFallbackModel(cand, actualModel, verifiedOnly); altModel != "" {
+			if altModel := r.getInProviderFallbackModel(cand, actualModel, verifiedOnly); altModel != "" && r.pool.frozenRemaining(cand.Name, time.Now()) == 0 {
 				log.Printf("[Router] stream rate limited (429) on provider=%s model=%s, retrying with model=%s", cand.Name, actualModel, altModel)
 				startTime2 := time.Now()
 				var ttft2 time.Duration
@@ -1727,11 +1857,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 					}
 					return res2, nil
 				}
-				if isToolRejectionError(execErr2, opts.wantTools) {
-					r.pool.noteToolRejection(cand.Name, altModel)
-				} else {
-					r.pool.markFailure(cand.Name, altModel, execErr2)
-				}
+				r.markExecFailure(cand.Name, altModel, execErr2, opts.wantTools, counted429)
 				statusCode2 := metrics.ExtractHTTPStatusCode(execErr2)
 				attempts = appendAttempt(attempts, cand.Name, altModel, classifyAttemptOutcome(execErr2), statusCode2, dur2, execErr2)
 				tracker.noteFailure(metrics.RecordOptions{
@@ -1852,11 +1978,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 				}
 				return res, nil
 			}
-			if isToolRejectionError(execErr, opts.wantTools) {
-				r.pool.noteToolRejection(cand.Name, fallbackModel)
-			} else {
-				r.pool.markFailure(cand.Name, fallbackModel, execErr)
-			}
+			r.markExecFailure(cand.Name, fallbackModel, execErr, opts.wantTools, counted429)
 			statusCode := metrics.ExtractHTTPStatusCode(execErr)
 			attempts = appendAttempt(attempts, cand.Name, fallbackModel, classifyAttemptOutcome(execErr), statusCode, dur, execErr)
 			tracker.noteFailure(metrics.RecordOptions{
@@ -1878,5 +2000,8 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 	}
 
 	tracker.recordFinal(attempts)
+	if ferr := r.frozenErrorIfQuotaFrozen(lastErr, tried); ferr != nil {
+		return nil, ferr
+	}
 	return nil, fmt.Errorf("all candidate providers failed for stream request: %v", lastErr)
 }

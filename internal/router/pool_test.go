@@ -295,3 +295,118 @@ func TestAutoPoolCaseAndPrefixNormalizedModelStatus(t *testing.T) {
 		t.Fatalf("ResolveRouteWithAffinityKey(auto) openrouter failed: cands=%+v model=%q err=%v", cands2, resolvedModel2, err)
 	}
 }
+
+func TestRateLimitFreezeAfterThree429s(t *testing.T) {
+	ps := newPoolState()
+	base := time.Now()
+	if ps.noteRateLimit429At("Gemini", base) || ps.noteRateLimit429At("Gemini", base.Add(time.Minute)) {
+		t.Fatal("froze before limit")
+	}
+	if rem := ps.frozenRemaining("Gemini", base.Add(2*time.Minute)); rem != 0 {
+		t.Fatalf("frozen early: %v", rem)
+	}
+	if !ps.noteRateLimit429At("Gemini", base.Add(2*time.Minute)) {
+		t.Fatal("third 429 did not freeze")
+	}
+	if rem := ps.frozenRemaining("gemini", base.Add(3*time.Minute)); rem < 55*time.Minute {
+		t.Fatalf("freeze remaining too short: %v", rem)
+	}
+	// Cooldown view includes the freeze.
+	if cd := ps.cooldownRemaining("Gemini", "any-model", base.Add(3*time.Minute)); cd < 55*time.Minute {
+		t.Fatalf("cooldown does not reflect freeze: %v", cd)
+	}
+	// Auto-unfreeze after the freeze duration.
+	if rem := ps.frozenRemaining("Gemini", base.Add(2*time.Minute+rateLimitFreezeDuration+time.Second)); rem != 0 {
+		t.Fatalf("freeze did not auto-expire: %v", rem)
+	}
+}
+
+func TestRateLimitFreezeWindowAndSuccessReset(t *testing.T) {
+	ps := newPoolState()
+	base := time.Now()
+	// 429s spread beyond the 1h window never accumulate to the limit.
+	ps.noteRateLimit429At("p1", base)
+	ps.noteRateLimit429At("p1", base.Add(40*time.Minute))
+	ps.noteRateLimit429At("p1", base.Add(80*time.Minute))
+	if rem := ps.frozenRemaining("p1", base.Add(80*time.Minute)); rem != 0 {
+		t.Fatalf("window spread froze provider: %v", rem)
+	}
+	// Success clears the counter.
+	ps.noteRateLimit429At("p2", base)
+	ps.noteRateLimit429At("p2", base.Add(time.Minute))
+	ps.markSuccessAt("p2", "m1", base.Add(2*time.Minute))
+	ps.noteRateLimit429At("p2", base.Add(3*time.Minute))
+	ps.noteRateLimit429At("p2", base.Add(4*time.Minute))
+	if rem := ps.frozenRemaining("p2", base.Add(5*time.Minute)); rem != 0 {
+		t.Fatalf("success did not reset counter: %v", rem)
+	}
+	// Manual unfreeze.
+	ps.noteRateLimit429At("p2", base.Add(6*time.Minute))
+	if rem := ps.frozenRemaining("p2", base.Add(7*time.Minute)); rem == 0 {
+		t.Fatal("expected frozen after third post-reset 429")
+	}
+	if !ps.unfreezeProvider("P2") {
+		t.Fatal("unfreeze reported not frozen")
+	}
+	if rem := ps.frozenRemaining("p2", base.Add(7*time.Minute)); rem != 0 {
+		t.Fatalf("manual unfreeze failed: %v", rem)
+	}
+}
+
+func TestFrozenProviderSkippedAndFastFail(t *testing.T) {
+	var p1Calls atomic.Int32
+	client := &http.Client{
+		Transport: mockRoundTripper(func(req *http.Request) (*http.Response, error) {
+			p1Calls.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"RESOURCE_EXHAUSTED quota"}}`)),
+			}, nil
+		}),
+	}
+	cfg := &config.Config{
+		ActiveProviders: []string{"p1"},
+		Providers: []config.ProviderConfig{
+			{Name: "p1", Type: "openai_compatible", BaseURL: "https://p1.example/v1", APIKey: "k1", Models: []string{"gemini-3-flash", "gemini-3-flash-lite"}},
+		},
+	}
+	r := NewRouter(cfg, client, nil, adapter.NewRegistry())
+	req := model.CodexRequest{Model: "gemini-3-flash", Messages: []model.ChatMessage{{Role: "user", Content: "hi"}}}
+
+	// Three client requests 429 -> provider freezes. Each request fans out to
+	// the in-provider alt model but must count only once.
+	for i := 0; i < 3; i++ {
+		if _, err := r.ExecuteWithRouting(context.Background(), "gemini-3-flash", req); err == nil {
+			t.Fatalf("request %d unexpectedly succeeded", i)
+		}
+	}
+	if rem := r.pool.frozenRemaining("p1", time.Now()); rem == 0 {
+		t.Fatal("provider not frozen after 3 requests")
+	}
+	callsAfterFreeze := p1Calls.Load()
+
+	// Next request fast-fails locally with Retry-After, no upstream call.
+	_, err := r.ExecuteWithRouting(context.Background(), "gemini-3-flash", req)
+	var ferr *RateLimitFrozenError
+	if !errors.As(err, &ferr) {
+		t.Fatalf("expected RateLimitFrozenError, got %v", err)
+	}
+	if ferr.RetryAfterDuration() <= 0 {
+		t.Fatalf("missing Retry-After: %v", ferr.RetryAfterDuration())
+	}
+	if p1Calls.Load() != callsAfterFreeze {
+		t.Fatalf("frozen provider still hit upstream: %d -> %d", callsAfterFreeze, p1Calls.Load())
+	}
+
+	// Manual unfreeze lets traffic through again.
+	if !r.UnfreezeProvider("p1") {
+		t.Fatal("unfreeze failed")
+	}
+	if _, err := r.ExecuteWithRouting(context.Background(), "gemini-3-flash", req); err == nil {
+		t.Fatal("expected upstream 429 after unfreeze")
+	}
+	if p1Calls.Load() == callsAfterFreeze {
+		t.Fatal("unfrozen provider received no traffic")
+	}
+}

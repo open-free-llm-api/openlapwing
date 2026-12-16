@@ -927,6 +927,7 @@ func (s *Server) handleGeminiGenerate(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.executeLLMWithTelemetry(r.Context(), telemetry.ProtocolGeminiNative, codexReq)
 	if err != nil {
+		setRetryAfterHeader(w, err)
 		statusCode, _, _ := classifyUpstreamError(err)
 		writeGeminiError(w, statusCode, grpcStatusForHTTP(statusCode), err.Error())
 		return
@@ -1111,6 +1112,7 @@ func (s *Server) handleGeminiStream(w http.ResponseWriter, r *http.Request, code
 	if err != nil {
 		streamMu.Lock()
 		wasStarted := started
+		setRetryAfterHeader(w, err)
 		statusCode, _, _ := classifyUpstreamError(err)
 		if wasStarted {
 			errPayload := map[string]interface{}{

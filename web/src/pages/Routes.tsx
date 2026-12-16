@@ -6,6 +6,7 @@ import {
   ProviderConfig,
   RouteConfig,
   RouteStatusItem,
+  FrozenProviderStatus,
   RouteTarget,
 } from '../api'
 import {
@@ -68,6 +69,8 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
   const { t } = useTranslation()
 
   const [routes, setRoutes] = useState<RouteStatusItem[]>([])
+  const [frozenProviders, setFrozenProviders] = useState<FrozenProviderStatus[]>([])
+  const [unfreezing, setUnfreezing] = useState<string | null>(null)
   const [config, setConfig] = useState<GatewayConfig | null>(null)
   const [modelList, setModelList] = useState<ModelItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -120,6 +123,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         api.getModels(true).catch(() => ({ data: [] })),
       ])
       setRoutes(routesRes?.routes || [])
+      setFrozenProviders(routesRes?.frozen_providers || [])
       if (cfgRes?.config) {
         setConfig(cfgRes.config)
         setDefaultModel(cfgRes.config.default_model || 'auto')
@@ -582,6 +586,23 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
     }
   }
 
+  const handleUnfreeze = useCallback(
+    async (provider: string) => {
+      setUnfreezing(provider)
+      try {
+        const res = await api.unfreezeProvider(provider)
+        setFrozenProviders(res?.frozen_providers || [])
+        onNotify?.(t('routes.frozen_unfrozen', { provider }), 'success')
+        void loadData()
+      } catch (e: any) {
+        onNotify?.(e?.message || t('routes.err_load'), 'error')
+      } finally {
+        setUnfreezing(null)
+      }
+    },
+    [loadData, onNotify, t]
+  )
+
   const draftOverridesModel =
     !editingBuiltin && draftId.trim() !== '' && realModelLowerSet.has(draftId.trim().toLowerCase())
 
@@ -613,6 +634,37 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
           </button>
         </div>
       </div>
+
+      {frozenProviders.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-4 space-y-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            <h3 className="text-sm font-bold text-amber-900">{t('routes.frozen_title')}</h3>
+          </div>
+          <p className="text-xs text-amber-800/80">{t('routes.frozen_desc')}</p>
+          <div className="flex flex-wrap gap-2">
+            {frozenProviders.map((fp) => (
+              <span
+                key={fp.provider}
+                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white/80 border border-amber-200 text-xs text-amber-900"
+              >
+                <span className="font-semibold">{fp.provider}</span>
+                <span className="text-amber-700/70">
+                  {t('routes.frozen_remaining', { minutes: Math.max(1, Math.ceil(fp.remaining_ms / 60000)) })}
+                </span>
+                <button
+                  type="button"
+                  disabled={unfreezing === fp.provider}
+                  onClick={() => void handleUnfreeze(fp.provider)}
+                  className="px-2 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {t('routes.frozen_unfreeze')}
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Unified Routes List (includes default built-in auto + custom routes) */}
       <div className="space-y-3">
