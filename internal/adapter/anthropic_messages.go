@@ -712,7 +712,7 @@ func (a *AnthropicMessagesAdapter) Execute(ctx context.Context, client *http.Cli
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("[%s] Anthropic Messages API returned HTTP %d: %s", prov.Name, resp.StatusCode, readUpstreamErrorBody(resp.Body))
+		return nil, newUpstreamHTTPError(resp, "[%s] Anthropic Messages API returned HTTP %d: %s", prov.Name, resp.StatusCode, readUpstreamErrorBody(resp.Body))
 	}
 	respBytes, err := readUpstreamBody(resp.Body, maxUpstreamResponseBytes)
 	if err != nil {
@@ -810,7 +810,7 @@ func (a *AnthropicMessagesAdapter) ExecuteStream(ctx context.Context, client *ht
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("[%s] Anthropic Messages API stream returned HTTP %d: %s", prov.Name, resp.StatusCode, readUpstreamErrorBody(resp.Body))
+		return nil, newUpstreamHTTPError(resp, "[%s] Anthropic Messages API stream returned HTTP %d: %s", prov.Name, resp.StatusCode, readUpstreamErrorBody(resp.Body))
 	}
 
 	res := &model.ModelResult{

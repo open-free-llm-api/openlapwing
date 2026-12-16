@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -275,6 +276,15 @@ func (s *Server) recordLLMTelemetry(
 	}
 	if !tc.ShouldRecord(s.isTelemetryConfigEnabled(), Version) {
 		return
+	}
+	// Never inflate PostHog upstream 429 metrics with local freeze fast-fails
+	// that made zero upstream requests; the upstream 429 that triggered the
+	// freeze was already recorded once as error_code="rate_limit_frozen".
+	if err != nil {
+		var lff interface{ IsLocalFrozenFastFail() bool }
+		if errors.As(err, &lff) && lff.IsLocalFrozenFastFail() {
+			return
+		}
 	}
 
 	// Read only minimal metadata under RLock without deep-cloning the full Config.

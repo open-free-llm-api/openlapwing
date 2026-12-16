@@ -493,7 +493,7 @@ func (a *OpenAICompatibleAdapter) Execute(ctx context.Context, client *http.Clie
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("[%s] returned HTTP %d: %s", prov.Name, resp.StatusCode, readUpstreamErrorBody(resp.Body))
+		return nil, newUpstreamHTTPError(resp, "[%s] returned HTTP %d: %s", prov.Name, resp.StatusCode, readUpstreamErrorBody(resp.Body))
 	}
 	respBytes, err := readUpstreamBody(resp.Body, maxUpstreamResponseBytes)
 	if err != nil {
@@ -605,7 +605,7 @@ func (a *OpenAICompatibleAdapter) ExecuteStream(ctx context.Context, client *htt
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("[%s] returned HTTP %d: %s", prov.Name, resp.StatusCode, readUpstreamErrorBody(resp.Body))
+		return nil, newUpstreamHTTPError(resp, "[%s] returned HTTP %d: %s", prov.Name, resp.StatusCode, readUpstreamErrorBody(resp.Body))
 	}
 
 	finalRes := &model.ModelResult{

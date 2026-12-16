@@ -1,7 +1,11 @@
 package router
 
 import (
+	"database/sql"
+	"errors"
 	"math"
+	"net"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -19,14 +23,42 @@ const (
 	toolRejectionWindow = 1 * time.Hour
 	toolBenchDuration   = 2 * time.Hour
 
-	// Rate-limit freeze: a provider that returns 429 this many times within
-	// the window is frozen (skipped by fallback/auto) for the freeze
-	// duration, or until manually unfrozen. Prevents a quota-exhausted key
-	// from being hammered by client retries for hours.
-	rateLimitFreezeLimit    = 3
-	rateLimitFreezeWindow   = 1 * time.Hour
-	rateLimitFreezeDuration = 1 * time.Hour
+	// Escalating rate-limit freeze (Scheme C): tracks provider-level 429 hits
+	// over a rolling 24h window and escalates 60s (model) -> 5m -> 30m -> 2h -> 24h.
+	// Any successful request, manual unfreeze, probe pass, or credential update
+	// immediately resets the ladder back to zero.
+	rateLimitFreezeWindow       = 24 * time.Hour
+	rateLimitDirectRetryMin     = 2 * time.Minute
+	paymentRequiredFreezeDur    = 24 * time.Hour
+	minDailyQuotaResetDuration  = 5 * time.Minute
+	maxRateLimitFreezeDuration  = 24 * time.Hour
+	localEndpointCooldown       = 5 * time.Second
+	maxStoredRateLimitHits      = 8
+
+	FreezeReasonRateLimit       = "rate_limit"
+	FreezeReasonDailyQuota      = "daily_quota"
+	FreezeReasonPaymentRequired = "payment_required"
 )
+
+var rateLimitFreezeLadder = []time.Duration{
+	5 * time.Minute,  // Level 1 (2nd 429 in 24h, or dual-model 429 on same provider)
+	30 * time.Minute, // Level 2 (3rd 429 in 24h)
+	2 * time.Hour,    // Level 3 (4th 429 in 24h)
+	24 * time.Hour,   // Level 4 (5th+ 429 in 24h)
+}
+
+type freezeEntry struct {
+	Until  time.Time
+	Reason string
+	Level  int
+}
+
+type rateLimitOutcome struct {
+	Froze    bool
+	Duration time.Duration
+	Reason   string
+	Level    int
+}
 
 type cooldownEntry struct {
 	Until  time.Time
@@ -49,7 +81,8 @@ type poolState struct {
 	toolRejections   map[string][]time.Time
 	toolBenchedUntil map[string]time.Time
 	rateLimit429s    map[string][]time.Time
-	frozenUntil      map[string]time.Time
+	frozenUntil      map[string]freezeEntry
+	store            *freezeStore
 }
 
 type dailyBucket struct {
@@ -67,8 +100,35 @@ func newPoolState() *poolState {
 		toolRejections:   make(map[string][]time.Time),
 		toolBenchedUntil: make(map[string]time.Time),
 		rateLimit429s:    make(map[string][]time.Time),
-		frozenUntil:      make(map[string]time.Time),
+		frozenUntil:      make(map[string]freezeEntry),
 	}
+}
+
+func (ps *poolState) attachFreezeDB(db *sql.DB) {
+	if ps == nil || db == nil {
+		return
+	}
+	store := newFreezeStore(db)
+	if store == nil {
+		return
+	}
+	now := time.Now()
+	rows := store.loadAll(now)
+	ps.mu.Lock()
+	ps.store = store
+	for _, row := range rows {
+		if len(row.HitTimes) > 0 {
+			ps.rateLimit429s[row.ProviderKey] = row.HitTimes
+		}
+		if row.Until.After(now) {
+			ps.frozenUntil[row.ProviderKey] = freezeEntry{
+				Until:  row.Until,
+				Reason: row.Reason,
+				Level:  row.Level,
+			}
+		}
+	}
+	ps.mu.Unlock()
 }
 
 func poolMemberKey(providerName, modelName string) string {
@@ -179,18 +239,24 @@ func (ps *poolState) markSuccessAt(providerName, modelName string, now time.Time
 	}
 	mKey := poolMemberKey(providerName, modelName)
 	pKey := providerCooldownKey(providerName)
+	provKey := strings.ToLower(strings.TrimSpace(providerName))
 	ps.mu.Lock()
 	delete(ps.cooldowns, mKey)
 	delete(ps.cooldowns, pKey)
 	// Any success on the provider proves quota is flowing again: reset the
-	// 429 freeze counter and lift an active freeze.
-	provKey := strings.ToLower(strings.TrimSpace(providerName))
+	// 24h 429 freeze ladder and lift an active freeze.
+	_, hadHits := ps.rateLimit429s[provKey]
+	_, hadFreeze := ps.frozenUntil[provKey]
 	delete(ps.rateLimit429s, provKey)
 	delete(ps.frozenUntil, provKey)
+	store := ps.store
 	b := decayBucket(ps.reliability[mKey], now)
 	b.Successes += 1.0
 	ps.reliability[mKey] = b
 	ps.mu.Unlock()
+	if (hadHits || hadFreeze) && store != nil {
+		store.delete(provKey)
+	}
 }
 
 func classifyCooldownForError(err error) (time.Duration, string, bool) {
@@ -218,15 +284,145 @@ func classifyCooldownForError(err error) (time.Duration, string, bool) {
 	}
 }
 
+func extractRetryAfter(err error) time.Duration {
+	if err == nil {
+		return 0
+	}
+	var ra interface{ RetryAfterDuration() time.Duration }
+	if errors.As(err, &ra) {
+		d := ra.RetryAfterDuration()
+		if d > maxRateLimitFreezeDuration {
+			return maxRateLimitFreezeDuration
+		}
+		if d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+func isLocalProvider(prov config.ProviderConfig) bool {
+	raw := strings.TrimSpace(prov.BaseURL)
+	if raw == "" {
+		return false
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "host.docker.internal" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+}
+
+func isPaymentOrAccountQuotaError(err error) bool {
+	if err == nil || isNonRetryableClientError(err) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "http 402") ||
+		strings.Contains(msg, "402 payment required") ||
+		strings.Contains(msg, "payment required") ||
+		strings.Contains(msg, "insufficient_quota") ||
+		strings.Contains(msg, "insufficient balance") ||
+		strings.Contains(msg, "billing_hard_limit") ||
+		strings.Contains(msg, "out of credits") ||
+		strings.Contains(msg, "account_suspended") ||
+		strings.Contains(msg, "account suspended")
+}
+
+func isDailyQuotaExhaustedError(err error) bool {
+	if err == nil || isNonRetryableClientError(err) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	hasDailyScope := strings.Contains(msg, "daily") ||
+		strings.Contains(msg, "per day") ||
+		strings.Contains(msg, "per-day") ||
+		strings.Contains(msg, "per_day") ||
+		strings.Contains(msg, "today") ||
+		strings.Contains(msg, "requestsperday") ||
+		strings.Contains(msg, "tokensperday") ||
+		strings.Contains(msg, "rpd")
+	if !hasDailyScope {
+		return false
+	}
+	return strings.Contains(msg, "quota") ||
+		strings.Contains(msg, "limit") ||
+		strings.Contains(msg, "exhaust") ||
+		strings.Contains(msg, "allocation") ||
+		strings.Contains(msg, "used up") ||
+		strings.Contains(msg, "exceeded") ||
+		strings.Contains(msg, "reached")
+}
+
+// nextDailyQuotaResetDuration returns how long until the provider's daily quota
+// resets (midnight Pacific for Google AI Studio / Vertex AI, midnight UTC for
+// other providers), plus a 1-minute skew buffer and bounded to [5m, 24h].
+func nextDailyQuotaResetDuration(provType string, now time.Time) time.Duration {
+	lowerType := strings.ToLower(strings.TrimSpace(provType))
+	var resetAt time.Time
+	if lowerType == "google_ai_studio" || lowerType == "gcp_vertex_ai" {
+		loc, err := time.LoadLocation("America/Los_Angeles")
+		if err != nil {
+			loc = time.FixedZone("PST", -8*3600)
+		}
+		pt := now.In(loc)
+		resetAt = time.Date(pt.Year(), pt.Month(), pt.Day()+1, 0, 1, 0, 0, loc)
+	} else {
+		utc := now.UTC()
+		resetAt = time.Date(utc.Year(), utc.Month(), utc.Day()+1, 0, 1, 0, 0, time.UTC)
+	}
+	d := resetAt.Sub(now)
+	if d < minDailyQuotaResetDuration {
+		return minDailyQuotaResetDuration
+	}
+	if d > maxRateLimitFreezeDuration {
+		return maxRateLimitFreezeDuration
+	}
+	return d
+}
+
 func (ps *poolState) markFailure(providerName, modelName string, err error) {
 	ps.markFailureAt(providerName, modelName, err, time.Now())
 }
 
+func (ps *poolState) markProviderFailure(prov config.ProviderConfig, modelName string, err error) {
+	ps.markProviderFailureAt(prov, modelName, err, time.Now())
+}
+
 func (ps *poolState) markFailureAt(providerName, modelName string, err error, now time.Time) {
+	ps.markProviderFailureAt(config.ProviderConfig{Name: providerName}, modelName, err, now)
+}
+
+func (ps *poolState) markProviderFailureAt(prov config.ProviderConfig, modelName string, err error, now time.Time) {
 	if ps == nil || err == nil {
 		return
 	}
+	providerName := prov.Name
 	dur, reason, providerWide := classifyCooldownForError(err)
+	if isLocalProvider(prov) {
+		if dur > localEndpointCooldown {
+			dur = localEndpointCooldown
+		}
+		providerWide = false
+	} else if isQuotaExhausted(err) {
+		if ra := extractRetryAfter(err); ra > dur {
+			dur = ra
+		}
+	}
 	mKey := poolMemberKey(providerName, modelName)
 	pKey := providerCooldownKey(providerName)
 	cooldownKey := mKey
@@ -319,32 +515,176 @@ func (ps *poolState) isToolBenched(providerName, modelName string, now time.Time
 }
 
 // noteRateLimit429 records one client-request-level 429 for a provider and
-// freezes the provider once the limit is reached within the window. Callers
-// must dedupe fallback fan-out within a single client request so one request
-// counts at most once per provider. Returns true when this call froze it.
+// applies the 24h escalating freeze ladder (60s model -> 5m -> 30m -> 2h -> 24h).
+// Returns true when this call froze the provider.
 func (ps *poolState) noteRateLimit429(providerName string) bool {
-	return ps.noteRateLimit429At(providerName, time.Now())
+	return ps.noteProviderRateLimitAt(config.ProviderConfig{Name: providerName}, nil, false, time.Now()).Froze
 }
 
 func (ps *poolState) noteRateLimit429At(providerName string, now time.Time) bool {
-	if ps == nil || strings.TrimSpace(providerName) == "" {
-		return false
+	return ps.noteProviderRateLimitAt(config.ProviderConfig{Name: providerName}, nil, false, now).Froze
+}
+
+func (ps *poolState) noteProviderRateLimit(prov config.ProviderConfig, err error, forceEscalate bool) rateLimitOutcome {
+	return ps.noteProviderRateLimitAt(prov, err, forceEscalate, time.Now())
+}
+
+func (ps *poolState) noteProviderRateLimitAt(prov config.ProviderConfig, err error, forceEscalate bool, now time.Time) rateLimitOutcome {
+	if ps == nil || strings.TrimSpace(prov.Name) == "" {
+		return rateLimitOutcome{}
 	}
-	key := strings.ToLower(strings.TrimSpace(providerName))
+	// Local/LAN inference endpoints (Ollama, LM Studio, vLLM) have no external
+	// quota; momentary 429s only get a 5s cooldown and never enter long freezes.
+	if isLocalProvider(prov) {
+		return rateLimitOutcome{}
+	}
+
+	key := strings.ToLower(strings.TrimSpace(prov.Name))
+	retryAfter := extractRetryAfter(err)
+	isPayment := isPaymentOrAccountQuotaError(err)
+	isDaily := !isPayment && isDailyQuotaExhaustedError(err)
+	directRetry := !isPayment && !isDaily && retryAfter >= rateLimitDirectRetryMin
+
+	var (
+		authoritativeDur    time.Duration
+		authoritativeReason string
+		authoritativeLevel  int
+	)
+	switch {
+	case isPayment:
+		authoritativeDur = paymentRequiredFreezeDur
+		authoritativeReason = FreezeReasonPaymentRequired
+		authoritativeLevel = len(rateLimitFreezeLadder)
+	case isDaily:
+		authoritativeDur = nextDailyQuotaResetDuration(prov.Type, now)
+		if retryAfter > authoritativeDur {
+			authoritativeDur = retryAfter
+		}
+		if authoritativeDur > maxRateLimitFreezeDuration {
+			authoritativeDur = maxRateLimitFreezeDuration
+		}
+		authoritativeReason = FreezeReasonDailyQuota
+		authoritativeLevel = len(rateLimitFreezeLadder)
+	}
+
+	var (
+		outcome   rateLimitOutcome
+		toPersist *persistedFreezeRow
+		store     *freezeStore
+	)
+
 	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	if until, ok := ps.frozenUntil[key]; ok && until.After(now) {
-		return false
+	store = ps.store
+	existing, hasExisting := ps.frozenUntil[key]
+	if hasExisting && existing.Until.After(now) {
+		// While already frozen, ignore concurrent in-flight 429s so a parallel
+		// burst cannot jump ladder steps — unless an authoritative/longer freeze
+		// (payment/daily/Retry-After) needs to extend it.
+		extDur := authoritativeDur
+		extReason := authoritativeReason
+		extLevel := authoritativeLevel
+		if directRetry && retryAfter > extDur {
+			extDur = retryAfter
+			extReason = FreezeReasonRateLimit
+			extLevel = existing.Level
+			if extLevel < 1 {
+				extLevel = 1
+			}
+		}
+		if extDur > 0 && now.Add(extDur).After(existing.Until) {
+			recent := pruneOlderThan(ps.rateLimit429s[key], now.Add(-rateLimitFreezeWindow))
+			recent = appendBoundedHit(recent, now)
+			ps.rateLimit429s[key] = recent
+			ent := freezeEntry{Until: now.Add(extDur), Reason: extReason, Level: extLevel}
+			ps.frozenUntil[key] = ent
+			outcome = rateLimitOutcome{Froze: true, Duration: extDur, Reason: extReason, Level: extLevel}
+			toPersist = &persistedFreezeRow{
+				ProviderKey: key,
+				Until:       ent.Until,
+				Reason:      ent.Reason,
+				Level:       ent.Level,
+				HitTimes:    append([]time.Time(nil), recent...),
+			}
+		}
+		ps.mu.Unlock()
+		if toPersist != nil && store != nil {
+			store.save(*toPersist, now)
+		}
+		return outcome
 	}
+
 	recent := pruneOlderThan(ps.rateLimit429s[key], now.Add(-rateLimitFreezeWindow))
-	recent = append(recent, now)
-	if len(recent) >= rateLimitFreezeLimit {
-		ps.frozenUntil[key] = now.Add(rateLimitFreezeDuration)
-		delete(ps.rateLimit429s, key)
-		return true
+	recent = appendBoundedHit(recent, now)
+	if forceEscalate && len(recent) < 2 {
+		recent = appendBoundedHit(recent, now)
 	}
 	ps.rateLimit429s[key] = recent
-	return false
+
+	if authoritativeDur > 0 {
+		ent := freezeEntry{Until: now.Add(authoritativeDur), Reason: authoritativeReason, Level: authoritativeLevel}
+		ps.frozenUntil[key] = ent
+		outcome = rateLimitOutcome{Froze: true, Duration: authoritativeDur, Reason: authoritativeReason, Level: authoritativeLevel}
+		toPersist = &persistedFreezeRow{
+			ProviderKey: key,
+			Until:       ent.Until,
+			Reason:      ent.Reason,
+			Level:       ent.Level,
+			HitTimes:    append([]time.Time(nil), recent...),
+		}
+	} else if len(recent) >= 2 || directRetry {
+		var dur time.Duration
+		level := 1
+		if len(recent) >= 2 {
+			stepIdx := len(recent) - 2
+			if stepIdx >= len(rateLimitFreezeLadder) {
+				stepIdx = len(rateLimitFreezeLadder) - 1
+			}
+			dur = rateLimitFreezeLadder[stepIdx]
+			level = stepIdx + 1
+		}
+		// Upstream Retry-After acts as a floor, never shortening an escalated step.
+		if retryAfter > dur {
+			dur = retryAfter
+		}
+		if dur > maxRateLimitFreezeDuration {
+			dur = maxRateLimitFreezeDuration
+		}
+		ent := freezeEntry{Until: now.Add(dur), Reason: FreezeReasonRateLimit, Level: level}
+		ps.frozenUntil[key] = ent
+		outcome = rateLimitOutcome{Froze: true, Duration: dur, Reason: FreezeReasonRateLimit, Level: level}
+		toPersist = &persistedFreezeRow{
+			ProviderKey: key,
+			Until:       ent.Until,
+			Reason:      ent.Reason,
+			Level:       ent.Level,
+			HitTimes:    append([]time.Time(nil), recent...),
+		}
+	} else {
+		// First 429 in 24h: only model-level 60s cooldown so far, persist hit
+		// timestamp so a restart within 24h still escalates on the 2nd hit.
+		toPersist = &persistedFreezeRow{
+			ProviderKey: key,
+			Reason:      FreezeReasonRateLimit,
+			Level:       0,
+			HitTimes:    append([]time.Time(nil), recent...),
+		}
+	}
+	ps.mu.Unlock()
+
+	if toPersist != nil && store != nil {
+		store.save(*toPersist, now)
+	}
+	return outcome
+}
+
+func appendBoundedHit(hits []time.Time, now time.Time) []time.Time {
+	hits = append(hits, now)
+	if len(hits) > maxStoredRateLimitHits {
+		out := make([]time.Time, maxStoredRateLimitHits)
+		copy(out, hits[len(hits)-maxStoredRateLimitHits:])
+		return out
+	}
+	return hits
 }
 
 // frozenRemaining returns how long the provider stays frozen (0 = not
@@ -356,38 +696,89 @@ func (ps *poolState) frozenRemaining(providerName string, now time.Time) time.Du
 	key := strings.ToLower(strings.TrimSpace(providerName))
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	until, ok := ps.frozenUntil[key]
+	ent, ok := ps.frozenUntil[key]
 	if !ok {
 		return 0
 	}
-	if !until.After(now) {
+	if !ent.Until.After(now) {
 		delete(ps.frozenUntil, key)
 		return 0
 	}
-	return until.Sub(now)
+	return ent.Until.Sub(now)
 }
 
-// unfreezeProvider manually lifts a freeze and resets the 429 counter.
-// Returns true when the provider was frozen.
+// unfreezeProvider manually lifts a freeze, resets the 24h escalation counter,
+// and clears any active cooldowns on that provider so traffic resumes immediately.
+// Returns true when the provider was actively frozen.
 func (ps *poolState) unfreezeProvider(providerName string) bool {
+	return ps.unfreezeProviderAt(providerName, time.Now())
+}
+
+func (ps *poolState) unfreezeProviderAt(providerName string, now time.Time) bool {
 	if ps == nil || strings.TrimSpace(providerName) == "" {
 		return false
 	}
 	key := strings.ToLower(strings.TrimSpace(providerName))
+	prefix := key + "::"
 	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	_, wasFrozen := ps.frozenUntil[key]
+	ent, ok := ps.frozenUntil[key]
+	wasFrozen := ok && ent.Until.After(now)
 	delete(ps.frozenUntil, key)
 	delete(ps.rateLimit429s, key)
+	for ck := range ps.cooldowns {
+		if strings.HasPrefix(ck, prefix) {
+			delete(ps.cooldowns, ck)
+		}
+	}
+	store := ps.store
+	ps.mu.Unlock()
+	if store != nil {
+		store.delete(key)
+	}
 	return wasFrozen
+}
+
+// unfreezeAllProviders lifts every active freeze, resets 24h counters, and
+// clears cooldowns for frozen providers. Returns how many active freezes were lifted.
+func (ps *poolState) unfreezeAllProviders() int {
+	if ps == nil {
+		return 0
+	}
+	now := time.Now()
+	ps.mu.Lock()
+	lifted := 0
+	for key, ent := range ps.frozenUntil {
+		if ent.Until.After(now) {
+			lifted++
+		}
+		prefix := key + "::"
+		for ck := range ps.cooldowns {
+			if strings.HasPrefix(ck, prefix) {
+				delete(ps.cooldowns, ck)
+			}
+		}
+		delete(ps.frozenUntil, key)
+	}
+	for key := range ps.rateLimit429s {
+		delete(ps.rateLimit429s, key)
+	}
+	store := ps.store
+	ps.mu.Unlock()
+	if store != nil {
+		store.deleteAll()
+	}
+	return lifted
 }
 
 type frozenProviderInfo struct {
 	Name      string
 	Remaining time.Duration
+	Until     time.Time
+	Reason    string
+	Level     int
 }
 
-// frozenProviders lists currently frozen providers with remaining time.
+// frozenProviders lists currently frozen providers with remaining time and metadata.
 // Names are the lowercased pool keys; callers map back to display names.
 func (ps *poolState) frozenProviders(now time.Time) []frozenProviderInfo {
 	if ps == nil {
@@ -396,12 +787,22 @@ func (ps *poolState) frozenProviders(now time.Time) []frozenProviderInfo {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	var out []frozenProviderInfo
-	for key, until := range ps.frozenUntil {
-		if !until.After(now) {
+	for key, ent := range ps.frozenUntil {
+		if !ent.Until.After(now) {
 			delete(ps.frozenUntil, key)
 			continue
 		}
-		out = append(out, frozenProviderInfo{Name: key, Remaining: until.Sub(now)})
+		reason := ent.Reason
+		if reason == "" {
+			reason = FreezeReasonRateLimit
+		}
+		out = append(out, frozenProviderInfo{
+			Name:      key,
+			Remaining: ent.Until.Sub(now),
+			Until:     ent.Until,
+			Reason:    reason,
+			Level:     ent.Level,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -521,10 +922,10 @@ func (ps *poolState) cooldownRemaining(providerName, modelName string, now time.
 	// A frozen provider reports its freeze remainder as cooldown so affinity,
 	// route health splits, and pool preview all treat it as unavailable.
 	provKey := strings.ToLower(strings.TrimSpace(providerName))
-	if until, ok := ps.frozenUntil[provKey]; ok {
-		if !until.After(now) {
+	if ent, ok := ps.frozenUntil[provKey]; ok {
+		if !ent.Until.After(now) {
 			delete(ps.frozenUntil, provKey)
-		} else if rem := until.Sub(now); rem > maxRem {
+		} else if rem := ent.Until.Sub(now); rem > maxRem {
 			maxRem = rem
 		}
 	}

@@ -714,7 +714,7 @@ func (a *GCPVertexAIAdapter) Execute(ctx context.Context, client *http.Client, p
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GCP Vertex AI returned HTTP %d: %s", resp.StatusCode, readUpstreamErrorBody(resp.Body))
+		return nil, newUpstreamHTTPError(resp, "GCP Vertex AI returned HTTP %d: %s", resp.StatusCode, readUpstreamErrorBody(resp.Body))
 	}
 	respBytes, err := readUpstreamBody(resp.Body, maxUpstreamResponseBytes)
 	if err != nil {
@@ -759,7 +759,7 @@ func (a *GCPVertexAIAdapter) ExecuteStream(ctx context.Context, client *http.Cli
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GCP Vertex AI returned HTTP %d: %s", resp.StatusCode, readUpstreamErrorBody(resp.Body))
+		return nil, newUpstreamHTTPError(resp, "GCP Vertex AI returned HTTP %d: %s", resp.StatusCode, readUpstreamErrorBody(resp.Body))
 	}
 
 	return ParseGeminiSSEStreamWithOrigin(resp.Body, prov.Name, cleanModel, nameMap, onChunk)

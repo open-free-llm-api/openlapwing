@@ -28,6 +28,7 @@ import {
   Search,
   Shuffle,
   Sliders,
+  Snowflake,
   Sparkles,
   Trash2,
   X,
@@ -37,9 +38,11 @@ import { ModalSurface } from '../components/ModalSurface'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { CustomSelect } from '../components/CustomSelect'
 import { ModelPickerModal } from '../components/ModelPickerModal'
+import { FrozenProvidersBanner } from '../components/FrozenProvidersBanner'
 import { getModelCategoryInfo } from '../components/ProviderModelSelector'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatLatencyMs } from '../utils/latency'
+import { formatFreezeRemaining } from '../utils/freezeFormat'
 
 interface RoutesPageProps {
   onConfigSaved?: () => Promise<void> | void
@@ -70,7 +73,6 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
 
   const [routes, setRoutes] = useState<RouteStatusItem[]>([])
   const [frozenProviders, setFrozenProviders] = useState<FrozenProviderStatus[]>([])
-  const [unfreezing, setUnfreezing] = useState<string | null>(null)
   const [config, setConfig] = useState<GatewayConfig | null>(null)
   const [modelList, setModelList] = useState<ModelItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -567,7 +569,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
     return t('routes.strategy_priority')
   }
 
-  const targetReasonLabel = (reason?: string) => {
+  const targetReasonLabel = (reason?: string, frozenRemainingMs?: number) => {
     switch (reason) {
       case 'disabled':
         return t('routes.reason_disabled')
@@ -579,29 +581,16 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         return t('routes.reason_model_disabled')
       case 'no_matching_provider':
         return t('routes.reason_no_match')
+      case 'frozen':
+        return frozenRemainingMs && frozenRemainingMs > 0
+          ? t('routes.reason_frozen_remaining', { remaining: formatFreezeRemaining(frozenRemainingMs, t) })
+          : t('routes.reason_frozen')
       case 'cooldown':
         return t('routes.reason_cooldown')
       default:
         return ''
     }
   }
-
-  const handleUnfreeze = useCallback(
-    async (provider: string) => {
-      setUnfreezing(provider)
-      try {
-        const res = await api.unfreezeProvider(provider)
-        setFrozenProviders(res?.frozen_providers || [])
-        onNotify?.(t('routes.frozen_unfrozen', { provider }), 'success')
-        void loadData()
-      } catch (e: any) {
-        onNotify?.(e?.message || t('routes.err_load'), 'error')
-      } finally {
-        setUnfreezing(null)
-      }
-    },
-    [loadData, onNotify, t]
-  )
 
   const draftOverridesModel =
     !editingBuiltin && draftId.trim() !== '' && realModelLowerSet.has(draftId.trim().toLowerCase())
@@ -635,36 +624,16 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         </div>
       </div>
 
-      {frozenProviders.length > 0 && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-4 space-y-2">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-            <h3 className="text-sm font-bold text-amber-900">{t('routes.frozen_title')}</h3>
-          </div>
-          <p className="text-xs text-amber-800/80">{t('routes.frozen_desc')}</p>
-          <div className="flex flex-wrap gap-2">
-            {frozenProviders.map((fp) => (
-              <span
-                key={fp.provider}
-                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white/80 border border-amber-200 text-xs text-amber-900"
-              >
-                <span className="font-semibold">{fp.provider}</span>
-                <span className="text-amber-700/70">
-                  {t('routes.frozen_remaining', { minutes: Math.max(1, Math.ceil(fp.remaining_ms / 60000)) })}
-                </span>
-                <button
-                  type="button"
-                  disabled={unfreezing === fp.provider}
-                  onClick={() => void handleUnfreeze(fp.provider)}
-                  className="px-2 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {t('routes.frozen_unfreeze')}
-                </button>
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+      <FrozenProvidersBanner
+        frozenProviders={frozenProviders}
+        activeProviderCount={activeProviders.length}
+        onUnfrozen={(next) => {
+          setFrozenProviders(next)
+          void loadData()
+        }}
+        onAddProvider={onNavigateToProviders}
+        onNotify={onNotify}
+      />
 
       {/* Unified Routes List (includes default built-in auto + custom routes) */}
       <div className="space-y-3">
@@ -781,23 +750,33 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                             !item.enabled
                               ? 'bg-slate-100 text-label-slate-500'
+                              : item.all_frozen
+                              ? 'bg-amber-50 text-label-amber-800 border border-amber-200/80'
                               : item.available
                               ? 'bg-emerald-50 text-label-emerald-700 border border-emerald-200/80'
                               : 'bg-rose-50 text-label-rose-700 border border-rose-200/80'
                           }`}
                         >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              !item.enabled
-                                ? 'bg-slate-400'
-                                : item.available
-                                ? 'bg-emerald-500'
-                                : 'bg-rose-500'
-                            }`}
-                          />
+                          {item.enabled && item.all_frozen ? (
+                            <Snowflake className="w-2.5 h-2.5 text-label-amber-600 shrink-0" />
+                          ) : (
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                !item.enabled
+                                  ? 'bg-slate-400'
+                                  : item.available
+                                  ? 'bg-emerald-500'
+                                  : 'bg-rose-500'
+                              }`}
+                            />
+                          )}
                           <span>
                             {!item.enabled
                               ? t('routes.status_disabled')
+                              : item.all_frozen
+                              ? t('routes.status_all_frozen', {
+                                  remaining: formatFreezeRemaining(item.frozen_remaining_ms || 60000, t),
+                                })
                               : item.builtin && item.strategy === 'auto_pool'
                               ? item.targets.length > 0
                                 ? t('routes.status_pool_ranked', {
@@ -859,7 +838,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                       ? t('routes.tip_matched_providers', {
                                           providers: tgt.matched_providers.join(', '),
                                         })
-                                      : targetReasonLabel(tgt.reason)
+                                      : targetReasonLabel(tgt.reason, tgt.frozen_remaining_ms)
                                   }
                                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono ${
                                     !tgt.enabled
@@ -872,15 +851,19 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                   <span className="text-[10px] font-sans font-semibold text-label-slate-400">
                                     #{idx + 1}
                                   </span>
-                                  <span
-                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                      !tgt.enabled
-                                        ? 'bg-slate-300'
-                                        : tgt.available
-                                        ? 'bg-emerald-500'
-                                        : 'bg-amber-500'
-                                    }`}
-                                  />
+                                  {tgt.enabled && !tgt.available && tgt.frozen ? (
+                                    <Snowflake className="w-3 h-3 text-label-amber-600 shrink-0" />
+                                  ) : (
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                        !tgt.enabled
+                                          ? 'bg-slate-300'
+                                          : tgt.available
+                                          ? 'bg-emerald-500'
+                                          : 'bg-amber-500'
+                                      }`}
+                                    />
+                                  )}
                                   <span className="text-label-slate-500 font-sans">
                                     {tgt.provider || t('routes.any_provider_short')}
                                   </span>

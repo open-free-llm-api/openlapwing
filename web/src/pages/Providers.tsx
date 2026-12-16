@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { api, GatewayConfig, ProviderConfig, ProviderHealth, LogItem } from '../api'
+import { api, GatewayConfig, ProviderConfig, ProviderHealth, LogItem, FrozenProviderStatus } from '../api'
 import {
   Plus,
   Edit2,
@@ -18,6 +18,7 @@ import {
   Globe,
   Trash2,
   RefreshCw,
+  RotateCcw,
   Play,
   Loader2,
   SlidersHorizontal,
@@ -29,6 +30,7 @@ import {
   Info,
   Cloud,
   ChevronDown,
+  Snowflake,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -60,6 +62,8 @@ import { Checkbox } from '../components/Checkbox'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatProviderLabel } from '../utils/providerDisplay'
 import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
+import { FrozenProvidersBanner } from '../components/FrozenProvidersBanner'
+import { formatFreezeRemaining, formatResumeClock, getFreezeReasonLabel } from '../utils/freezeFormat'
 
 const normalizeFormProviderType = (rawType?: string): string => {
   const t = (rawType || '').trim().toLowerCase()
@@ -773,6 +777,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   }
   const [rawConfig, setRawConfig] = useState<GatewayConfig | null>(null)
   const [liveProviderHealth, setLiveProviderHealth] = useState<Record<string, ProviderHealth>>({})
+  const [frozenProviders, setFrozenProviders] = useState<FrozenProviderStatus[]>([])
+  const [unfreezingProvider, setUnfreezingProvider] = useState<string | null>(null)
   const cardDirtyEnabledRef = useRef<{ provider: string; overrides: Record<string, boolean> }>({
     provider: '',
     overrides: {},
@@ -2516,6 +2522,9 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         })
         setLiveProviderHealth(nextHealth)
       }
+      if (statsRes) {
+        setFrozenProviders(statsRes.frozen_providers || [])
+      }
       if (notifyParent) {
         void onConfigSaved?.()
       }
@@ -2861,8 +2870,12 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           status: ok ? 'healthy' : 'degraded',
           last_error: ok ? '' : failErr || '',
           last_latency_ms: res.latency_ms || 0,
+          ...(ok ? { frozen: false, frozen_remaining_ms: 0, frozen_until_unix_ms: 0, frozen_reason: '', frozen_level: 0 } : {}),
         },
       }))
+      if (ok) {
+        setFrozenProviders((prev) => prev.filter((fp) => fp.provider.toLowerCase() !== target.toLowerCase()))
+      }
       void onConfigSaved?.()
       if (!ok) {
         // Refresh full config if server marked intermediate 404 candidates unavailable before final result.
@@ -3657,6 +3670,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           const live = rowTestResults[p.id]
           if (live?.status === 'fail') return false
           if (live?.status === 'ok') return true
+          if (frozenProviders.some((f) => f.provider.toLowerCase() === p.id.toLowerCase())) return true
           return p.status !== 'error'
         }
         const cloudCount = providers.filter(isCloud).length
@@ -3884,6 +3898,20 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                 </button>
               </div>
             </div>
+
+            {frozenProviders.length > 0 && (
+              <FrozenProvidersBanner
+                frozenProviders={frozenProviders}
+                activeProviderCount={providers.filter((p) => p.enabled).length}
+                onUnfrozen={(next) => {
+                  setFrozenProviders(next)
+                  void loadConfigData(true)
+                }}
+                onAddProvider={handleOpenAdd}
+                onNotify={showToast}
+                compact
+              />
+            )}
 
             <div className="bg-panel rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
               {providers.length > 0 && (
@@ -4232,6 +4260,47 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                                     {p.isGcp ? t('providers.badge_configure_credentials') : t('providers.badge_missing_key')}
                                   </button>
                                 )}
+                                {(() => {
+                                  const fp = frozenProviders.find(
+                                    (f) => f.provider.toLowerCase() === p.id.toLowerCase()
+                                  )
+                                  if (!fp || !p.enabled) return null
+                                  const rem = formatFreezeRemaining(fp.remaining_ms, t)
+                                  const clock = formatResumeClock(fp.until_unix_ms, t)
+                                  return (
+                                    <span
+                                      title={
+                                        clock
+                                          ? t('frozen.chip_remaining_clock', { remaining: rem, time: clock })
+                                          : rem
+                                      }
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 text-label-amber-800 border border-amber-200/80 text-[10px] font-medium whitespace-nowrap"
+                                    >
+                                      <Snowflake className="w-2.5 h-2.5 text-label-amber-600 shrink-0" />
+                                      <span>{t('frozen.badge_paused_short', { remaining: rem })}</span>
+                                      <button
+                                        type="button"
+                                        disabled={unfreezingProvider === p.id}
+                                        onClick={async () => {
+                                          setUnfreezingProvider(p.id)
+                                          try {
+                                            const res = await api.unfreezeProvider(p.id)
+                                            setFrozenProviders(res?.frozen_providers || [])
+                                            showToast(t('frozen.toast_unfrozen', { provider: p.name }), 'success')
+                                            void loadConfigData(true)
+                                          } catch (err: any) {
+                                            showToast(err?.message || t('frozen.toast_unfreeze_err'), 'error')
+                                          } finally {
+                                            setUnfreezingProvider(null)
+                                          }
+                                        }}
+                                        className="ml-0.5 px-1.5 py-0.2 rounded bg-amber-600 hover:bg-amber-700 text-white text-[9.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                                      >
+                                        {t('frozen.btn_unfreeze_short')}
+                                      </button>
+                                    </span>
+                                  )
+                                })()}
                               </div>
                             </td>
                             <td className="py-3.5 px-4 text-center font-mono font-medium text-label-slate-700 whitespace-nowrap">
@@ -4330,6 +4399,30 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
               className="w-44 bg-panel rounded-xl shadow-xl border border-slate-200/80 py-1 z-[80] text-xs text-label-slate-700 animate-in fade-in duration-100 divide-y divide-slate-100"
             >
               <div className="py-1">
+                {frozenProviders.some((f) => f.provider.toLowerCase() === menuProv.id.toLowerCase()) && (
+                  <button
+                    type="button"
+                    disabled={unfreezingProvider === menuProv.id}
+                    onClick={async () => {
+                      setOpenMenuId(null)
+                      setUnfreezingProvider(menuProv.id)
+                      try {
+                        const res = await api.unfreezeProvider(menuProv.id)
+                        setFrozenProviders(res?.frozen_providers || [])
+                        showToast(t('frozen.toast_unfrozen', { provider: menuProv.name }), 'success')
+                        void loadConfigData(true)
+                      } catch (err: any) {
+                        showToast(err?.message || t('frozen.toast_unfreeze_err'), 'error')
+                      } finally {
+                        setUnfreezingProvider(null)
+                      }
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-label-amber-800 hover:bg-amber-50 font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-label-amber-600" />
+                    <span>{t('frozen.btn_unfreeze_now')}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -4465,6 +4558,21 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-50 text-label-amber-700 text-xs font-medium">
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                         {t('providers.missing_credentials_warning')}
+                      </span>
+                    )
+                  }
+                  const drawerFrozen = frozenProviders.find(
+                    (f) => f.provider.toLowerCase() === selectedProvider.id.toLowerCase()
+                  )
+                  if (drawerFrozen) {
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 text-label-amber-800 text-xs font-medium">
+                        <Snowflake className="w-3 h-3 text-label-amber-600 shrink-0" />
+                        <span>
+                          {t('frozen.badge_paused_short', {
+                            remaining: formatFreezeRemaining(drawerFrozen.remaining_ms, t),
+                          })}
+                        </span>
                       </span>
                     )
                   }
@@ -4671,6 +4779,72 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
             <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
             {activeTab === 'overview' && (
               <div className="space-y-5">
+              {(() => {
+                const drawerFrozen = frozenProviders.find(
+                  (f) => f.provider.toLowerCase() === selectedProvider.id.toLowerCase()
+                )
+                if (!drawerFrozen) return null
+                const remText = formatFreezeRemaining(drawerFrozen.remaining_ms, t)
+                const clockText = formatResumeClock(drawerFrozen.until_unix_ms, t)
+                const reasonLabel = getFreezeReasonLabel(drawerFrozen.reason, t)
+                const isBusy = unfreezingProvider === selectedProvider.id
+                return (
+                  <div className="rounded-xl border border-amber-200/80 bg-amber-50/75 p-3.5 space-y-2.5">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-7 h-7 rounded-lg bg-amber-100/90 text-label-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                        <Snowflake className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-bold text-label-slate-900">
+                            {t('frozen.drawer_title')}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-panel border border-amber-200/80 text-[10px] font-semibold text-label-amber-800">
+                            {reasonLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-label-slate-600 leading-relaxed">
+                          {clockText
+                            ? t('frozen.drawer_desc_time', { remaining: remText, time: clockText })
+                            : t('frozen.drawer_desc', { remaining: remText })}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pl-9">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setUnfreezingProvider(selectedProvider.id)
+                          try {
+                            const res = await api.unfreezeProvider(selectedProvider.id)
+                            setFrozenProviders(res?.frozen_providers || [])
+                            showToast(t('frozen.toast_unfrozen', { provider: selectedProvider.name }), 'success')
+                            void loadConfigData(true)
+                          } catch (err: any) {
+                            showToast(err?.message || t('frozen.toast_unfreeze_err'), 'error')
+                          } finally {
+                            setUnfreezingProvider(null)
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
+                        <span>{t('frozen.btn_unfreeze_now')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={testing || isSaving || isVerifyingAuth}
+                        onClick={() => void handleTestConnection(selectedProvider.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200/90 bg-panel hover:bg-slate-50 text-label-slate-700 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Wifi className="w-3 h-3 text-label-violet-600" />
+                        <span>{t('frozen.btn_test_to_unfreeze')}</span>
+                      </button>
+                    </div>
+                  </div>
+                )
+              })()}
               {(() => {
                 const protocolOptions = [
                   { value: 'openai_chat', label: t('providers.modal_type_openai_chat') },

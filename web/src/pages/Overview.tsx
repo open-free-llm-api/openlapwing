@@ -24,6 +24,7 @@ import {
   Plus,
   Wifi,
   Loader2,
+  Snowflake,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -38,9 +39,11 @@ import {
 } from '../components/ProviderIcons'
 import { OverviewSetup, SetupAgentNudge } from '../components/OverviewSetup'
 import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
+import { FrozenProvidersBanner } from '../components/FrozenProvidersBanner'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatProviderLabel } from '../utils/providerDisplay'
+import { formatFreezeRemaining } from '../utils/freezeFormat'
 
 interface OverviewPageProps {
   onNavigateTab?: (tab: string, extra?: any) => void
@@ -113,6 +116,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const [isPaused, setIsPaused] = useState(false)
   const [isReloading, setIsReloading] = useState(false)
   const [quickVerifying, setQuickVerifying] = useState(false)
+  const [unfreezingProvider, setUnfreezingProvider] = useState<string | null>(null)
   const [copiedEndpoint, setCopiedEndpoint] = useState(false)
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null)
   const toastTimerRef = useRef<number | null>(null)
@@ -644,6 +648,46 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       )}
 
       {!showSetup && updateInfo && onOpenAbout && <UpdateBanner info={updateInfo} onView={onOpenAbout} />}
+
+      {!showSetup && (stats.frozen_providers?.length ?? 0) > 0 && (
+        <FrozenProvidersBanner
+          frozenProviders={stats.frozen_providers || []}
+          activeProviderCount={activeProvidersCount}
+          onUnfrozen={(next) => {
+            setStats((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    frozen_providers: next,
+                    providers: prev.providers?.map((ph) => {
+                      const match = next.find((f) => f.provider.toLowerCase() === ph.name.toLowerCase())
+                      return match
+                        ? {
+                            ...ph,
+                            frozen: true,
+                            frozen_remaining_ms: match.remaining_ms,
+                            frozen_until_unix_ms: match.until_unix_ms,
+                            frozen_reason: match.reason,
+                            frozen_level: match.level,
+                          }
+                        : {
+                            ...ph,
+                            frozen: false,
+                            frozen_remaining_ms: 0,
+                            frozen_until_unix_ms: 0,
+                            frozen_reason: '',
+                            frozen_level: 0,
+                          }
+                    }),
+                  }
+                : prev
+            )
+            void loadData()
+          }}
+          onAddProvider={() => onNavigateTab?.('providers', { action: 'add' })}
+          onNotify={showToast}
+        />
+      )}
 
       {showSetup ? (
         <OverviewSetup
@@ -1397,6 +1441,34 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                           <span className="flex items-center gap-1 text-[11px] text-label-slate-400 font-medium">
                             <span className="w-1.5 h-1.5 rounded-full bg-slate-300"></span>
                             {t('common.offline')}
+                          </span>
+                        ) : pStat?.frozen ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-label-amber-700 font-medium">
+                            <Snowflake className="w-3 h-3 text-label-amber-600 shrink-0" />
+                            <span>
+                              {t('frozen.badge_paused_short', {
+                                remaining: formatFreezeRemaining(pStat.frozen_remaining_ms || 60000, t),
+                              })}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={unfreezingProvider === p.name}
+                              onClick={async () => {
+                                setUnfreezingProvider(p.name)
+                                try {
+                                  await api.unfreezeProvider(p.name)
+                                  showToast(t('frozen.toast_unfrozen', { provider: p.label ? formatProviderLabel(p) : p.name }), 'success')
+                                  await loadData()
+                                } catch (e: any) {
+                                  showToast(e?.message || t('frozen.toast_unfreeze_err'), 'error')
+                                } finally {
+                                  setUnfreezingProvider(null)
+                                }
+                              }}
+                              className="px-1.5 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {t('frozen.btn_unfreeze_short')}
+                            </button>
                           </span>
                         ) : isDegraded ? (
                           <span className="flex items-center gap-1.5 text-[11px] text-label-rose-600 font-medium">

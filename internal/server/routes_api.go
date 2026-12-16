@@ -12,29 +12,35 @@ import (
 )
 
 type RouteTargetStatus struct {
-	Provider         string   `json:"provider,omitempty"`
-	Model            string   `json:"model"`
-	Enabled          bool     `json:"enabled"`
-	Available        bool     `json:"available"`
-	MatchedProviders []string `json:"matched_providers,omitempty"`
-	Reason           string   `json:"reason,omitempty"`
-	LatencyMs        int64    `json:"latency_ms,omitempty"`
+	Provider          string   `json:"provider,omitempty"`
+	Model             string   `json:"model"`
+	Enabled           bool     `json:"enabled"`
+	Available         bool     `json:"available"`
+	MatchedProviders  []string `json:"matched_providers,omitempty"`
+	Reason            string   `json:"reason,omitempty"`
+	LatencyMs         int64    `json:"latency_ms,omitempty"`
+	Frozen            bool     `json:"frozen,omitempty"`
+	FrozenRemainingMs int64    `json:"frozen_remaining_ms,omitempty"`
+	FrozenUntilUnixMs int64    `json:"frozen_until_unix_ms,omitempty"`
+	FrozenReason      string   `json:"frozen_reason,omitempty"`
 }
 
 type RouteStatusItem struct {
-	ID               string              `json:"id"`
-	Description      string              `json:"description,omitempty"`
-	Strategy         string              `json:"strategy"`
-	Enabled          bool                `json:"enabled"`
-	Builtin          bool                `json:"builtin"`
-	OverridesModel   bool                `json:"overrides_model"`
-	Available        bool                `json:"available"`
-	AvailableTargets int                 `json:"available_targets"`
-	EnabledTargets   int                 `json:"enabled_targets"`
-	TotalTargets     int                 `json:"total_targets"`
-	PoolProviders    int                 `json:"pool_providers,omitempty"`
-	PoolModels       int                 `json:"pool_models,omitempty"`
-	Targets          []RouteTargetStatus `json:"targets"`
+	ID                string              `json:"id"`
+	Description       string              `json:"description,omitempty"`
+	Strategy          string              `json:"strategy"`
+	Enabled           bool                `json:"enabled"`
+	Builtin           bool                `json:"builtin"`
+	OverridesModel    bool                `json:"overrides_model"`
+	Available         bool                `json:"available"`
+	AllFrozen         bool                `json:"all_frozen,omitempty"`
+	FrozenRemainingMs int64               `json:"frozen_remaining_ms,omitempty"`
+	AvailableTargets  int                 `json:"available_targets"`
+	EnabledTargets    int                 `json:"enabled_targets"`
+	TotalTargets      int                 `json:"total_targets"`
+	PoolProviders     int                 `json:"pool_providers,omitempty"`
+	PoolModels        int                 `json:"pool_models,omitempty"`
+	Targets           []RouteTargetStatus `json:"targets"`
 }
 
 func isProviderModelDisabled(p config.ProviderConfig, modelName string) bool {
@@ -69,8 +75,17 @@ func providerOffersModel(p config.ProviderConfig, targetModel string) (bool, str
 }
 
 func evaluateRoutesStatus(cfg *config.Config, autoPool ...router.AutoPoolCandidate) []RouteStatusItem {
+	return evaluateRoutesStatusWithFrozen(cfg, autoPool, nil)
+}
+
+func evaluateRoutesStatusWithFrozen(cfg *config.Config, autoPool []router.AutoPoolCandidate, frozenList []router.FrozenProviderStatus) []RouteStatusItem {
 	if cfg == nil {
 		return nil
+	}
+
+	frozenByLower := make(map[string]router.FrozenProviderStatus, len(frozenList))
+	for _, fp := range frozenList {
+		frozenByLower[strings.ToLower(strings.TrimSpace(fp.Provider))] = fp
 	}
 
 	activeSet := make(map[string]bool)
@@ -133,6 +148,14 @@ func evaluateRoutesStatus(cfg *config.Config, autoPool ...router.AutoPoolCandida
 					ts.Reason = "provider_inactive"
 				} else if isProviderModelDisabled(p, t.Model) {
 					ts.Reason = "model_disabled"
+				} else if fp, isFrozen := frozenByLower[strings.ToLower(p.Name)]; isFrozen {
+					ts.Available = false
+					ts.MatchedProviders = []string{p.Name}
+					ts.Reason = "frozen"
+					ts.Frozen = true
+					ts.FrozenRemainingMs = fp.RemainingMs
+					ts.FrozenUntilUnixMs = fp.UntilUnixMs
+					ts.FrozenReason = fp.Reason
 				} else {
 					ts.Available = true
 					ts.MatchedProviders = []string{p.Name}
@@ -140,18 +163,37 @@ func evaluateRoutesStatus(cfg *config.Config, autoPool ...router.AutoPoolCandida
 				}
 			} else {
 				var matched []string
+				var unfrozen []string
+				var minFrozen router.FrozenProviderStatus
+				hasMinFrozen := false
 				for _, p := range cfg.Providers {
 					if !activeSet[strings.ToLower(p.Name)] {
 						continue
 					}
 					if ok, exact := providerOffersModel(p, t.Model); ok && !isProviderModelDisabled(p, exact) {
 						matched = append(matched, p.Name)
+						if fp, isFrozen := frozenByLower[strings.ToLower(p.Name)]; isFrozen {
+							if !hasMinFrozen || fp.RemainingMs < minFrozen.RemainingMs {
+								minFrozen = fp
+								hasMinFrozen = true
+							}
+						} else {
+							unfrozen = append(unfrozen, p.Name)
+						}
 					}
 				}
-				if len(matched) > 0 {
+				if len(unfrozen) > 0 {
 					ts.Available = true
-					ts.MatchedProviders = matched
+					ts.MatchedProviders = unfrozen
 					availCount++
+				} else if len(matched) > 0 && hasMinFrozen {
+					ts.Available = false
+					ts.MatchedProviders = matched
+					ts.Reason = "frozen"
+					ts.Frozen = true
+					ts.FrozenRemainingMs = minFrozen.RemainingMs
+					ts.FrozenUntilUnixMs = minFrozen.UntilUnixMs
+					ts.FrozenReason = minFrozen.Reason
 				} else {
 					ts.Reason = "no_matching_provider"
 				}
@@ -160,6 +202,22 @@ func evaluateRoutesStatus(cfg *config.Config, autoPool ...router.AutoPoolCandida
 		}
 
 		routeAvail := availCount > 0
+		routeAllFrozen := false
+		var routeFrozenRemMs int64
+		if !routeAvail && enabledCount > 0 {
+			frozenTargets := 0
+			for _, ts := range targetStatuses {
+				if ts.Enabled && ts.Frozen {
+					frozenTargets++
+					if routeFrozenRemMs == 0 || (ts.FrozenRemainingMs > 0 && ts.FrozenRemainingMs < routeFrozenRemMs) {
+						routeFrozenRemMs = ts.FrozenRemainingMs
+					}
+				}
+			}
+			if frozenTargets > 0 && frozenTargets == enabledCount {
+				routeAllFrozen = true
+			}
+		}
 		poolProviders := 0
 		poolModels := 0
 		if isAuto && strategy == config.RouteStrategyAutoPool {
@@ -168,45 +226,73 @@ func evaluateRoutesStatus(cfg *config.Config, autoPool ...router.AutoPoolCandida
 			targetStatuses = make([]RouteTargetStatus, 0, len(autoPool))
 			enabledCount = len(autoPool)
 			availCount = 0
+			routeAllFrozen = false
+			routeFrozenRemMs = 0
 			if len(autoPool) > 0 {
+				frozenTargets := 0
 				for _, ap := range autoPool {
-					isAvail := ap.CooldownMs <= 0
+					isAvail := ap.CooldownMs <= 0 && !ap.Frozen
 					reason := ""
+					var fRem, fUntil int64
+					var fReason string
 					if isAvail {
 						availCount++
+					} else if ap.Frozen {
+						reason = "frozen"
+						frozenTargets++
+						fRem = ap.CooldownMs
+						if fp, ok := frozenByLower[strings.ToLower(strings.TrimSpace(ap.Provider))]; ok {
+							fRem = fp.RemainingMs
+							fUntil = fp.UntilUnixMs
+							fReason = fp.Reason
+						}
+						if routeFrozenRemMs == 0 || (fRem > 0 && fRem < routeFrozenRemMs) {
+							routeFrozenRemMs = fRem
+						}
 					} else {
 						reason = "cooldown"
 					}
 					targetStatuses = append(targetStatuses, RouteTargetStatus{
-						Provider:         ap.Provider,
-						Model:            ap.Model,
-						Enabled:          true,
-						Available:        isAvail,
-						MatchedProviders: []string{ap.Provider},
-						Reason:           reason,
-						LatencyMs:        ap.LatencyMs,
+						Provider:          ap.Provider,
+						Model:             ap.Model,
+						Enabled:           true,
+						Available:         isAvail,
+						MatchedProviders:  []string{ap.Provider},
+						Reason:            reason,
+						LatencyMs:         ap.LatencyMs,
+						Frozen:            ap.Frozen,
+						FrozenRemainingMs: fRem,
+						FrozenUntilUnixMs: fUntil,
+						FrozenReason:      fReason,
 					})
 				}
-				routeAvail = availCount > 0 || activePoolModels > 0
+				if availCount == 0 && frozenTargets == len(autoPool) {
+					routeAvail = false
+					routeAllFrozen = true
+				} else {
+					routeAvail = availCount > 0 || activePoolModels > 0
+				}
 			} else {
 				routeAvail = activePoolModels > 0
 			}
 		}
 
 		items = append(items, RouteStatusItem{
-			ID:               rc.ID,
-			Description:      rc.Description,
-			Strategy:         strategy,
-			Enabled:          rc.IsEnabled(),
-			Builtin:          isAuto,
-			OverridesModel:   !isAuto && realModelIDs[strings.ToLower(rc.ID)],
-			Available:        routeAvail,
-			AvailableTargets: availCount,
-			EnabledTargets:   enabledCount,
-			TotalTargets:     len(targetStatuses),
-			PoolProviders:    poolProviders,
-			PoolModels:       poolModels,
-			Targets:          targetStatuses,
+			ID:                rc.ID,
+			Description:       rc.Description,
+			Strategy:          strategy,
+			Enabled:           rc.IsEnabled(),
+			Builtin:           isAuto,
+			OverridesModel:    !isAuto && realModelIDs[strings.ToLower(rc.ID)],
+			Available:         routeAvail,
+			AllFrozen:         routeAllFrozen,
+			FrozenRemainingMs: routeFrozenRemMs,
+			AvailableTargets:  availCount,
+			EnabledTargets:    enabledCount,
+			TotalTargets:      len(targetStatuses),
+			PoolProviders:     poolProviders,
+			PoolModels:        poolModels,
+			Targets:           targetStatuses,
 		})
 	}
 	return items
@@ -320,10 +406,12 @@ func (s *Server) persistRoutes(nextRoutes []config.RouteConfig) (*config.Config,
 
 func (s *Server) currentRoutesStatus(cfg *config.Config) []RouteStatusItem {
 	var pool []router.AutoPoolCandidate
+	var frozen []router.FrozenProviderStatus
 	if s.router != nil {
 		pool = s.router.PreviewAutoPool()
+		frozen = s.router.FrozenProviders()
 	}
-	return evaluateRoutesStatus(cfg, pool...)
+	return evaluateRoutesStatusWithFrozen(cfg, pool, frozen)
 }
 
 func (s *Server) handleAPIRoutes(w http.ResponseWriter, r *http.Request) {
@@ -515,8 +603,9 @@ func (s *Server) frozenProviders() []router.FrozenProviderStatus {
 	return s.router.FrozenProviders()
 }
 
-// handleAPIProviderUnfreeze manually lifts a provider's rate-limit freeze
-// (repeated 429s). Localhost only, like other admin endpoints.
+// handleAPIProviderUnfreeze manually lifts one or all providers' rate-limit
+// freezes (and clears any lingering cooldowns). Localhost only, like other
+// admin endpoints.
 func (s *Server) handleAPIProviderUnfreeze(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method != http.MethodPost {
@@ -529,18 +618,43 @@ func (s *Server) handleAPIProviderUnfreeze(w http.ResponseWriter, r *http.Reques
 	}
 	var body struct {
 		Provider string `json:"provider"`
+		All      bool   `json:"all"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil || strings.TrimSpace(body.Provider) == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	prov := strings.TrimSpace(body.Provider)
+	unfreezeAll := body.All || prov == "*"
+	if !unfreezeAll && prov == "" {
 		writeJSONError(w, http.StatusBadRequest, "provider is required")
 		return
 	}
 	wasFrozen := false
+	unfrozenCount := 0
 	if s.router != nil {
-		wasFrozen = s.router.UnfreezeProvider(strings.TrimSpace(body.Provider))
+		if unfreezeAll {
+			unfrozenCount = s.router.UnfreezeAllProviders()
+			wasFrozen = unfrozenCount > 0
+		} else {
+			wasFrozen = s.router.UnfreezeProvider(prov)
+			if wasFrozen {
+				unfrozenCount = 1
+			}
+		}
+	}
+	if s.metrics != nil {
+		cfg := s.GetConfig()
+		for _, p := range cfg.Providers {
+			if unfreezeAll || strings.EqualFold(p.Name, prov) {
+				s.metrics.SyncProviderHealthFromModelStatus(p)
+			}
+		}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"status":           "ok",
 		"was_frozen":       wasFrozen,
+		"unfrozen_count":   unfrozenCount,
 		"frozen_providers": s.frozenProviders(),
 	})
 }

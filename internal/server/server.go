@@ -91,6 +91,8 @@ type Server struct {
 	updateHTTPClient  *http.Client
 	updateEndpointURL string
 	updateFallbackURL string
+	proxyLimiter      *proxyRateLimiter
+	frozenBackoff     *frozenWallBackoff
 	mu                sync.RWMutex
 }
 
@@ -197,6 +199,8 @@ func NewServer(cfg *config.Config, r *router.Router, m *metrics.Manager, client 
 		appMode:        "cli",
 		client:         client,
 		adapters:       adapters,
+		proxyLimiter:   newProxyRateLimiter(defaultProxyRateLimitFromEnv()),
+		frozenBackoff:  newFrozenWallBackoff(defaultFrozenWallDelay),
 	}
 	srv.telemetry = srv.newTelemetryClient()
 	return srv
@@ -535,7 +539,7 @@ func (s *Server) Routes() http.Handler {
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, x-goog-api-key, anthropic-version, anthropic-beta, x-opencode-session, X-Target-Provider, X-Provider, X-Gateway-Provider, X-Codex-Version, X-No-Fallback, X-Test")
-		w.Header().Set("Access-Control-Expose-Headers", "X-Provider, X-Gateway-Upstream, X-Gateway-Model, X-Request-ID")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Provider, X-Gateway-Upstream, X-Gateway-Model, X-Request-ID, Retry-After")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -547,6 +551,11 @@ func (s *Server) Routes() http.Handler {
 				writeJSONError(w, http.StatusForbidden, "forbidden host header (DNS rebinding protection)")
 				return
 			}
+		}
+
+		// Guard proxied inference endpoints against runaway client retry loops.
+		if isProxyEndpoint && !s.checkInboundProxyRateLimit(w, r) {
+			return
 		}
 
 		if isProxyEndpoint {
@@ -868,7 +877,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	res, err := s.executeLLMWithTelemetry(r.Context(), telemetry.ProtocolOpenAIResponses, codexReq)
 	if err != nil {
 		log.Printf("[Responses] request error: %v", err)
-		setRetryAfterHeader(w, err)
+		s.prepareFrozenErrorResponse(w, r, err)
 		statusCode, errType, errCode := classifyUpstreamError(err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
@@ -1052,7 +1061,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.executeLLMWithTelemetry(r.Context(), telemetry.ProtocolOpenAIChat, codexReq)
 	if err != nil {
-		setRetryAfterHeader(w, err)
+		s.prepareFrozenErrorResponse(w, r, err)
 		statusCode, errType, errCode := classifyUpstreamError(err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
@@ -1963,10 +1972,27 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 	paused := s.paused
 	s.mu.RUnlock()
 	data := s.metrics.GetDashboardData(curCfg)
+	frozenList := s.frozenProviders()
+	if len(frozenList) > 0 && len(data.Providers) > 0 {
+		frozenMap := make(map[string]router.FrozenProviderStatus, len(frozenList))
+		for _, fp := range frozenList {
+			frozenMap[strings.ToLower(strings.TrimSpace(fp.Provider))] = fp
+		}
+		for i := range data.Providers {
+			if fp, ok := frozenMap[strings.ToLower(strings.TrimSpace(data.Providers[i].Name))]; ok {
+				data.Providers[i].Frozen = true
+				data.Providers[i].FrozenRemainingMs = fp.RemainingMs
+				data.Providers[i].FrozenUntilUnixMs = fp.UntilUnixMs
+				data.Providers[i].FrozenReason = fp.Reason
+				data.Providers[i].FrozenLevel = fp.Level
+			}
+		}
+	}
 	respMap := make(map[string]interface{})
 	b, _ := json.Marshal(data)
 	_ = json.Unmarshal(b, &respMap)
 	respMap["paused"] = paused
+	respMap["frozen_providers"] = frozenList
 	respMap["avg_duration_ms"] = data.AvgLatencyMs
 	respMap["avg_latency_ms"] = data.AvgLatencyMs
 	respMap["success_rate"] = data.SuccessRate
@@ -3100,6 +3126,9 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 			status = "healthy"
 			errMsg = ""
 			updatedAt, _ = s.recordProviderModelProbe(provName, testModel, true, dur.Milliseconds(), "", false)
+			if s.router != nil {
+				s.router.UnfreezeProvider(provName)
+			}
 			break
 		}
 		redacted := redactProviderSecrets(err, targetProv)
@@ -3367,6 +3396,9 @@ func (s *Server) handleAPIModelTest(w http.ResponseWriter, r *http.Request) {
 
 	var updatedAt int64
 	providerDisabled := false
+	if status == "healthy" && strings.TrimSpace(req.Provider) != "" && s.router != nil {
+		s.router.UnfreezeProvider(strings.TrimSpace(req.Provider))
+	}
 	if req.Persist && strings.TrimSpace(req.Provider) != "" {
 		updatedAt, providerDisabled = s.recordProviderModelProbe(req.Provider, testModel, status == "healthy", dur.Milliseconds(), errMsg, !req.DeferAutoDisable)
 	}
@@ -4232,7 +4264,6 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, r *http.Request, c
 
 	if err != nil {
 		log.Printf("[Responses] stream error: %v", err)
-		setRetryAfterHeader(w, err)
 		statusCode, errType, errCode := classifyUpstreamError(err)
 		streamMu.Lock()
 		alreadyStarted := sseStarted
@@ -4242,6 +4273,7 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, r *http.Request, c
 			strings.Contains(errLower, "incomplete tool call") ||
 			strings.Contains(errLower, "upstream stopped:")
 		if !alreadyStarted && !isMidStreamErr {
+			s.prepareFrozenErrorResponse(w, r, err)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(statusCode)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -4511,12 +4543,12 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, codexR
 
 	if err != nil {
 		log.Printf("[Chat] stream error: %v", err)
-		setRetryAfterHeader(w, err)
 		statusCode, errType, errCode := classifyUpstreamError(err)
 		streamMu.Lock()
 		alreadyStarted := sseStarted
 		streamMu.Unlock()
 		if !alreadyStarted {
+			s.prepareFrozenErrorResponse(w, r, err)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(statusCode)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{

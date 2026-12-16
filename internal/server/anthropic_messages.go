@@ -685,7 +685,7 @@ func (s *Server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 
 	res, err := s.executeLLMWithTelemetry(r.Context(), telemetry.ProtocolAnthropicMessages, codexReq)
 	if err != nil {
-		setRetryAfterHeader(w, err)
+		s.prepareFrozenErrorResponse(w, r, err)
 		statusCode, errType, _ := classifyUpstreamError(err)
 		writeAnthropicError(w, statusCode, errType, err.Error())
 		return
@@ -993,7 +993,7 @@ func (s *Server) handleAnthropicStream(w http.ResponseWriter, r *http.Request, c
 		}
 		streamMu.Unlock()
 		if !started {
-			setRetryAfterHeader(w, err)
+			s.prepareFrozenErrorResponse(w, r, err)
 			statusCode, errType, _ := classifyUpstreamError(err)
 			writeAnthropicError(w, statusCode, errType, err.Error())
 		}

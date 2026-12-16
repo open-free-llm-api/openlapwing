@@ -398,6 +398,10 @@ func ClassifyLLMError(ctxErr, err error, statusCode int) (category string, code 
 	}
 
 	// 5. Rate limit (429)
+	var frozenErr interface{ IsRateLimitFrozen() bool }
+	if (errors.As(err, &frozenErr) && frozenErr.IsRateLimitFrozen()) || strings.Contains(lower, "rate limit freeze active") {
+		return ErrorCategoryRateLimit429, "rate_limit_frozen", http.StatusTooManyRequests
+	}
 	if explicitHTTP == http.StatusTooManyRequests ||
 		strings.Contains(lower, "resource_exhausted") ||
 		strings.Contains(lower, "rate_limit") ||

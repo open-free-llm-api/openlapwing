@@ -12,6 +12,11 @@ export interface ProviderHealth {
   last_latency_ms?: number
   last_check?: string
   last_error?: string
+  frozen?: boolean
+  frozen_remaining_ms?: number
+  frozen_until_unix_ms?: number
+  frozen_reason?: string
+  frozen_level?: number
 }
 
 export interface StatsData {
@@ -34,6 +39,7 @@ export interface StatsData {
   upstream_count?: number
   available_models?: number
   providers?: ProviderHealth[]
+  frozen_providers?: FrozenProviderStatus[]
 }
 
 export interface ChartPoint {
@@ -243,11 +249,19 @@ export interface RouteTargetStatus {
   matched_providers?: string[]
   reason?: string
   latency_ms?: number
+  frozen?: boolean
+  frozen_remaining_ms?: number
+  frozen_until_unix_ms?: number
+  frozen_reason?: string
 }
 
 export interface FrozenProviderStatus {
   provider: string
+  label?: string
   remaining_ms: number
+  until_unix_ms?: number
+  reason?: string
+  level?: number
 }
 
 export interface RouteStatusItem {
@@ -258,6 +272,8 @@ export interface RouteStatusItem {
   builtin: boolean
   overrides_model: boolean
   available: boolean
+  all_frozen?: boolean
+  frozen_remaining_ms?: number
   available_targets: number
   enabled_targets: number
   total_targets: number
@@ -842,9 +858,14 @@ export const api = {
   getRoutes: () =>
     request<{ routes: RouteStatusItem[]; frozen_providers?: FrozenProviderStatus[] }>('/api/routes'),
   unfreezeProvider: (provider: string) =>
-    request<{ status: string; was_frozen: boolean; frozen_providers?: FrozenProviderStatus[] }>(
+    request<{ status: string; was_frozen: boolean; unfrozen_count?: number; frozen_providers?: FrozenProviderStatus[] }>(
       '/api/providers/unfreeze',
       { method: 'POST', body: JSON.stringify({ provider }) }
+    ),
+  unfreezeAllProviders: () =>
+    request<{ status: string; was_frozen: boolean; unfrozen_count?: number; frozen_providers?: FrozenProviderStatus[] }>(
+      '/api/providers/unfreeze',
+      { method: 'POST', body: JSON.stringify({ all: true }) }
     ),
   createRoute: (route: RouteConfig) =>
     request<{ status: string; routes: RouteStatusItem[] }>('/api/routes', {

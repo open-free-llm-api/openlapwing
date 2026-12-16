@@ -76,7 +76,7 @@ func (a *GoogleAIStudioAdapter) Execute(ctx context.Context, client *http.Client
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("AI Studio returned HTTP %d: %s", resp.StatusCode, readUpstreamErrorBody(resp.Body))
+		return nil, newUpstreamHTTPError(resp, "AI Studio returned HTTP %d: %s", resp.StatusCode, readUpstreamErrorBody(resp.Body))
 	}
 	respBytes, err := readUpstreamBody(resp.Body, maxUpstreamResponseBytes)
 	if err != nil {
@@ -112,7 +112,7 @@ func (a *GoogleAIStudioAdapter) ExecuteStream(ctx context.Context, client *http.
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("AI Studio returned HTTP %d: %s", resp.StatusCode, readUpstreamErrorBody(resp.Body))
+		return nil, newUpstreamHTTPError(resp, "AI Studio returned HTTP %d: %s", resp.StatusCode, readUpstreamErrorBody(resp.Body))
 	}
 
 	return ParseGeminiSSEStreamWithOrigin(resp.Body, prov.Name, cleanModel, nameMap, onChunk)

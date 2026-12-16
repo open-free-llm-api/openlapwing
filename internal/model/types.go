@@ -521,21 +521,26 @@ type HourlyPoint struct {
 }
 
 type ProviderHealth struct {
-	Name         string   `json:"name"`
-	Type         string   `json:"type"`
-	Active       bool     `json:"active"`
-	Status       string   `json:"status"`
-	TotalCalls   int      `json:"total_calls"`
-	SuccessCalls int      `json:"success_calls"`
-	SuccessRate  float64  `json:"success_rate"`
-	CachedTokens int      `json:"cached_tokens"`
-	CacheHits    int      `json:"cache_hits"`
-	CacheHitRate float64  `json:"cache_hit_rate"`
-	AvgLatencyMs int64    `json:"avg_latency_ms"`
-	LastLatency  int64    `json:"last_latency_ms"`
-	LastCheck    string   `json:"last_check"`
-	LastError    string   `json:"last_error,omitempty"`
-	Models       []string `json:"models"`
+	Name              string   `json:"name"`
+	Type              string   `json:"type"`
+	Active            bool     `json:"active"`
+	Status            string   `json:"status"`
+	TotalCalls        int      `json:"total_calls"`
+	SuccessCalls      int      `json:"success_calls"`
+	SuccessRate       float64  `json:"success_rate"`
+	CachedTokens      int      `json:"cached_tokens"`
+	CacheHits         int      `json:"cache_hits"`
+	CacheHitRate      float64  `json:"cache_hit_rate"`
+	AvgLatencyMs      int64    `json:"avg_latency_ms"`
+	LastLatency       int64    `json:"last_latency_ms"`
+	LastCheck         string   `json:"last_check"`
+	LastError         string   `json:"last_error,omitempty"`
+	Models            []string `json:"models"`
+	Frozen            bool     `json:"frozen,omitempty"`
+	FrozenRemainingMs int64    `json:"frozen_remaining_ms,omitempty"`
+	FrozenUntilUnixMs int64    `json:"frozen_until_unix_ms,omitempty"`
+	FrozenReason      string   `json:"frozen_reason,omitempty"`
+	FrozenLevel       int      `json:"frozen_level,omitempty"`
 }
 
 type ChartPoint struct {
