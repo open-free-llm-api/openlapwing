@@ -341,6 +341,7 @@ export interface GatewayHealthResponse {
 export interface UpdateCheckResult {
   current_version: string
   channel: string
+  app_mode?: 'desktop' | 'cli' | string
   latest_version?: string
   update_available: boolean
   status: 'up_to_date' | 'update_available' | 'no_releases' | 'error'
@@ -351,6 +352,35 @@ export interface UpdateCheckResult {
   checked_at: string
   cached?: boolean
   error?: string
+  self_update_supported?: boolean
+  self_update_reason?: string
+  self_update_detail?: string
+  asset_name?: string
+  asset_size?: number
+}
+
+export type SelfUpdatePhase =
+  | 'idle'
+  | 'downloading'
+  | 'verifying'
+  | 'preparing'
+  | 'ready'
+  | 'applying'
+  | 'restarting'
+  | 'error'
+
+export interface SelfUpdateStatus {
+  phase: SelfUpdatePhase
+  target_version?: string
+  asset_name?: string
+  bytes_downloaded?: number
+  bytes_total?: number
+  percent: number
+  speed_bytes_per_sec?: number
+  error?: string
+  supported: boolean
+  unsupported_reason?: string
+  unsupported_detail?: string
 }
 
 export interface AgentInfo {
@@ -738,6 +768,10 @@ export const api = {
   getGatewayHealth: () => request<GatewayHealthResponse>('/api/health'),
   checkForUpdates: (force = false) =>
     request<UpdateCheckResult>(`/api/update/check${force ? '?force=1' : ''}`),
+  getUpdateStatus: () => request<SelfUpdateStatus>('/api/update/status'),
+  startUpdateDownload: () => request<SelfUpdateStatus>('/api/update/download', { method: 'POST' }),
+  cancelUpdateDownload: () => request<SelfUpdateStatus>('/api/update/cancel', { method: 'POST' }),
+  applyUpdate: () => request<SelfUpdateStatus>('/api/update/apply', { method: 'POST' }),
   reloadGateway: () => request<{ success: boolean; message: string; restart_required?: boolean }>('/api/gateway/reload', { method: 'POST' }),
   toggleGateway: () => request<{ success: boolean; paused: boolean }>('/api/gateway/toggle', { method: 'POST' }),
   stopGateway: () => request<{ success: boolean; message: string }>('/api/gateway/stop', { method: 'POST' }),

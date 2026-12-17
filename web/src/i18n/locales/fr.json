@@ -76,7 +76,8 @@
     "desc": "Vous utilisez {{current}}",
     "action": "Voir la mise à jour",
     "dismiss": "Ignorer",
-    "upgraded_toast": "Mis à jour de {{from}} vers {{to}}"
+    "upgraded_toast": "Mis à jour de {{from}} vers {{to}}",
+    "cli_hint": "Exécutez `lapwing upgrade` sur votre serveur pour mettre à jour"
   },
   "common": {
     "online": "EN LIGNE",
@@ -1277,7 +1278,24 @@
     "telemetry_desc": "Envoyer des métriques anonymes d'utilisation et d'erreurs pour aider à améliorer OpenLapwing. Les clés API, prompts et chemins de fichiers locaux ne sont jamais collectés.",
     "telemetry_toggle_label": "Activer la télémétrie anonyme",
     "telemetry_env_disabled_hint": "Désactivée par variable d'environnement (DO_NOT_TRACK / LAPWING_TELEMETRY).",
-    "lang_zh": "简体中文"
+    "lang_zh": "简体中文",
+    "about_update_retry": "Réessayer la mise à jour",
+    "about_update_manual_download": "Téléchargement manuel",
+    "about_update_phase_downloading": "Téléchargement de {{version}}...",
+    "about_update_phase_verifying": "Vérification de la somme SHA-256...",
+    "about_update_phase_preparing": "Préparation du paquet de mise à jour...",
+    "about_update_ready_desc": "{{version}} vérifiée et prête à être installée.",
+    "about_update_restart_now": "Redémarrer pour mettre à jour",
+    "about_update_restart_note": "Une sauvegarde locale de la base de données est créée automatiquement avant le remplacement. Les requêtes d'agents en cours seront brièvement interrompues lors du redémarrage.",
+    "about_update_restarting": "Application de la mise à jour et redémarrage d'OpenLapwing ({{version}})...",
+    "about_update_restart_timeout": "Le redémarrage prend plus de temps que prévu. Si OpenLapwing ne se rouvre pas automatiquement, lancez-le manuellement.",
+    "about_update_cli_hint": "Mode CLI / serveur actif. Par sécurité, le remplacement du binaire depuis l'interface web est désactivé — exécutez cette commande sur le serveur hôte :",
+    "about_update_hint_readonly": "OpenLapwing s'exécute depuis une image disque en lecture seule. Déplacez OpenLapwing.app dans /Applications pour activer la mise à jour en un clic.",
+    "about_update_hint_deb": "Installé via paquet système (.deb). Téléchargez et installez le dernier paquet .deb pour mettre à jour.",
+    "about_update_hint_pkg": "Installé via {{manager}}. Mettez à jour avec {{manager}} ou téléchargez la dernière version manuellement.",
+    "about_update_hint_permission": "Le dossier d'installation n'est pas accessible en écriture. Téléchargez la mise à jour manuellement ou ajustez les permissions.",
+    "about_update_hint_dev": "Version de développement — la mise à jour intégrée n'est active que sur les versions officielles.",
+    "about_update_hint_asset_unavailable": "Cette version ne contient pas d'archive de mise à jour intégrée pour cette plateforme. Veuillez télécharger manuellement."
   },
   "cloud": {
     "connect_btn": "Connecter FreeLLM.net",

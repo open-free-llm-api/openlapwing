@@ -16,9 +16,24 @@ import (
 
 	"github.com/open-free-llm-api/lapwing/internal/gateway"
 	"github.com/open-free-llm-api/lapwing/internal/server"
+	"github.com/open-free-llm-api/lapwing/internal/updater"
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "upgrade", "update":
+			if err := runUpgradeCommand(os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "Upgrade failed: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		case "version":
+			fmt.Printf("OpenLapwing v%s (%s/%s)\n", server.FullVersion(), runtime.GOOS, runtime.GOARCH)
+			return
+		}
+	}
+
 	configPath := flag.String("c", "config.toml", "Path to config.toml")
 	configPathLong := flag.String("config", "", "Path to config.toml")
 	showVer := flag.Bool("v", false, "Show version")
@@ -29,6 +44,8 @@ func main() {
 		fmt.Printf("OpenLapwing v%s (%s/%s)\n", server.FullVersion(), runtime.GOOS, runtime.GOARCH)
 		return
 	}
+
+	updater.CleanupOldArtifactsForSelf("cli")
 
 	targetConfig := *configPath
 	if *configPathLong != "" {

@@ -22,6 +22,7 @@ import (
 	"github.com/open-free-llm-api/lapwing/internal/eventbus"
 	"github.com/open-free-llm-api/lapwing/internal/gateway"
 	"github.com/open-free-llm-api/lapwing/internal/server"
+	"github.com/open-free-llm-api/lapwing/internal/updater"
 )
 
 //go:embed locales.json
@@ -167,6 +168,11 @@ func main() {
 
 	startupLocale := getDesktopLocale(config.LoadUISettings().Language)
 
+	// If launched by an in-app self-update, wait briefly for the predecessor process
+	// to exit and release locks/ports, then tidy up retired bundles or .old binaries.
+	envUpgradedFrom := updater.WaitForPredecessorFromEnv(8 * time.Second)
+	updater.CleanupOldArtifactsForSelf("desktop")
+
 	// Acquire cross-platform single-instance lock so relaunching while minimized to tray
 	// forwards activation to the existing instance via OnSecondInstance.
 	// If a strictly older Lapwing version is currently running (and this is not a deep-link launch),
@@ -180,6 +186,9 @@ func main() {
 		gateway.ShowDesktopError(startupLocale.StartupErrorTitle, errMsg)
 		log.Printf("[Desktop] failed to replace older Lapwing (%s -> %s): %v", upgradedFrom, server.Version, upgradeErr)
 		os.Exit(1)
+	}
+	if upgradedFrom == "" && envUpgradedFrom != "" {
+		upgradedFrom = envUpgradedFrom
 	}
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
@@ -220,6 +229,10 @@ func main() {
 	if gw.Server != nil {
 		gw.Server.SetOnStopRequest(func() {
 			app.EmitQuit("web_api_stop")
+		})
+		gw.Server.SetOnUpdateRestartRequest(func() {
+			gw.SetSkipAgentRestoreOnShutdown(true)
+			app.EmitQuit("in_app_update")
 		})
 		gw.Server.SetOnCloudLoginComplete(func() {
 			app.EmitShowWindow("cloud_oauth_callback")

@@ -66,9 +66,13 @@ fi
 
 _PKG="github.com/open-free-llm-api/lapwing/internal/server"
 _TELEMETRY_PKG="github.com/open-free-llm-api/lapwing/internal/telemetry"
+_UPDATER_PKG="github.com/open-free-llm-api/lapwing/internal/updater"
 LAPWING_LDFLAGS="-s -w -X ${_PKG}.Version=${VERSION} -X ${_PKG}.Commit=${COMMIT} -X ${_PKG}.BuildTime=${BUILD_TIME} -X ${_PKG}.ReleaseRepo=${RELEASE_REPO}"
 if [ -n "${UPDATE_FEED_URL:-}" ]; then
   LAPWING_LDFLAGS="${LAPWING_LDFLAGS} -X ${_PKG}.UpdateFeedURL=${UPDATE_FEED_URL}"
+fi
+if [ -n "${UPDATE_SIGNING_PUBKEY:-}" ]; then
+  LAPWING_LDFLAGS="${LAPWING_LDFLAGS} -X ${_UPDATER_PKG}.ReleaseSigningPubKey=${UPDATE_SIGNING_PUBKEY}"
 fi
 if [ -n "${TELEMETRY_ENDPOINT:-}" ]; then
   LAPWING_LDFLAGS="${LAPWING_LDFLAGS} -X ${_TELEMETRY_PKG}.DefaultEndpoint=${TELEMETRY_ENDPOINT}"

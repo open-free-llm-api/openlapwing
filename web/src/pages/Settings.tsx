@@ -40,7 +40,6 @@ import {
   setLanguage,
   SUPPORTED_LANGUAGES,
   normalizeLanguage,
-  getDateLocale,
   type SupportedLanguage,
 } from '../i18n'
 import { getProviderIcon } from '../components/ProviderIcons'
@@ -48,6 +47,7 @@ import { ConfirmModal } from '../components/ConfirmModal'
 import { CustomSelect } from '../components/CustomSelect'
 import { TelemetrySettingsCard } from '../components/TelemetrySettingsCard'
 import { CloudLoginFallback } from '../components/CloudLoginFallback'
+import { SelfUpdateCard } from '../components/SelfUpdateCard'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatProviderLabel } from '../utils/providerDisplay'
 
@@ -2186,94 +2186,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </div>
               </div>
 
-              {localUpdateInfo && (
-                <div
-                  className={`p-3.5 rounded-2xl border space-y-2 ${
-                    localUpdateInfo.status === 'update_available'
-                      ? 'bg-violet-50/70 border-violet-200/90'
-                      : localUpdateInfo.status === 'up_to_date'
-                      ? 'bg-emerald-50/60 border-emerald-200/80'
-                      : localUpdateInfo.status === 'error'
-                      ? 'bg-rose-50/60 border-rose-200/80'
-                      : 'bg-slate-50/80 border-slate-200/80'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {localUpdateInfo.status === 'update_available' ? (
-                        <Sparkles className="w-4 h-4 text-label-violet-600 shrink-0" />
-                      ) : localUpdateInfo.status === 'up_to_date' ? (
-                        <CheckCircle2 className="w-4 h-4 text-label-emerald-600 shrink-0" />
-                      ) : localUpdateInfo.status === 'error' ? (
-                        <AlertCircle className="w-4 h-4 text-label-rose-600 shrink-0" />
-                      ) : (
-                        <Info className="w-4 h-4 text-label-slate-500 shrink-0" />
-                      )}
-                      <span className="font-semibold text-label-slate-900">
-                        {localUpdateInfo.status === 'update_available'
-                          ? t('settings.about_update_available_title', {
-                              version: `v${(localUpdateInfo.latest_version || '').replace(/^v/, '')}`,
-                            })
-                          : localUpdateInfo.status === 'up_to_date'
-                          ? t('settings.about_up_to_date')
-                          : localUpdateInfo.status === 'no_releases'
-                          ? t('settings.about_no_releases')
-                          : t('settings.about_update_failed')}
-                      </span>
-                      {localUpdateInfo.status === 'update_available' && localUpdateInfo.published_at && (
-                        <span className="text-xs text-label-slate-500">
-                          {t('settings.about_published_on', {
-                            date: new Date(localUpdateInfo.published_at).toLocaleDateString(
-                              getDateLocale(i18n.language)
-                            ),
-                          })}
-                        </span>
-                      )}
-                    </div>
-                    {localUpdateInfo.status === 'error' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void api.openExternal(
-                            localUpdateInfo.release_url || 'https://github.com/open-free-llm-api/openlapwing/releases'
-                          )
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-white/80 hover:bg-white text-label-rose-700 text-xs font-medium transition-colors cursor-pointer"
-                      >
-                        <span>{t('settings.about_view_releases')}</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </button>
-                    )}
-                    {localUpdateInfo.status === 'update_available' && (localUpdateInfo.download_url || localUpdateInfo.release_url) && (
-                      <div className="flex items-center gap-2">
-                        {localUpdateInfo.release_url && (
-                          <button
-                            type="button"
-                            onClick={() => void api.openExternal(localUpdateInfo.release_url!)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-violet-200 bg-white/80 hover:bg-white text-label-violet-700 text-xs font-medium transition-colors cursor-pointer"
-                          >
-                            <span>{t('settings.about_release_notes')}</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void api.openExternal(localUpdateInfo.download_url || localUpdateInfo.release_url!)
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>{t('settings.about_download_update')}</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  {localUpdateInfo.status === 'error' && localUpdateInfo.error && (
-                    <p className="text-[11px] text-label-rose-600 font-mono break-all">{localUpdateInfo.error}</p>
-                  )}
-                </div>
-              )}
+              {localUpdateInfo && <SelfUpdateCard info={localUpdateInfo} onNotify={onNotify} />}
 
               <div className="flex flex-wrap items-center gap-2">
                 <button

@@ -324,6 +324,20 @@ func probeLocalGatewayHealth(port int) bool {
 	return ok
 }
 
+// ProbeRunningGatewayVersion checks whether a Lapwing instance is currently
+// listening on the port configured in configPath, returning its reported version and port.
+func ProbeRunningGatewayVersion(configPath string) (version string, port int, running bool) {
+	port = resolveLocalGatewayPort(configPath)
+	if port <= 0 {
+		return "", 0, false
+	}
+	info, ok := probeLocalGatewayInfo(port)
+	if !ok {
+		return "", port, false
+	}
+	return info.Version, port, true
+}
+
 func requestLocalGatewayStop(port int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
 	defer cancel()

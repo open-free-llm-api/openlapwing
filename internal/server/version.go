@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/open-free-llm-api/lapwing/internal/updater"
 )
 
 var (
@@ -203,23 +205,44 @@ func VersionChannel(v string) string {
 
 // UpdateCheckResult is returned by GET /api/update/check.
 type UpdateCheckResult struct {
-	CurrentVersion  string `json:"current_version"`
-	Channel         string `json:"channel"`
-	LatestVersion   string `json:"latest_version,omitempty"`
-	UpdateAvailable bool   `json:"update_available"`
-	Status          string `json:"status"` // "up_to_date" | "update_available" | "no_releases" | "error"
-	ReleaseURL      string `json:"release_url,omitempty"`
-	DownloadURL     string `json:"download_url,omitempty"`
-	ReleaseNotes    string `json:"release_notes,omitempty"`
-	PublishedAt     string `json:"published_at,omitempty"`
-	CheckedAt       string `json:"checked_at"`
-	Cached          bool   `json:"cached,omitempty"`
-	Error           string `json:"error,omitempty"`
+	CurrentVersion      string `json:"current_version"`
+	Channel             string `json:"channel"`
+	AppMode             string `json:"app_mode,omitempty"`
+	LatestVersion       string `json:"latest_version,omitempty"`
+	UpdateAvailable     bool   `json:"update_available"`
+	Status              string `json:"status"` // "up_to_date" | "update_available" | "no_releases" | "error"
+	ReleaseURL          string `json:"release_url,omitempty"`
+	DownloadURL         string `json:"download_url,omitempty"`
+	ReleaseNotes        string `json:"release_notes,omitempty"`
+	PublishedAt         string `json:"published_at,omitempty"`
+	CheckedAt           string `json:"checked_at"`
+	Cached              bool   `json:"cached,omitempty"`
+	Error               string `json:"error,omitempty"`
+	SelfUpdateSupported bool   `json:"self_update_supported"`
+	SelfUpdateReason    string `json:"self_update_reason,omitempty"`
+	SelfUpdateDetail    string `json:"self_update_detail,omitempty"`
+	AssetName           string `json:"asset_name,omitempty"`
+	AssetSize           int64  `json:"asset_size,omitempty"`
 }
 
-type githubReleaseAsset struct {
+// ReleaseAsset describes a downloadable file attached to a GitHub/custom release.
+type ReleaseAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size,omitempty"`
+}
+
+type githubReleaseAsset = ReleaseAsset
+
+// LatestReleaseMetadata holds parsed metadata + asset list for a release lookup.
+type LatestReleaseMetadata struct {
+	Version         string
+	ReleaseURL      string
+	DownloadURL     string
+	ReleaseNotes    string
+	PublishedAt     string
+	Assets          []ReleaseAsset
+	AllowCustomHost bool
 }
 
 type githubLatestRelease struct {
@@ -357,13 +380,13 @@ func (c *cancelOnCloseReadCloser) Close() error {
 	return err
 }
 
-func fetchUpdateJSON(ctx context.Context, client *http.Client, endpoint, currentVersion, fallbackReleasePage string) (version, releaseURL, downloadURL, notes, publishedAt string, statusCode int, err error) {
+func fetchUpdateJSON(ctx context.Context, client *http.Client, endpoint, currentVersion, fallbackReleasePage string) (version, releaseURL, downloadURL, notes, publishedAt string, assets []ReleaseAsset, statusCode int, err error) {
 	var resp *http.Response
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return "", "", "", "", "", 0, ctx.Err()
+				return "", "", "", "", "", nil, 0, ctx.Err()
 			case <-time.After(updateRetryDelay):
 			}
 		}
@@ -372,27 +395,27 @@ func fetchUpdateJSON(ctx context.Context, client *http.Client, endpoint, current
 			break
 		}
 		if ctx.Err() != nil {
-			return "", "", "", "", "", 0, err
+			return "", "", "", "", "", nil, 0, err
 		}
 	}
 	if err != nil {
-		return "", "", "", "", "", 0, err
+		return "", "", "", "", "", nil, 0, err
 	}
 	defer resp.Body.Close()
 	statusCode = resp.StatusCode
 
 	if resp.StatusCode == http.StatusNotFound {
-		return "", "", "", "", "", statusCode, errUpdateNoReleases
+		return "", "", "", "", "", nil, statusCode, errUpdateNoReleases
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", "", "", "", statusCode, fmt.Errorf("update server returned HTTP %d", resp.StatusCode)
+		return "", "", "", "", "", nil, statusCode, fmt.Errorf("update server returned HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUpdateResponseBytes))
 	if err != nil {
-		return "", "", "", "", "", statusCode, err
+		return "", "", "", "", "", nil, statusCode, err
 	}
-	version, releaseURL, downloadURL, notes, publishedAt, err = parseUpdatePayload(body, fallbackReleasePage)
-	return version, releaseURL, downloadURL, notes, publishedAt, statusCode, err
+	version, releaseURL, downloadURL, notes, publishedAt, assets, err = parseUpdatePayload(body, fallbackReleasePage)
+	return version, releaseURL, downloadURL, notes, publishedAt, assets, statusCode, err
 }
 
 func fetchUpdateFromGitHubRedirect(ctx context.Context, client *http.Client, redirectURL, currentVersion, fallbackReleasePage string) (version, releaseURL, downloadURL string, err error) {
@@ -495,6 +518,8 @@ func (s *Server) CheckForUpdates(ctx context.Context, force bool) UpdateCheckRes
 		current = "0.1.0"
 	}
 	channel := VersionChannel(current)
+	appMode := s.getAppMode()
+	support := s.detectSelfUpdateSupport()
 
 	s.updateMu.Lock()
 	if !force && s.updateCache != nil {
@@ -505,6 +530,8 @@ func (s *Server) CheckForUpdates(ctx context.Context, force bool) UpdateCheckRes
 		if now.Sub(s.updateCheckedAt) < ttl {
 			cached := *s.updateCache
 			cached.Cached = true
+			cached.AppMode = appMode
+			s.applySelfUpdateMetadata(&cached, support, s.updateAssets)
 			s.updateMu.Unlock()
 			return cached
 		}
@@ -515,6 +542,7 @@ func (s *Server) CheckForUpdates(ctx context.Context, force bool) UpdateCheckRes
 	res := UpdateCheckResult{
 		CurrentVersion: current,
 		Channel:        channel,
+		AppMode:        appMode,
 		Status:         "error",
 		ReleaseURL:     fallbackReleasePage,
 		CheckedAt:      now.Format(time.RFC3339),
@@ -527,13 +555,13 @@ func (s *Server) CheckForUpdates(ctx context.Context, force bool) UpdateCheckRes
 	directClient, cleanupDirect := s.updateDirectFallbackClient()
 	defer cleanupDirect()
 
-	latestVersion, releaseURL, downloadURL, notes, publishedAt, statusCode, err := fetchUpdateJSON(
+	latestVersion, releaseURL, downloadURL, notes, publishedAt, assets, statusCode, err := fetchUpdateJSON(
 		reqCtx, primaryClient, endpoint, current, fallbackReleasePage,
 	)
 
 	// If the configured proxy dropped the connection (e.g. EOF / TLS reset), retry once via direct/env transport.
 	if err != nil && statusCode == 0 && directClient != nil && reqCtx.Err() == nil {
-		latestVersion, releaseURL, downloadURL, notes, publishedAt, statusCode, err = fetchUpdateJSON(
+		latestVersion, releaseURL, downloadURL, notes, publishedAt, assets, statusCode, err = fetchUpdateJSON(
 			reqCtx, directClient, endpoint, current, fallbackReleasePage,
 		)
 	}
@@ -541,7 +569,8 @@ func (s *Server) CheckForUpdates(ctx context.Context, force bool) UpdateCheckRes
 	if errors.Is(err, errUpdateNoReleases) {
 		res.Status = "no_releases"
 		res.UpdateAvailable = false
-		s.storeUpdateCache(res, now)
+		s.applySelfUpdateMetadata(&res, support, nil)
+		s.storeUpdateCache(res, nil, now)
 		return res
 	}
 
@@ -550,19 +579,21 @@ func (s *Server) CheckForUpdates(ctx context.Context, force bool) UpdateCheckRes
 	if err != nil && fallbackRedirectURL != "" && reqCtx.Err() == nil &&
 		(statusCode == 0 || statusCode == http.StatusForbidden || statusCode == http.StatusTooManyRequests || statusCode >= 500) {
 		if rVer, rRelURL, rDlURL, rErr := fetchUpdateFromGitHubRedirect(reqCtx, primaryClient, fallbackRedirectURL, current, fallbackReleasePage); rErr == nil {
-			latestVersion, releaseURL, downloadURL, notes, publishedAt, err = rVer, rRelURL, rDlURL, "", "", nil
+			latestVersion, releaseURL, downloadURL, notes, publishedAt, assets, err = rVer, rRelURL, rDlURL, "", "", synthesizeGitHubAssets(s.resolveReleaseRepo(), rVer), nil
 		} else if errors.Is(rErr, errUpdateNoReleases) {
 			res.Status = "no_releases"
 			res.UpdateAvailable = false
-			s.storeUpdateCache(res, now)
+			s.applySelfUpdateMetadata(&res, support, nil)
+			s.storeUpdateCache(res, nil, now)
 			return res
 		} else if directClient != nil && reqCtx.Err() == nil {
 			if rVer, rRelURL, rDlURL, dErr := fetchUpdateFromGitHubRedirect(reqCtx, directClient, fallbackRedirectURL, current, fallbackReleasePage); dErr == nil {
-				latestVersion, releaseURL, downloadURL, notes, publishedAt, err = rVer, rRelURL, rDlURL, "", "", nil
+				latestVersion, releaseURL, downloadURL, notes, publishedAt, assets, err = rVer, rRelURL, rDlURL, "", "", synthesizeGitHubAssets(s.resolveReleaseRepo(), rVer), nil
 			} else if errors.Is(dErr, errUpdateNoReleases) {
 				res.Status = "no_releases"
 				res.UpdateAvailable = false
-				s.storeUpdateCache(res, now)
+				s.applySelfUpdateMetadata(&res, support, nil)
+				s.storeUpdateCache(res, nil, now)
 				return res
 			}
 		}
@@ -570,6 +601,7 @@ func (s *Server) CheckForUpdates(ctx context.Context, force bool) UpdateCheckRes
 
 	if err != nil {
 		res.Error = err.Error()
+		s.applySelfUpdateMetadata(&res, support, nil)
 		return res
 	}
 
@@ -586,20 +618,155 @@ func (s *Server) CheckForUpdates(ctx context.Context, force bool) UpdateCheckRes
 		res.Status = "up_to_date"
 	}
 
-	s.storeUpdateCache(res, now)
+	s.applySelfUpdateMetadata(&res, support, assets)
+	s.storeUpdateCache(res, assets, now)
 	return res
 }
 
-func (s *Server) storeUpdateCache(res UpdateCheckResult, at time.Time) {
+func (s *Server) storeUpdateCache(res UpdateCheckResult, assets []ReleaseAsset, at time.Time) {
 	copyRes := res
 	copyRes.Cached = false
+	var copyAssets []ReleaseAsset
+	if len(assets) > 0 {
+		copyAssets = append([]ReleaseAsset(nil), assets...)
+	}
 	s.updateMu.Lock()
 	s.updateCache = &copyRes
+	s.updateAssets = copyAssets
 	s.updateCheckedAt = at
 	s.updateMu.Unlock()
 }
 
-func parseUpdatePayload(body []byte, fallbackReleasePage string) (version, releaseURL, downloadURL, notes, publishedAt string, err error) {
+func synthesizeGitHubAssets(repo, ver string) []ReleaseAsset {
+	ver = strings.TrimPrefix(strings.TrimSpace(ver), "v")
+	if repo == "" || ver == "" {
+		return nil
+	}
+	base := fmt.Sprintf("https://github.com/%s/releases/download/v%s/", repo, ver)
+	names := []string{
+		"openlapwing-desktop-macos.zip",
+		"openlapwing-desktop-macos.dmg",
+		"openlapwing-desktop-windows-x64.exe",
+		"openlapwing-desktop-linux-x64.deb",
+		"openlapwing-cli-macos",
+		"openlapwing-cli-linux-x64",
+		"openlapwing-cli-windows-x64.exe",
+		"checksums.sha256",
+		"checksums.sha256.sig",
+	}
+	out := make([]ReleaseAsset, 0, len(names))
+	for _, n := range names {
+		out = append(out, ReleaseAsset{
+			Name:               n,
+			BrowserDownloadURL: base + n,
+		})
+	}
+	return out
+}
+
+// FetchLatestReleaseForCLI fetches the latest OpenLapwing release metadata for the
+// `lapwing upgrade` CLI command using the same GitHub API + 302 redirect logic.
+func FetchLatestReleaseForCLI(ctx context.Context, primaryClient, directClient *http.Client, currentVersion string) (*LatestReleaseMetadata, error) {
+	tmpSrv := &Server{
+		updateHTTPClient: primaryClient,
+	}
+	endpoint, fallbackRedirectURL, fallbackReleasePage := tmpSrv.resolveUpdateEndpoint()
+	allowCustom := tmpSrv.usesCustomUpdateEndpoint()
+
+	reqCtx, cancel := context.WithTimeout(ctx, updateTotalTimeout)
+	defer cancel()
+
+	if primaryClient == nil {
+		primaryClient = &http.Client{Timeout: updateHTTPTimeout}
+	}
+
+	ver, relURL, dlURL, notes, pubAt, assets, statusCode, err := fetchUpdateJSON(
+		reqCtx, primaryClient, endpoint, currentVersion, fallbackReleasePage,
+	)
+	if err != nil && statusCode == 0 && directClient != nil && reqCtx.Err() == nil {
+		ver, relURL, dlURL, notes, pubAt, assets, statusCode, err = fetchUpdateJSON(
+			reqCtx, directClient, endpoint, currentVersion, fallbackReleasePage,
+		)
+	}
+	if errors.Is(err, errUpdateNoReleases) {
+		return nil, errUpdateNoReleases
+	}
+	if err != nil && fallbackRedirectURL != "" && reqCtx.Err() == nil &&
+		(statusCode == 0 || statusCode == http.StatusForbidden || statusCode == http.StatusTooManyRequests || statusCode >= 500) {
+		if rVer, rRelURL, rDlURL, rErr := fetchUpdateFromGitHubRedirect(reqCtx, primaryClient, fallbackRedirectURL, currentVersion, fallbackReleasePage); rErr == nil {
+			ver, relURL, dlURL, notes, pubAt, assets, err = rVer, rRelURL, rDlURL, "", "", synthesizeGitHubAssets(tmpSrv.resolveReleaseRepo(), rVer), nil
+		} else if directClient != nil && reqCtx.Err() == nil {
+			if rVer, rRelURL, rDlURL, dErr := fetchUpdateFromGitHubRedirect(reqCtx, directClient, fallbackRedirectURL, currentVersion, fallbackReleasePage); dErr == nil {
+				ver, relURL, dlURL, notes, pubAt, assets, err = rVer, rRelURL, rDlURL, "", "", synthesizeGitHubAssets(tmpSrv.resolveReleaseRepo(), rVer), nil
+			}
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &LatestReleaseMetadata{
+		Version:         strings.TrimPrefix(strings.TrimSpace(ver), "v"),
+		ReleaseURL:      relURL,
+		DownloadURL:     dlURL,
+		ReleaseNotes:    truncateReleaseNotes(notes),
+		PublishedAt:     strings.TrimSpace(pubAt),
+		Assets:          assets,
+		AllowCustomHost: allowCustom,
+	}, nil
+}
+
+// IsNewerReleaseVersion reports whether latestRaw is strictly greater than currentRaw.
+func IsNewerReleaseVersion(currentRaw, latestRaw string) bool {
+	return isUpdateAvailable(currentRaw, latestRaw)
+}
+
+// FindReleaseAsset looks up an asset by exact filename (case-insensitive).
+func FindReleaseAsset(assets []ReleaseAsset, name string) (ReleaseAsset, bool) {
+	want := strings.ToLower(strings.TrimSpace(name))
+	if want == "" {
+		return ReleaseAsset{}, false
+	}
+	for _, a := range assets {
+		if strings.ToLower(strings.TrimSpace(a.Name)) == want && strings.TrimSpace(a.BrowserDownloadURL) != "" {
+			return a, true
+		}
+	}
+	return ReleaseAsset{}, false
+}
+
+// ResolveReleaseTargetForMode builds an updater.ReleaseTarget for the specified appMode/OS/arch.
+func ResolveReleaseTargetForMode(meta *LatestReleaseMetadata, appMode, goos, goarch string) (updater.ReleaseTarget, error) {
+	if meta == nil {
+		return updater.ReleaseTarget{}, errors.New("release metadata is unavailable")
+	}
+	assetName := updater.ExpectedAssetName(appMode, goos, goarch)
+	if assetName == "" {
+		return updater.ReleaseTarget{}, fmt.Errorf("no self-update asset defined for %s (%s/%s)", appMode, goos, goarch)
+	}
+	asset, ok := FindReleaseAsset(meta.Assets, assetName)
+	if !ok {
+		return updater.ReleaseTarget{}, fmt.Errorf("release v%s does not contain asset %s", meta.Version, assetName)
+	}
+	checksums, ok := FindReleaseAsset(meta.Assets, "checksums.sha256")
+	if !ok {
+		return updater.ReleaseTarget{}, fmt.Errorf("release v%s is missing checksums.sha256", meta.Version)
+	}
+	var sigURL string
+	if sig, ok := FindReleaseAsset(meta.Assets, "checksums.sha256.sig"); ok {
+		sigURL = strings.TrimSpace(sig.BrowserDownloadURL)
+	}
+	return updater.ReleaseTarget{
+		Version:         meta.Version,
+		AssetName:       asset.Name,
+		AssetURL:        strings.TrimSpace(asset.BrowserDownloadURL),
+		AssetSize:       asset.Size,
+		ChecksumsURL:    strings.TrimSpace(checksums.BrowserDownloadURL),
+		SignatureURL:    sigURL,
+		AllowCustomHost: meta.AllowCustomHost,
+	}, nil
+}
+
+func parseUpdatePayload(body []byte, fallbackReleasePage string) (version, releaseURL, downloadURL, notes, publishedAt string, assets []ReleaseAsset, err error) {
 	var gh githubLatestRelease
 	if err := json.Unmarshal(body, &gh); err == nil && strings.TrimSpace(gh.TagName) != "" {
 		ver := strings.TrimPrefix(strings.TrimSpace(gh.TagName), "v")
@@ -608,7 +775,7 @@ func parseUpdatePayload(body []byte, fallbackReleasePage string) (version, relea
 			relURL = fallbackReleasePage
 		}
 		dlURL := selectPlatformDownloadURL(gh.Assets, runtime.GOOS, runtime.GOARCH, relURL)
-		return ver, relURL, dlURL, gh.Body, gh.PublishedAt, nil
+		return ver, relURL, dlURL, gh.Body, gh.PublishedAt, gh.Assets, nil
 	}
 
 	var custom customUpdateFeedPayload
@@ -631,11 +798,11 @@ func parseUpdatePayload(body []byte, fallbackReleasePage string) (version, relea
 			if strings.TrimSpace(note) == "" {
 				note = custom.Notes
 			}
-			return ver, relURL, dlURL, note, custom.PublishedAt, nil
+			return ver, relURL, dlURL, note, custom.PublishedAt, custom.Assets, nil
 		}
 	}
 
-	return "", "", "", "", "", fmt.Errorf("invalid release metadata response")
+	return "", "", "", "", "", nil, fmt.Errorf("invalid release metadata response")
 }
 
 func (s *Server) handleAPIUpdateCheck(w http.ResponseWriter, r *http.Request) {

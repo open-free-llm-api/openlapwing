@@ -76,7 +76,8 @@
     "desc": "現在のバージョン: {{current}}",
     "action": "アップデートを確認",
     "dismiss": "閉じる",
-    "upgraded_toast": "{{from}} から {{to}} にアップデートしました"
+    "upgraded_toast": "{{from}} から {{to}} にアップデートしました",
+    "cli_hint": "サーバーで `lapwing upgrade` を実行して更新してください"
   },
   "common": {
     "online": "オンライン",
@@ -1277,7 +1278,24 @@
     "telemetry_desc": "OpenLapwing の改善に役立てるため、匿名の利用状況・エラー指標を送信します。API キー、プロンプト、ローカルファイルパスは一切収集しません。",
     "telemetry_toggle_label": "匿名テレメトリを有効にする",
     "telemetry_env_disabled_hint": "環境変数（DO_NOT_TRACK / LAPWING_TELEMETRY）により無効化されています。",
-    "lang_zh": "简体中文"
+    "lang_zh": "简体中文",
+    "about_update_retry": "更新を再試行",
+    "about_update_manual_download": "手動ダウンロード",
+    "about_update_phase_downloading": "{{version}} をダウンロード中...",
+    "about_update_phase_verifying": "SHA-256 チェックサムを検証中...",
+    "about_update_phase_preparing": "更新パッケージを準備中...",
+    "about_update_ready_desc": "{{version}} の検証が完了し、インストール準備ができました。",
+    "about_update_restart_now": "再起動して更新",
+    "about_update_restart_note": "更新前にローカルデータベースが自動バックアップされます。再起動中、実行中のエージェントリクエストは一時的に中断されます。",
+    "about_update_restarting": "更新を適用して OpenLapwing ({{version}}) を再起動中...",
+    "about_update_restart_timeout": "再起動に時間がかかっています。OpenLapwing が自動的に開かない場合は、手動で起動してください。",
+    "about_update_cli_hint": "CLI / サーバーモードで実行中です。安全のため Web UI からのバイナリ置換は無効です。ホストサーバーで次のコマンドを実行して更新してください：",
+    "about_update_hint_readonly": "読み取り専用ディスクイメージ（DMG）から実行されています。アプリ内更新を使うには、まず OpenLapwing.app を /Applications に移動してください。",
+    "about_update_hint_deb": "システムパッケージ（.deb）でインストールされています。最新の .deb パッケージをダウンロードして更新してください。",
+    "about_update_hint_pkg": "{{manager}} でインストールされています。{{manager}} を使用して更新するか、手動でダウンロードしてください。",
+    "about_update_hint_permission": "インストール先フォルダへの書き込み権限がありません。手動でダウンロードするか、権限を調整してください。",
+    "about_update_hint_dev": "開発ビルドのため、アプリ内更新は公式リリースビルドでのみ利用できます。",
+    "about_update_hint_asset_unavailable": "このリリースには現在のプラットフォーム向けアプリ内更新アーカイブが含まれていません。手動でダウンロードしてください。"
   },
   "cloud": {
     "connect_btn": "FreeLLM.net に接続",

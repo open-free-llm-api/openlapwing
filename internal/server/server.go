@@ -37,6 +37,7 @@ import (
 	"github.com/open-free-llm-api/lapwing/internal/router"
 	"github.com/open-free-llm-api/lapwing/internal/telemetry"
 	"github.com/open-free-llm-api/lapwing/internal/trace"
+	"github.com/open-free-llm-api/lapwing/internal/updater"
 	"github.com/open-free-llm-api/lapwing/web"
 )
 
@@ -85,12 +86,16 @@ type Server struct {
 	cloudSyncMu      sync.Mutex
 	deepLinkMu        sync.Mutex
 	pendingDeepLink   *cloud.DeepLinkImportRequest
-	updateMu          sync.Mutex
-	updateCache       *UpdateCheckResult
-	updateCheckedAt   time.Time
-	updateHTTPClient  *http.Client
-	updateEndpointURL string
-	updateFallbackURL string
+	updateMu               sync.Mutex
+	updateCache            *UpdateCheckResult
+	updateAssets           []ReleaseAsset
+	updateCheckedAt        time.Time
+	updateHTTPClient       *http.Client
+	updateEndpointURL      string
+	updateFallbackURL      string
+	selfUpdater            *updater.Manager
+	updaterSupportOverride *updater.SupportInfo
+	onUpdateRestart        func()
 	proxyLimiter      *proxyRateLimiter
 	frozenBackoff     *frozenWallBackoff
 	mu                sync.RWMutex
@@ -364,6 +369,10 @@ func (s *Server) Routes() http.Handler {
 	})
 	mux.HandleFunc("/api/health", s.handleAPIHealth)
 	mux.HandleFunc("/api/update/check", s.handleAPIUpdateCheck)
+	mux.HandleFunc("/api/update/status", s.handleAPIUpdateStatus)
+	mux.HandleFunc("/api/update/download", s.handleAPIUpdateDownload)
+	mux.HandleFunc("/api/update/cancel", s.handleAPIUpdateCancel)
+	mux.HandleFunc("/api/update/apply", s.handleAPIUpdateApply)
 	mux.HandleFunc("/api/proxy/test", s.handleAPIProxyTest)
 	mux.HandleFunc("/api/stats", s.handleAPIStats)
 	mux.HandleFunc("/api/chart", s.handleAPIChart)

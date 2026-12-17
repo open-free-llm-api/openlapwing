@@ -76,7 +76,8 @@
     "desc": "Tienes instalada la versión {{current}}",
     "action": "Ver actualización",
     "dismiss": "Descartar",
-    "upgraded_toast": "Actualizado de {{from}} a {{to}}"
+    "upgraded_toast": "Actualizado de {{from}} a {{to}}",
+    "cli_hint": "Ejecuta `lapwing upgrade` en tu servidor para actualizar"
   },
   "common": {
     "online": "EN LÍNEA",
@@ -1277,7 +1278,24 @@
     "telemetry_desc": "Envía métricas anónimas de uso y errores para ayudar a mejorar OpenLapwing. Nunca se recopilan claves API, prompts ni rutas de archivos locales.",
     "telemetry_toggle_label": "Activar telemetría anónima",
     "telemetry_env_disabled_hint": "Deshabilitada mediante variable de entorno (DO_NOT_TRACK / LAPWING_TELEMETRY).",
-    "lang_zh": "简体中文"
+    "lang_zh": "简体中文",
+    "about_update_retry": "Reintentar actualización",
+    "about_update_manual_download": "Descarga manual",
+    "about_update_phase_downloading": "Descargando {{version}}...",
+    "about_update_phase_verifying": "Verificando suma SHA-256...",
+    "about_update_phase_preparing": "Preparando paquete de actualización...",
+    "about_update_ready_desc": "{{version}} verificada y lista para instalar.",
+    "about_update_restart_now": "Reiniciar para actualizar",
+    "about_update_restart_note": "Se creará automáticamente una copia de seguridad local de la base de datos antes de reemplazar la app. Las solicitudes activas de agentes se pausarán brevemente al reiniciar.",
+    "about_update_restarting": "Aplicando actualización y reiniciando OpenLapwing ({{version}})...",
+    "about_update_restart_timeout": "El reinicio está tardando más de lo esperado. Si OpenLapwing no se vuelve a abrir automáticamente, inícialo manualmente.",
+    "about_update_cli_hint": "Ejecutando en modo CLI / servidor. Por seguridad, el reemplazo de binarios desde la interfaz web está desactivado — ejecuta este comando en el servidor host:",
+    "about_update_hint_readonly": "OpenLapwing se está ejecutando desde una imagen de disco de solo lectura. Mueve OpenLapwing.app a /Applications primero para habilitar actualizaciones en un clic.",
+    "about_update_hint_deb": "Instalado mediante paquete del sistema (.deb). Descarga e instala el último paquete .deb para actualizar.",
+    "about_update_hint_pkg": "Instalado con {{manager}}. Actualiza usando {{manager}} o descarga la última versión manualmente.",
+    "about_update_hint_permission": "La carpeta de instalación no tiene permisos de escritura. Descarga la actualización manualmente o ajusta los permisos.",
+    "about_update_hint_dev": "Compilación de desarrollo — las actualizaciones en la app solo están habilitadas en versiones oficiales.",
+    "about_update_hint_asset_unavailable": "Esta versión no incluye un archivo de actualización integrada para esta plataforma. Descárgala manualmente."
   },
   "cloud": {
     "connect_btn": "Conectar FreeLLM.net",

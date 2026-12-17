@@ -76,7 +76,8 @@
     "desc": "Você está na versão {{current}}",
     "action": "Ver atualização",
     "dismiss": "Dispensar",
-    "upgraded_toast": "Atualizado de {{from}} para {{to}}"
+    "upgraded_toast": "Atualizado de {{from}} para {{to}}",
+    "cli_hint": "Execute `lapwing upgrade` no servidor para atualizar"
   },
   "common": {
     "online": "ONLINE",
@@ -1277,7 +1278,24 @@
     "telemetry_desc": "Envia métricas anônimas de uso e erros para ajudar a melhorar o OpenLapwing. Chaves de API, prompts e caminhos locais de arquivos nunca são coletados.",
     "telemetry_toggle_label": "Ativar telemetria anônima",
     "telemetry_env_disabled_hint": "Desativada por variável de ambiente (DO_NOT_TRACK / LAPWING_TELEMETRY).",
-    "lang_zh": "简体中文"
+    "lang_zh": "简体中文",
+    "about_update_retry": "Tentar novamente",
+    "about_update_manual_download": "Download manual",
+    "about_update_phase_downloading": "Baixando {{version}}...",
+    "about_update_phase_verifying": "Verificando checksum SHA-256...",
+    "about_update_phase_preparing": "Preparando pacote de atualização...",
+    "about_update_ready_desc": "{{version}} verificada e pronta para instalar.",
+    "about_update_restart_now": "Reiniciar para atualizar",
+    "about_update_restart_note": "Um backup local do banco de dados é criado automaticamente antes de substituir o app. As requisições ativas dos agentes serão pausadas brevemente durante o reinício.",
+    "about_update_restarting": "Aplicando atualização e reiniciando o OpenLapwing ({{version}})...",
+    "about_update_restart_timeout": "O reinício está demorando mais do que o esperado. Se o OpenLapwing não reabrir automaticamente, inicie-o manualmente.",
+    "about_update_cli_hint": "Executando em modo CLI / servidor. Por segurança, a substituição de binário pela interface web está desativada — execute este comando no servidor host:",
+    "about_update_hint_readonly": "O OpenLapwing está sendo executado a partir de uma imagem de disco somente leitura. Mova OpenLapwing.app para /Applications primeiro para ativar atualizações em um clique.",
+    "about_update_hint_deb": "Instalado via pacote do sistema (.deb). Baixe e instale o pacote .deb mais recente para atualizar.",
+    "about_update_hint_pkg": "Instalado via {{manager}}. Atualize usando {{manager}} ou baixe a versão mais recente manualmente.",
+    "about_update_hint_permission": "A pasta de instalação não permite gravação pelo usuário atual. Baixe a atualização manualmente ou ajuste as permissões.",
+    "about_update_hint_dev": "Compilação de desenvolvimento — atualizações no app estão disponíveis apenas em versões oficiais.",
+    "about_update_hint_asset_unavailable": "Esta versão não inclui arquivo de atualização no app para esta plataforma. Faça o download manualmente."
   },
   "cloud": {
     "connect_btn": "Conectar FreeLLM.net",

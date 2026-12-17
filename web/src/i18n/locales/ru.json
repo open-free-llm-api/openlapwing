@@ -76,7 +76,8 @@
     "desc": "Текущая версия: {{current}}",
     "action": "Посмотреть обновление",
     "dismiss": "Скрыть",
-    "upgraded_toast": "Обновлено с {{from}} до {{to}}"
+    "upgraded_toast": "Обновлено с {{from}} до {{to}}",
+    "cli_hint": "Выполните `lapwing upgrade` на сервере для обновления"
   },
   "common": {
     "online": "ОНЛАЙН",
@@ -1277,7 +1278,24 @@
     "telemetry_desc": "Отправлять анонимные метрики использования и ошибок для улучшения OpenLapwing. API-ключи, промпты и локальные пути файлов никогда не собираются.",
     "telemetry_toggle_label": "Включить анонимную телеметрию",
     "telemetry_env_disabled_hint": "Отключено переменной окружения (DO_NOT_TRACK / LAPWING_TELEMETRY).",
-    "lang_zh": "简体中文"
+    "lang_zh": "简体中文",
+    "about_update_retry": "Повторить обновление",
+    "about_update_manual_download": "Скачать вручную",
+    "about_update_phase_downloading": "Загрузка {{version}}...",
+    "about_update_phase_verifying": "Проверка контрольной суммы SHA-256...",
+    "about_update_phase_preparing": "Подготовка пакета обновления...",
+    "about_update_ready_desc": "Версия {{version}} проверена и готова к установке.",
+    "about_update_restart_now": "Перезапустить и обновить",
+    "about_update_restart_note": "Перед заменой приложения автоматически создаётся резервная копия локальной базы данных. Активные запросы агентов кратковременно прервутся при перезапуске.",
+    "about_update_restarting": "Применение обновления и перезапуск OpenLapwing ({{version}})...",
+    "about_update_restart_timeout": "Перезапуск занимает больше времени, чем обычно. Если OpenLapwing не открылся автоматически, запустите его вручную.",
+    "about_update_cli_hint": "Запущен режим CLI / сервера. В целях безопасности обновление бинарного файла через веб-интерфейс отключено — выполните на сервере команду:",
+    "about_update_hint_readonly": "OpenLapwing запущен из образа диска только для чтения. Переместите OpenLapwing.app в /Applications, чтобы включить обновление в один клик.",
+    "about_update_hint_deb": "Установлено через системный пакет (.deb). Скачайте и установите новый .deb-пакет для обновления.",
+    "about_update_hint_pkg": "Установлено через {{manager}}. Обновите через {{manager}} или скачайте релиз вручную.",
+    "about_update_hint_permission": "Нет прав на запись в каталог установки. Скачайте обновление вручную или измените права доступа.",
+    "about_update_hint_dev": "Сборка для разработки — обновление внутри приложения доступно только для официальных релизов.",
+    "about_update_hint_asset_unavailable": "Этот релиз не содержит архива встроенного обновления для вашей платформы. Скачайте обновление вручную."
   },
   "cloud": {
     "connect_btn": "Подключить FreeLLM.net",

@@ -59,6 +59,7 @@ jobs:
           VERSION: ${{ steps.get_version.outputs.version }}
           BUILD_TIME: ${{ steps.get_version.outputs.build_time }}
           RELEASE_REPO: ${{ github.repository }}
+          UPDATE_SIGNING_PUBKEY: ${{ vars.LAPWING_UPDATE_SIGNING_PUBKEY || '' }}
           LAPWING_TELEMETRY_ENDPOINT: ${{ vars.LAPWING_TELEMETRY_ENDPOINT || secrets.LAPWING_TELEMETRY_ENDPOINT || 'https://telemetry.freellm.net' }}
         run: |
           export PATH="$PATH:$(go env GOPATH)/bin"
@@ -78,6 +79,7 @@ jobs:
           VERSION: ${{ steps.get_version.outputs.version }}
           BUILD_TIME: ${{ steps.get_version.outputs.build_time }}
           RELEASE_REPO: ${{ github.repository }}
+          UPDATE_SIGNING_PUBKEY: ${{ vars.LAPWING_UPDATE_SIGNING_PUBKEY || '' }}
           LAPWING_TELEMETRY_ENDPOINT: ${{ vars.LAPWING_TELEMETRY_ENDPOINT || secrets.LAPWING_TELEMETRY_ENDPOINT || 'https://telemetry.freellm.net' }}
         run: |
           source ./scripts/version.sh
@@ -95,6 +97,17 @@ jobs:
           cd dist/release
           shasum -a 256 openlapwing-* > checksums.sha256
 
+      - name: Sign Checksums (Ed25519, optional)
+        if: ${{ secrets.LAPWING_UPDATE_SIGNING_KEY != '' }}
+        env:
+          LAPWING_UPDATE_SIGNING_KEY: ${{ secrets.LAPWING_UPDATE_SIGNING_KEY }}
+          VERSION: ${{ steps.get_version.outputs.version }}
+        run: |
+          go run ./scripts/sign_checksums.go sign \
+            --version "${VERSION}" \
+            --in dist/release/checksums.sha256 \
+            --out dist/release/checksums.sha256.sig
+
       - name: Generate Release Notes Body
         env:
           RELEASE_REPO: ${{ github.repository }}
@@ -106,12 +119,13 @@ jobs:
         with:
           files: |
             dist/release/openlapwing-desktop-macos.dmg
+            dist/release/openlapwing-desktop-macos.zip
             dist/release/openlapwing-desktop-windows-x64.exe
             dist/release/openlapwing-desktop-linux-x64.deb
             dist/release/openlapwing-cli-macos
             dist/release/openlapwing-cli-linux-x64
             dist/release/openlapwing-cli-windows-x64.exe
-            dist/release/checksums.sha256
+            dist/release/checksums.sha256*
           draft: false
           prerelease: ${{ steps.get_version.outputs.prerelease }}
           body_path: dist/release/release-notes.md

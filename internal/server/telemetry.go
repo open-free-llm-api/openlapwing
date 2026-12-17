@@ -41,6 +41,7 @@ func (s *Server) SetAppMode(mode string) {
 	if tc != nil {
 		tc.SetAppMode(norm)
 	}
+	s.syncUpdaterSupport()
 }
 
 func (s *Server) getAppMode() string {

@@ -76,7 +76,8 @@
     "desc": "You are on {{current}}",
     "action": "View update",
     "dismiss": "Dismiss",
-    "upgraded_toast": "Upgraded from {{from}} to {{to}}"
+    "upgraded_toast": "Upgraded from {{from}} to {{to}}",
+    "cli_hint": "Run `lapwing upgrade` on your server to update"
   },
   "common": {
     "online": "ONLINE",
@@ -1277,7 +1278,24 @@
     "telemetry_desc": "Send anonymous usage and error metrics to help improve OpenLapwing. API keys, prompts, and local file paths are never collected.",
     "telemetry_toggle_label": "Enable anonymous telemetry",
     "telemetry_env_disabled_hint": "Disabled by environment variable (DO_NOT_TRACK / LAPWING_TELEMETRY).",
-    "lang_zh": "简体中文"
+    "lang_zh": "简体中文",
+    "about_update_retry": "Retry Update",
+    "about_update_manual_download": "Manual Download",
+    "about_update_phase_downloading": "Downloading {{version}}...",
+    "about_update_phase_verifying": "Verifying SHA-256 checksum...",
+    "about_update_phase_preparing": "Preparing update package...",
+    "about_update_ready_desc": "{{version}} verified and ready to install.",
+    "about_update_restart_now": "Restart to Update",
+    "about_update_restart_note": "A local database backup is created automatically before replacing the app. Active agent requests will briefly pause during restart.",
+    "about_update_restarting": "Applying update and restarting OpenLapwing ({{version}})...",
+    "about_update_restart_timeout": "Restart is taking longer than expected. If OpenLapwing did not reopen automatically, please launch it manually.",
+    "about_update_cli_hint": "Running in CLI / server mode. For safety, web-triggered binary replacement is disabled — run this command on the host server to upgrade:",
+    "about_update_hint_readonly": "OpenLapwing is running from a read-only disk image. Move OpenLapwing.app to /Applications first to enable one-click in-app updates.",
+    "about_update_hint_deb": "Installed via system package (.deb). Download and install the latest .deb package to upgrade cleanly.",
+    "about_update_hint_pkg": "Installed via {{manager}}. Upgrade using {{manager}} or download the latest release manually.",
+    "about_update_hint_permission": "The installation folder is not writable by the current user. Download the update manually or adjust folder permissions.",
+    "about_update_hint_dev": "Development build — in-app updates are only enabled on official release builds.",
+    "about_update_hint_asset_unavailable": "This release does not include an in-app update archive for this platform. Please download manually."
   },
   "cloud": {
     "connect_btn": "Connect FreeLLM.net",

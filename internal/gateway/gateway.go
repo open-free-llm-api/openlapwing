@@ -28,9 +28,10 @@ type Gateway struct {
 	MetricsMgr   *metrics.Manager
 	Addr         string
 	logFile      *os.File
-	listening    atomic.Bool
-	shuttingDown atomic.Bool
-	rewireMu     sync.Mutex
+	listening        atomic.Bool
+	shuttingDown     atomic.Bool
+	skipAgentRestore atomic.Bool
+	rewireMu         sync.Mutex
 	rewireDone   chan struct{}
 	cloudCancel     context.CancelFunc
 	cloudDone       chan struct{}
@@ -202,6 +203,13 @@ func (g *Gateway) IsListening() bool {
 	return g.listening.Load()
 }
 
+// SetSkipAgentRestoreOnShutdown configures whether Shutdown should skip
+// temporarily restoring managed coding agent configs (used during seamless
+// in-app update restarts so agent configs do not flicker).
+func (g *Gateway) SetSkipAgentRestoreOnShutdown(skip bool) {
+	g.skipAgentRestore.Store(skip)
+}
+
 func (g *Gateway) Shutdown(ctx context.Context) error {
 	g.shutdownOnce.Do(func() {
 		g.shuttingDown.Store(true)
@@ -223,7 +231,7 @@ func (g *Gateway) Shutdown(ctx context.Context) error {
 			case <-ctx.Done():
 			}
 		}
-		if g.listening.Load() && g.Server != nil {
+		if g.listening.Load() && g.Server != nil && !g.skipAgentRestore.Load() {
 			g.Server.GracefulRestoreAgentsOnQuit()
 		}
 		if g.HttpServer != nil {

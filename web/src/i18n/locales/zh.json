@@ -76,7 +76,8 @@
     "desc": "你正在使用 {{current}}",
     "action": "查看更新",
     "dismiss": "关闭",
-    "upgraded_toast": "已从 {{from}} 升级到 {{to}}"
+    "upgraded_toast": "已从 {{from}} 升级到 {{to}}",
+    "cli_hint": "请在服务器上执行 `lapwing upgrade` 升级"
   },
   "common": {
     "online": "在线",
@@ -1277,7 +1278,24 @@
     "telemetry_desc": "发送匿名使用与错误统计以帮助改进 OpenLapwing。绝不收集 API Key、对话内容或本地文件路径。",
     "telemetry_toggle_label": "启用匿名遥测",
     "telemetry_env_disabled_hint": "已通过环境变量禁用（DO_NOT_TRACK / LAPWING_TELEMETRY）。",
-    "lang_zh": "简体中文"
+    "lang_zh": "简体中文",
+    "about_update_retry": "重试更新",
+    "about_update_manual_download": "手动下载",
+    "about_update_phase_downloading": "正在下载 {{version}}...",
+    "about_update_phase_verifying": "正在校验 SHA-256 完整性...",
+    "about_update_phase_preparing": "正在准备更新包...",
+    "about_update_ready_desc": "{{version}} 已校验就绪，可以立即安装。",
+    "about_update_restart_now": "立即重启完成更新",
+    "about_update_restart_note": "替换前会自动备份本地数据库。重启期间，正在进行的 Coding Agent 请求会短暂中断。",
+    "about_update_restarting": "正在应用更新并重启 OpenLapwing ({{version}})...",
+    "about_update_restart_timeout": "重启耗时较长。如果 OpenLapwing 没有自动重新打开，请手动启动应用。",
+    "about_update_cli_hint": "当前运行在 CLI / 服务器模式。为保证安全，Web 端不直接替换二进制文件，请在宿主机终端执行以下命令升级：",
+    "about_update_hint_readonly": "当前正从只读磁盘镜像（DMG）运行。请先将 OpenLapwing.app 拖入「应用程序」文件夹后再使用应用内一键更新。",
+    "about_update_hint_deb": "当前为系统 .deb 软件包安装，请下载新版 .deb 安装升级以保持包管理器状态一致。",
+    "about_update_hint_pkg": "当前由 {{manager}} 管理安装，请通过 {{manager}} 升级或手动下载最新版本。",
+    "about_update_hint_permission": "当前用户对安装目录没有写权限，请手动下载更新或调整目录权限。",
+    "about_update_hint_dev": "当前为开发构建，应用内一键更新仅在正式发布版本中可用。",
+    "about_update_hint_asset_unavailable": "该版本未包含当前平台的应用内更新包，请手动下载升级。"
   },
   "cloud": {
     "connect_btn": "连接 FreeLLM.net",

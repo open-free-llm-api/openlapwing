@@ -39,6 +39,9 @@ export function UpdateBanner({ info, onView }: { info: UpdateCheckResult; onView
       <p className="min-w-0 flex-1 text-sm text-label-slate-700">
         <span className="font-semibold text-label-slate-900">{t('update_banner.title', { version: formatVersion(info.latest_version) })}</span>
         <span className="text-label-slate-500"> · {t('update_banner.desc', { current: formatVersion(info.current_version) })}</span>
+        {(info.app_mode === 'cli' || info.self_update_reason === 'cli_mode') && (
+          <span className="text-label-violet-700"> · {t('update_banner.cli_hint')}</span>
+        )}
       </p>
       <button type="button" onClick={onView} className="cursor-pointer rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-violet-700">
         {t('update_banner.action')}

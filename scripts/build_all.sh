@@ -31,7 +31,7 @@ echo "[4/4] Packaging release files and checksums..."
 mkdir -p dist/release
 rm -rf dist/release/*
 
-# macOS: single-file DMG with a drag-to-Applications layout
+# macOS: DMG for initial drag-to-Applications install + ditto zip for in-app self-update
 if [ -d "dist/OpenLapwing.app" ]; then
   if command -v hdiutil >/dev/null 2>&1; then
     rm -rf dist/dmg-staging && mkdir -p dist/dmg-staging
@@ -39,9 +39,10 @@ if [ -d "dist/OpenLapwing.app" ]; then
     ln -s /Applications dist/dmg-staging/Applications
     hdiutil create -volname "OpenLapwing" -srcfolder dist/dmg-staging -ov -format UDZO "dist/release/openlapwing-desktop-macos.dmg"
     rm -rf dist/dmg-staging
-  elif command -v ditto >/dev/null 2>&1; then
+  fi
+  if command -v ditto >/dev/null 2>&1; then
     ditto -c -k --sequesterRsrc --keepParent "dist/OpenLapwing.app" "dist/release/openlapwing-desktop-macos.zip"
-  else
+  elif [ ! -f "dist/release/openlapwing-desktop-macos.dmg" ]; then
     tar -czf "dist/release/openlapwing-desktop-macos.tar.gz" -C dist "OpenLapwing.app"
   fi
 fi
