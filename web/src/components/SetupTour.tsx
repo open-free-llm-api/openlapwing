@@ -13,6 +13,7 @@ import { api } from '../api'
 interface TourStop {
   target: string
   bodyKey: string
+  preferPlacement?: 'above' | 'below'
 }
 
 interface TourTip {
@@ -27,16 +28,11 @@ const TIPS: TourTip[] = [
     id: 'add-provider',
     stops: [
       { target: 'form-presets', bodyKey: 'tour.form_presets' },
-      { target: 'form-name', bodyKey: 'tour.form_name' },
-      { target: 'form-type', bodyKey: 'tour.form_type' },
-      { target: 'form-base-url', bodyKey: 'tour.form_base_url' },
       { target: 'form-auth', bodyKey: 'tour.form_api_key' },
-      { target: 'form-fetch-models', bodyKey: 'tour.form_fetch' },
-      { target: 'form-models', bodyKey: 'tour.form_models' },
-      { target: 'add-provider-confirm', bodyKey: 'tour.form_confirm' },
+      { target: 'form-fetch-models', bodyKey: 'tour.form_fetch', preferPlacement: 'above' },
     ],
   },
-  { stage: 1, id: 'provider-test', stops: [{ target: 'provider-test', bodyKey: 'tour.tip_test' }] },
+  { stage: 1, id: 'provider-test', stops: [{ target: 'provider-test', bodyKey: 'tour.tip_test', preferPlacement: 'above' }] },
   { stage: 2, id: 'playground-test', stops: [{ target: 'playground-hint', bodyKey: 'tour.tip_request' }] },
   { stage: 3, id: 'agent-connect', stops: [{ target: 'agent-connect', bodyKey: 'tour.tip_agent' }] },
 ]
@@ -443,7 +439,10 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
   let popBottom: number | undefined
   let popLeft: number
 
-  if (spaceBelow >= popH + margin) {
+  if (stop.preferPlacement === 'above' && spaceAbove >= popH + margin) {
+    popBottom = window.innerHeight - rect.top + gap
+    popLeft = clamp(rect.left, margin, window.innerWidth - popW - margin)
+  } else if (spaceBelow >= popH + margin) {
     popTop = rect.top + rect.height + gap
     popLeft = clamp(rect.left, margin, window.innerWidth - popW - margin)
   } else if (spaceAbove >= popH + margin) {

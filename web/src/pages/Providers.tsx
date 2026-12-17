@@ -4978,72 +4978,27 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {isInlineEditing ? (
-                  <>
-                    <button
-                      type="button"
-                      disabled={isSaving || isVerifyingAuth}
-                      onClick={requestCloseInlineEdit}
-                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-panel text-xs font-medium text-label-slate-600 hover:bg-slate-50 hover:text-label-slate-800 transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50 animate-in fade-in duration-150"
-                    >
-                      {t('common.cancel')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isSaving || isVerifyingAuth}
-                      onClick={() => void saveUpstream()}
-                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50 animate-in fade-in duration-150"
-                    >
-                      {isVerifyingAuth ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                          <span>{t('providers.modal_verifying_auth')}</span>
-                        </>
-                      ) : isSaving ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                          <span>{t('common.saving')}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
-                          <span>{t('providers.modal_save_edit')}</span>
-                        </>
-                      )}
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <label
-                      className="relative inline-flex items-center cursor-pointer shrink-0"
-                      title={
-                        selectedProvider.hasCredentials === false
-                          ? t('providers.toast_need_api_key_before_enable')
-                          : selectedProvider.enabled !== false
-                            ? t('providers.tip_disable_account')
-                            : t('providers.tip_enable_account')
-                      }
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedProvider.hasCredentials !== false && selectedProvider.enabled !== false}
-                        disabled={isSaving}
-                        onChange={(e) => handleToggleProviderEnabled(selectedProvider.id, e.target.checked)}
-                        className="sr-only peer"
-                      />
-                      <div className={`w-8 h-4.5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-500 ${selectedProvider.hasCredentials === false ? 'opacity-50' : ''}`}></div>
-                    </label>
-                    <button
-                      type="button"
-                      disabled={isSaving || isVerifyingAuth}
-                      onClick={() => handleOpenEdit(selectedProvider.id)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-label-slate-700 hover:bg-slate-50 transition-all shadow-xs cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50"
-                    >
-                      <Edit2 className="w-3.5 h-3.5 text-label-slate-500 shrink-0" />
-                      <span>{t('providers.btn_edit')}</span>
-                    </button>
-                  </>
-                )}
+                <label
+                  className={`relative inline-flex items-center shrink-0 ${
+                    isInlineEditing || isSaving || isVerifyingAuth ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                  }`}
+                  title={
+                    selectedProvider.hasCredentials === false
+                      ? t('providers.toast_need_api_key_before_enable')
+                      : selectedProvider.enabled !== false
+                        ? t('providers.tip_disable_account')
+                        : t('providers.tip_enable_account')
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedProvider.hasCredentials !== false && selectedProvider.enabled !== false}
+                    disabled={isSaving || isVerifyingAuth || isInlineEditing}
+                    onChange={(e) => handleToggleProviderEnabled(selectedProvider.id, e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className={`w-8 h-4.5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-500 ${selectedProvider.hasCredentials === false ? 'opacity-50' : ''}`}></div>
+                </label>
                 <button
                   type="button"
                   data-initial-focus
@@ -5327,12 +5282,22 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                         )}
                         {selectedProvider.apiUrl && (
                           <span
-                            className="font-mono text-[11px] text-label-slate-500 truncate flex-1 min-w-[140px]"
+                            className="font-mono text-[11px] text-label-slate-500 truncate flex-1 min-w-[120px]"
                             title={selectedProvider.apiUrl}
                           >
                             {selectedProvider.apiUrl}
                           </span>
                         )}
+                        <button
+                          type="button"
+                          data-testid="drawer-edit-config"
+                          disabled={isSaving || isVerifyingAuth}
+                          onClick={() => handleOpenEdit(selectedProvider.id)}
+                          className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200/90 bg-panel text-[11px] font-medium text-label-slate-600 hover:text-label-violet-700 hover:border-violet-200 hover:bg-violet-50/40 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                        >
+                          <Edit2 className="w-3 h-3 shrink-0" />
+                          <span>{t('providers.btn_edit_config')}</span>
+                        </button>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <div className="flex items-center gap-2 min-w-0">
@@ -5356,9 +5321,15 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                               <span>{t('providers.badge_configure_credentials')}</span>
                             </button>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-label-slate-600 font-medium">
+                            <span className="inline-flex items-center gap-1.5 text-label-slate-600 font-medium">
                               <KeyRound className="w-3 h-3 text-label-slate-400 shrink-0" />
                               <span>{selectedProvider.authMethod}</span>
+                              {selectedProvider.authMethod !== t('providers.auth_method_none') && (
+                                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-label-emerald-600">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                  {t('providers.badge_credentials_configured')}
+                                </span>
+                              )}
                             </span>
                           )}
                         </div>
@@ -5412,6 +5383,44 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                     }`}
                   >
                     <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
+                    <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-violet-50/45">
+                      <span className="text-xs font-semibold text-label-slate-800">
+                        {t('providers.drawer_edit_config_title')}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isSaving || isVerifyingAuth}
+                          onClick={requestCloseInlineEdit}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 bg-panel text-[11px] font-medium text-label-slate-600 hover:bg-slate-50 hover:text-label-slate-800 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        >
+                          {t('common.cancel')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSaving || isVerifyingAuth}
+                          onClick={() => void saveUpstream()}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-semibold shadow-2xs transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        >
+                          {isVerifyingAuth ? (
+                            <>
+                              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                              <span>{t('providers.modal_verifying_auth')}</span>
+                            </>
+                          ) : isSaving ? (
+                            <>
+                              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                              <span>{t('common.saving')}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Check className="w-3 h-3 stroke-[2.5] shrink-0" />
+                              <span>{t('providers.modal_save_edit')}</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
 
                     {/* Row 1: Display Name */}
                     <div className="flex items-center gap-3 px-3.5 min-h-[40px] py-1.5">
@@ -5980,6 +5989,9 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                     (item) => item.status === 'success' && item.enabled
                   ).length
                   const totalChatCount = chatItems.length
+                  const unverifiedEnabledChatCount = chatItems.filter(
+                    (item) => item.enabled && item.status === 'idle'
+                  ).length
                   const hasUnverifiedOrFailedChat = chatItems.some(
                     (item) => item.enabled && item.status !== 'success'
                   )
@@ -6021,6 +6033,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                         verifiedChatCount === 0 && totalChatCount > 0 ? (
                           <p className="text-[11px] text-label-slate-400 leading-relaxed">
                             {t('providers.models_toggle_hint')}
+                          </p>
+                        ) : unverifiedEnabledChatCount > 0 ? (
+                          <p className="text-[11px] text-label-slate-500 leading-relaxed">
+                            {t('providers.models_partial_untested_hint', { count: unverifiedEnabledChatCount })}
                           </p>
                         ) : undefined
                       }

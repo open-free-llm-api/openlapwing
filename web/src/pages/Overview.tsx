@@ -54,6 +54,29 @@ interface OverviewPageProps {
   onOpenAbout?: () => void
 }
 
+const formatProtocolDisplay = (rawType?: string): string => {
+  switch (rawType) {
+    case 'openai_chat':
+    case 'openai_compatible':
+    case 'openai':
+      return 'Chat Completions'
+    case 'openai_responses':
+      return 'Responses'
+    case 'anthropic':
+    case 'anthropic_messages':
+    case 'anthropic_compatible':
+      return 'Anthropic'
+    case 'google_ai_studio':
+      return 'AI Studio'
+    case 'google_vertex':
+    case 'gcp_vertex':
+    case 'gcp_vertex_ai':
+      return 'Vertex AI'
+    default:
+      return rawType || 'OpenAI'
+  }
+}
+
 const formatTimeOnly = (raw?: string) => {
   if (!raw) return '-'
   try {
@@ -863,19 +886,33 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <span className="text-xs font-medium text-label-slate-500">{t('overview.today_requests')}</span>
           </div>
           <div className="mt-2 flex items-baseline justify-between gap-2">
-            <span className="text-xl font-bold text-label-slate-900">
-              {(stats?.requests_today ?? stats?.total_requests ?? 0).toLocaleString()}
-            </span>
             {(() => {
-              const recordedTotal = (stats?.gateway_requests ?? stats?.total_requests ?? 0).toLocaleString()
-              const label = t('overview.recorded_calls', { total: recordedTotal })
+              const todayCount = stats?.requests_today ?? stats?.total_requests ?? 0
+              const totalCount = stats?.total_requests ?? todayCount
+              const gatewayCount = stats?.gateway_requests
+              const hasSessionLogs = gatewayCount !== undefined && totalCount > gatewayCount
+              const badgeText = hasSessionLogs
+                ? t('overview.badge_gateway_calls', { count: gatewayCount.toLocaleString() })
+                : t('overview.recorded_calls', { total: totalCount.toLocaleString() })
+              const badgeTitle = hasSessionLogs
+                ? t('overview.tip_today_includes_sessions', {
+                    today: todayCount.toLocaleString(),
+                    gateway: gatewayCount.toLocaleString(),
+                    total: totalCount.toLocaleString(),
+                  })
+                : badgeText
               return (
-                <span
-                  className="text-[10px] font-medium text-label-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md whitespace-nowrap"
-                  title={label}
-                >
-                  {label}
-                </span>
+                <>
+                  <span className="text-xl font-bold text-label-slate-900" title={badgeTitle}>
+                    {todayCount.toLocaleString()}
+                  </span>
+                  <span
+                    className="text-[10px] font-medium text-label-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md whitespace-nowrap"
+                    title={badgeTitle}
+                  >
+                    {badgeText}
+                  </span>
+                </>
               )
             })()}
           </div>
@@ -1450,7 +1487,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       ? 'NVIDIA NIM (nvidia)'
                       : p.name === 'deepseek'
                       ? 'DeepSeek (deepseek)'
-                      : `${p.name} (${p.type})`
+                      : `${p.name} (${formatProtocolDisplay(p.type)})`
                   return (
                     <div key={p.name} className="py-2">
                       <div className="flex items-center justify-between gap-2">

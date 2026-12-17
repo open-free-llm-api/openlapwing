@@ -2,18 +2,18 @@
   "tour": {
     "step_of": "Étape {{current}} sur {{total}}",
     "next": "Suivant",
-    "form_presets": "Commencez ici : choisissez le service que vous utilisez pour préremplir automatiquement son adresse et ses modèles. Absent de la liste ? Choisissez « Personnalisé ».",
-    "form_name": "Donnez un nom à ce fournisseur — un identifiant facile à reconnaître. Lettres et chiffres uniquement.",
+    "form_presets": "Choisissez votre fournisseur (protocole et URL préremplis), ou « Personnalisé ».",
+    "form_name": "Donnez un nom reconnaissable à ce canal (lettres, chiffres et tirets).",
     "form_type": "Le protocole définit la façon dont OpenLapwing communique avec le fournisseur. Les préréglages le sélectionnent automatiquement ; pour un fournisseur personnalisé, choisissez celui indiqué dans sa documentation.",
     "form_base_url": "Adresse API du fournisseur (base_url). Un préréglage la remplit automatiquement ; pour un fournisseur personnalisé, collez l'adresse fournie.",
-    "form_api_key": "Authentification : la plupart des fournisseurs utilisent une clé API ; les fournisseurs de type GCP utilisent des identifiants de compte de service. Pas encore de clé ? Utilisez d'abord le lien « Comment obtenir une clé API » à droite.",
-    "form_fetch": "Adresse et clé saisies ? Cliquez sur « Récupérer les modèles » pour charger automatiquement la liste des modèles de ce fournisseur, sans tout saisir à la main. En cas d'échec, ajoutez-les manuellement à l'étape suivante.",
+    "form_api_key": "Collez votre clé API (ou identifiants GCP). Les préréglages courants incluent un lien d’aide à droite.",
+    "form_fetch": "Cliquez sur « Récupérer » pour charger les modèles (ou ajoutez-en un ci-dessous), puis cliquez sur « Enregistrer ».",
     "form_models": "Vérifiez que les modèles souhaités figurent dans cette liste. Saisissez le nom d'un modèle et appuyez sur Entrée pour en ajouter un.",
     "form_confirm": "Tout est rempli ? Cliquez sur « Enregistrer » pour vérifier la connexion et ajouter ce fournisseur.",
     "catalog_key": "Les fournisseurs du catalogue sont préconfigurés : l'adresse et les modèles sont déjà définis. Il ne manque que la clé API de ce fournisseur. Pas encore de clé ? Utilisez le lien « Comment obtenir une clé API » à droite.",
     "tip_test": "Cliquez sur « Tester tout » pour vérifier les modèles — les modèles disponibles sont automatiquement enregistrés et ajoutés au pool auto, ce qui termine cette étape.",
-    "tip_agent": "Cliquez sur « Connecter » pour relier l'agent que vous utilisez le plus. Ses requêtes passeront alors par OpenLapwing.",
-    "tip_request": "Un message de test est prêt — cliquez simplement sur Envoyer (ou saisissez le vôtre). Une réponse confirme que tout fonctionne — configuration terminée.",
+    "tip_agent": "Activez l’interrupteur à droite pour connecter votre agent principal à OpenLapwing.",
+    "tip_request": "Un message test est prêt — cliquez sur Envoyer. Une réponse confirme que la passerelle fonctionne ; connectez ensuite votre agent.",
     "step_done": "Étape {{n}} terminée",
     "all_done": "Configuration terminée !",
     "fully_done": "Tout est prêt !",
@@ -77,7 +77,7 @@
     "action": "Voir la mise à jour",
     "dismiss": "Ignorer",
     "upgraded_toast": "Mis à jour de {{from}} vers {{to}}",
-    "cli_hint": "Exécutez `lapwing upgrade` sur votre serveur pour mettre à jour"
+    "cli_hint": "Exécutez `lapwing upgrade` dans votre terminal pour mettre à jour"
   },
   "common": {
     "online": "EN LIGNE",
@@ -248,7 +248,9 @@
     "cta_add_provider_tip": "Ajoutez un fournisseur amont pour commencer le routage",
     "confirm_overwrite_direct_title": "Basculer l'agent vers la passerelle locale ?",
     "confirm_overwrite_direct_desc": "{{name}} utilise actuellement le mode direct ({{provider}}). Activer la prise en charge par la passerelle locale sauvegardera et remplacera sa configuration directe.",
-    "confirm_overwrite_direct_btn": "Basculer vers la passerelle"
+    "confirm_overwrite_direct_btn": "Basculer vers la passerelle",
+    "badge_gateway_calls": "Passerelle {{count}}",
+    "tip_today_includes_sessions": "{{today}} requêtes aujourd’hui (sessions CLI locales incluses) ; {{gateway}} via la passerelle ({{total}} au total)"
   },
   "providers": {
     "discard_title": "Ignorer les modifications non enregistrées du fournisseur ?",
@@ -613,7 +615,11 @@
     "tip_models_verified": "{{verified}} sur {{total}} modèles configurés sont vérifiés et prêts",
     "tip_models_unverified": "{{total}} modèle(s) configuré(s), aucun vérifié — cliquez sur Tester pour activer",
     "tip_retest_row": "Cliquez pour retester la connexion",
-    "tip_configure_models": "Aucun modèle — cliquez pour récupérer la liste et tester la connexion"
+    "tip_configure_models": "Aucun modèle — cliquez pour récupérer la liste et tester la connexion",
+    "btn_edit_config": "Modifier",
+    "drawer_edit_config_title": "Modifier la connexion",
+    "badge_credentials_configured": "Configuré",
+    "models_partial_untested_hint": "{{count}} modèles sélectionnés non testés — cliquez sur « Tester tout » ou ▶ pour les ajouter au pool auto."
   },
   "models": {
     "title": "Répertoire des modèles",

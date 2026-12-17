@@ -2,18 +2,18 @@
   "tour": {
     "step_of": "Passo {{current}} de {{total}}",
     "next": "Próximo",
-    "form_presets": "Comece aqui: escolha o serviço que você usa para preencher o endereço e os modelos automaticamente. Não está na lista? Escolha “Personalizado”.",
-    "form_name": "Dê um nome a este provedor — algo que você reconheça facilmente. Apenas letras e números.",
+    "form_presets": "Escolha seu provedor (protocolo e URL preenchidos automaticamente) ou “Personalizado”.",
+    "form_name": "Dê um nome fácil de reconhecer (letras, números e hífens).",
     "form_type": "O protocolo define como o OpenLapwing se comunica com o provedor. As predefinições configuram isso automaticamente; para um provedor personalizado, escolha o que consta na documentação dele.",
     "form_base_url": "O endereço da API do provedor (base_url). Uma predefinição preenche isso; para um provedor personalizado, cole o endereço fornecido por ele.",
-    "form_api_key": "Autenticação: a maioria dos provedores usa uma chave de API; provedores no formato GCP usam credenciais de conta de serviço. Ainda não tem uma chave? Use primeiro o link “Como obter uma Chave de API” à direita.",
-    "form_fetch": "Endereço e chave preenchidos? Clique em “Buscar Modelos” para puxar a lista de modelos deste provedor automaticamente — sem precisar digitar um por um. Se a busca falhar, adicione-os manualmente no próximo passo.",
+    "form_api_key": "Cole sua API Key (ou credenciais GCP). Predefinições comuns exibem um link de ajuda à direita.",
+    "form_fetch": "Clique em “Obter Modelos” para carregar a lista (ou adicione abaixo) e depois clique em “Salvar” para validar e adicionar.",
     "form_models": "Confirme se os modelos que você quer estão nesta lista. Digite o nome de um modelo e pressione Enter para adicionar.",
     "form_confirm": "Tudo preenchido? Clique em “Salvar” para verificar a conexão e adicionar este provedor.",
     "catalog_key": "Os provedores do catálogo já chegam totalmente configurados — endereço e modelos já estão definidos. Só falta a chave de API deste provedor. Ainda não tem uma? Use o link “Como obter uma Chave de API” à direita.",
     "tip_test": "Clique em “Testar todos” para verificar os modelos — os disponíveis são salvos automaticamente e entram no pool auto, concluindo este passo.",
-    "tip_agent": "Clique em “Conectar” para vincular o agente que você mais usa. As requisições dele passarão pelo OpenLapwing.",
-    "tip_request": "Uma mensagem de teste já está pronta — basta clicar em Enviar (ou digitar outra). Uma resposta confirma que o provedor, o modelo e o gateway estão funcionando — configuração concluída.",
+    "tip_agent": "Ative a chave à direita para conectar o agente que você mais usa ao OpenLapwing.",
+    "tip_request": "Uma mensagem de teste já está pronta — clique em Enviar. A resposta confirma que o gateway está ativo; em seguida, conecte seu agente.",
     "step_done": "Passo {{n}} concluído",
     "all_done": "Configuração concluída!",
     "fully_done": "Tudo pronto!",
@@ -77,7 +77,7 @@
     "action": "Ver atualização",
     "dismiss": "Dispensar",
     "upgraded_toast": "Atualizado de {{from}} para {{to}}",
-    "cli_hint": "Execute `lapwing upgrade` no servidor para atualizar"
+    "cli_hint": "Execute `lapwing upgrade` no terminal para atualizar"
   },
   "common": {
     "online": "ONLINE",
@@ -248,7 +248,9 @@
     "cta_add_provider_tip": "Adicione um provedor upstream para iniciar o roteamento",
     "confirm_overwrite_direct_title": "Mudar Agente para o Gateway Local?",
     "confirm_overwrite_direct_desc": "{{name}} está usando o Modo Direto ({{provider}}). Ativar o controle pelo Gateway Local fará backup e substituirá a configuração direta atual.",
-    "confirm_overwrite_direct_btn": "Mudar para Gateway"
+    "confirm_overwrite_direct_btn": "Mudar para Gateway",
+    "badge_gateway_calls": "Gateway {{count}}",
+    "tip_today_includes_sessions": "{{today}} requisições hoje (incluindo sessões CLI locais); {{gateway}} pelo gateway ({{total}} no total)"
   },
   "providers": {
     "discard_title": "Descartar alterações não salvas do provedor?",
@@ -613,7 +615,11 @@
     "tip_models_verified": "{{verified}} de {{total}} modelos configurados estão verificados e prontos",
     "tip_models_unverified": "{{total}} modelo(s) configurado(s), nenhum verificado — clique em Testar para ativar",
     "tip_retest_row": "Clique para testar a conexão novamente",
-    "tip_configure_models": "Nenhum modelo — clique para buscar da API e testar a conexão"
+    "tip_configure_models": "Nenhum modelo — clique para buscar da API e testar a conexão",
+    "btn_edit_config": "Editar config",
+    "drawer_edit_config_title": "Editar Conexão",
+    "badge_credentials_configured": "Configurado",
+    "models_partial_untested_hint": "{{count}} modelos selecionados ainda não foram testados — clique em “Testar todos” ou ▶ para adicioná-los ao pool auto."
   },
   "models": {
     "title": "Catálogo de Modelos",

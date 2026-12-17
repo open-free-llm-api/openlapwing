@@ -2,18 +2,18 @@
   "tour": {
     "step_of": "Step {{current}} of {{total}}",
     "next": "Next",
-    "form_presets": "Start here: pick the service you use and its address and models fill in automatically. Not listed? Choose “Custom”.",
-    "form_name": "Give this provider a name — anything you will recognize. Letters and numbers only.",
+    "form_presets": "Start here: pick your provider preset (protocol and URL fill in automatically), or choose “Custom”.",
+    "form_name": "Give this provider a name you recognize (letters, numbers, and hyphens).",
     "form_type": "The protocol decides how OpenLapwing talks to the provider. Presets set it for you; for a custom provider, pick what their docs say.",
     "form_base_url": "The provider's API address (base_url). A preset fills this in; for a custom provider, paste the address they gave you.",
-    "form_api_key": "Authentication: most providers take an API key; GCP-style providers take service-account credentials instead. No key yet? Use the “How to get an API Key” link on the right first.",
-    "form_fetch": "Address and key in? Click “Fetch Models” to pull this provider's model list automatically — no typing each model by hand. If the fetch fails, add them manually in the next step.",
+    "form_api_key": "Paste your API Key (or GCP credentials). Common presets include a “How to get” link on the right.",
+    "form_fetch": "Click “Fetch Models” to load available models (or type one below), then click “Save” to verify and add this provider.",
     "form_models": "Make sure the models you want are in this list. Type a model name and press Enter to add one.",
     "form_confirm": "All filled in? Click “Save” to verify the connection and add this provider.",
     "catalog_key": "Catalog providers arrive fully configured — address and models are already set. The only thing missing is this provider's API key. Don't have one yet? Use the “How to get an API Key” link on the right.",
     "tip_test": "Click “Test models” to verify availability — working models are automatically saved and added to the auto pool, completing this step.",
-    "tip_agent": "Click “Connect” to link the agent you use most. Its requests will then run through OpenLapwing.",
-    "tip_request": "A test message is ready — just click Send (or type anything). A reply means the provider, the model and the gateway all work — setup complete.",
+    "tip_agent": "Flip the switch on the right to connect the agent you use most. Its requests will then run through OpenLapwing.",
+    "tip_request": "A test message is ready — just click Send (or type anything). A reply confirms the gateway is live; next, connect your agent.",
     "step_done": "Step {{n}} done",
     "all_done": "Setup complete!",
     "fully_done": "All done!",
@@ -77,7 +77,7 @@
     "action": "View update",
     "dismiss": "Dismiss",
     "upgraded_toast": "Upgraded from {{from}} to {{to}}",
-    "cli_hint": "Run `lapwing upgrade` on your server to update"
+    "cli_hint": "Run `lapwing upgrade` in your terminal to update"
   },
   "common": {
     "online": "ONLINE",
@@ -248,7 +248,9 @@
     "cta_add_provider_tip": "Add an upstream provider to start routing",
     "confirm_overwrite_direct_title": "Switch Agent to Local Gateway?",
     "confirm_overwrite_direct_desc": "{{name}} is currently using Direct Mode ({{provider}}). Enabling Local Gateway takeover will back up and overwrite its direct configuration.",
-    "confirm_overwrite_direct_btn": "Switch to Gateway"
+    "confirm_overwrite_direct_btn": "Switch to Gateway",
+    "badge_gateway_calls": "Gateway {{count}}",
+    "tip_today_includes_sessions": "{{today}} requests today (including local CLI sessions); {{gateway}} via gateway ({{total}} all-time)"
   },
   "providers": {
     "discard_title": "Discard unsaved provider changes?",
@@ -613,7 +615,11 @@
     "tip_models_verified": "{{verified}} of {{total}} configured models verified and ready",
     "tip_models_unverified": "{{total}} model(s) configured, none verified yet — click Test to activate",
     "tip_retest_row": "Click to re-test connection",
-    "tip_configure_models": "No models yet — click to fetch from upstream and test connection"
+    "tip_configure_models": "No models yet — click to fetch from upstream and test connection",
+    "btn_edit_config": "Edit config",
+    "drawer_edit_config_title": "Edit Connection Config",
+    "badge_credentials_configured": "Configured",
+    "models_partial_untested_hint": "{{count}} selected chat models are not tested yet — click “Test models” or ▶ to verify and admit them to auto."
   },
   "models": {
     "title": "Models Directory",

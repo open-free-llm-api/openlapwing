@@ -143,6 +143,27 @@ export const splitModelNamesInput = (raw: string): string[] =>
     )
   )
 
+const extractReadableJsonError = (raw: string): string | null => {
+  const start = raw.indexOf('{')
+  const end = raw.lastIndexOf('}')
+  if (start === -1 || end <= start) return null
+  try {
+    const parsed = JSON.parse(raw.slice(start, end + 1))
+    const candidate =
+      (typeof parsed?.error?.message === 'string' && parsed.error.message) ||
+      (typeof parsed?.error === 'string' && parsed.error) ||
+      (typeof parsed?.detail === 'string' && parsed.detail) ||
+      (typeof parsed?.message === 'string' && parsed.message) ||
+      (typeof parsed?.title === 'string' && parsed.title) ||
+      (typeof parsed?.error_description === 'string' && parsed.error_description) ||
+      ''
+    const trimmed = candidate.trim()
+    return trimmed || null
+  } catch {
+    return null
+  }
+}
+
 export const parseProbeErrorDisplay = (raw?: string): { statusCode: string | null; preview: string } => {
   const text = (raw || '').trim()
   if (!text) return { statusCode: null, preview: '' }
@@ -153,7 +174,8 @@ export const parseProbeErrorDisplay = (raw?: string): { statusCode: string | nul
     .replace(/^\[[^\]]+\]\s*returned\s+HTTP\s+\d{3}\s*:?\s*/i, '')
     .replace(/^\[[^\]]+\]\s*returned\s+/i, '')
     .trim()
-  return { statusCode, preview: withoutWrapper || text }
+  const jsonMsg = extractReadableJsonError(withoutWrapper || text)
+  return { statusCode, preview: jsonMsg || withoutWrapper || text }
 }
 
 const shouldIgnoreTableRowToggle = (e: React.MouseEvent<HTMLTableRowElement>): boolean => {

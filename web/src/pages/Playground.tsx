@@ -837,7 +837,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
                             }`}
                           >
                             <span className="shrink-0">{getProviderIcon(p, 'w-3.5 h-3.5')}</span>
-                            <span className="max-w-[96px] truncate">{p}</span>
+                            <span className="max-w-[160px] truncate">{p}</span>
                             <span
                               className={`text-[10px] font-mono px-1 rounded-full shrink-0 ${
                                 isSel ? 'bg-white/20 text-white' : 'bg-panel/80 text-label-slate-500'

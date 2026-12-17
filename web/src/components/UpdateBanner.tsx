@@ -9,6 +9,22 @@ function formatVersion(v?: string): string {
   return v ? `v${v.replace(/^v/, '')}` : ''
 }
 
+function renderInlineCodeText(text: string) {
+  const parts = text.split(/(`[^`]+`)/g)
+  return parts.map((part, idx) =>
+    part.startsWith('`') && part.endsWith('`') && part.length > 2 ? (
+      <code
+        key={idx}
+        className="mx-0.5 rounded-md bg-violet-100/90 px-1.5 py-0.5 font-mono text-xs font-semibold text-label-violet-800"
+      >
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  )
+}
+
 // Overview banner shown when a newer release exists. Dismissing hides the
 // banner for that version only; the next release re-shows it.
 export function UpdateBanner({ info, onView }: { info: UpdateCheckResult; onView: () => void }) {
@@ -40,7 +56,7 @@ export function UpdateBanner({ info, onView }: { info: UpdateCheckResult; onView
         <span className="font-semibold text-label-slate-900">{t('update_banner.title', { version: formatVersion(info.latest_version) })}</span>
         <span className="text-label-slate-500"> · {t('update_banner.desc', { current: formatVersion(info.current_version) })}</span>
         {(info.app_mode === 'cli' || info.self_update_reason === 'cli_mode') && (
-          <span className="text-label-violet-700"> · {t('update_banner.cli_hint')}</span>
+          <span className="text-label-violet-700"> · {renderInlineCodeText(t('update_banner.cli_hint'))}</span>
         )}
       </p>
       <button type="button" onClick={onView} className="cursor-pointer rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-violet-700">

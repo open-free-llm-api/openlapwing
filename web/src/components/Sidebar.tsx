@@ -126,7 +126,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
       ) : (
-        <div className="px-4 xl:px-5 pt-4 pb-3 flex items-center gap-2.5">
+        <div className="px-3.5 xl:px-4 pt-4 pb-3 flex items-center gap-2">
           <button
             type="button"
             onClick={onOpenAbout}
@@ -136,7 +136,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <img
               src="/icon.png"
               alt="OpenLapwing"
-              className="w-9 h-9 rounded-xl shadow-xs shadow-slate-900/10 shrink-0 object-cover"
+              className="w-8 h-8 xl:w-9 xl:h-9 rounded-xl shadow-xs shadow-slate-900/10 shrink-0 object-cover"
             />
           </button>
           <div className="flex-1 min-w-0">
@@ -154,14 +154,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <PanelLeftClose className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex items-center gap-1.5 mt-1 min-w-0">
+            <div className="flex items-center gap-1 mt-1 min-w-0">
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   paused ? 'bg-amber-500' : 'bg-emerald-500'
                 }`}
                 title={paused ? t('nav.paused') : t('nav.running')}
               />
-              <span className="text-[11px] text-label-slate-400 font-medium leading-none truncate min-w-0">
+              <span className="text-[10.5px] text-label-slate-400 font-medium leading-none truncate min-w-0">
                 {t('nav.title_sub')}
               </span>
               {versionLabel && (
@@ -173,7 +173,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       ? t('settings.about_update_available_short', { version: latestVersion })
                       : t('settings.sec_about')
                   }
-                  className={`relative inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-md border leading-none transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
+                  className={`relative inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1 py-0.5 rounded-md border leading-none transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
                     updateAvailable
                       ? 'bg-sky-50 hover:bg-sky-100 text-brand-accent border-sky-200/90'
                       : 'bg-slate-100/90 hover:bg-sky-50 text-label-slate-500 hover:text-brand-accent border-slate-200/70 hover:border-sky-200'
