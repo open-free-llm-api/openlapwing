@@ -195,6 +195,7 @@ export interface ProviderModelSelectorProps {
   headerExtraLeft?: React.ReactNode
   headerBadge?: React.ReactNode
   hint?: React.ReactNode
+  emptyHint?: string
 
   textMode?: boolean
   textModeContent?: React.ReactNode
@@ -205,17 +206,23 @@ export interface ProviderModelSelectorProps {
   fetchLabel: string
   fetchTitle?: string
   fetchTourId?: string
+  compactFetchInHeader?: boolean
 
   onBatchProbe: (targetModelNames: string[]) => void
   onStopBatchProbe?: () => void
   batchProbing: boolean
   batchProbeDisabled?: boolean
+  batchProbeEmphasized?: boolean
+  batchProbeLabel?: string
+  batchProbeTourId?: string
   batchProgress: ModelBatchProgress | null
   onTestSingle: (modelName: string) => void
 
   onSave?: () => void
   saving?: boolean
   hasUnsavedChanges?: boolean
+  autoSaveStatus?: 'idle' | 'saving' | 'saved' | 'blocked_empty' | 'error'
+  onRetryAutoSave?: () => void
 
   onToggleModel: (modelName: string) => void
   onBatchToggle: (mode: ModelBatchToggleMode, visibleModelNames: string[]) => void
@@ -238,6 +245,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   headerExtraLeft,
   headerBadge,
   hint,
+  emptyHint,
   textMode = false,
   textModeContent,
   onFetch,
@@ -246,15 +254,21 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   fetchLabel,
   fetchTitle,
   fetchTourId,
+  compactFetchInHeader = false,
   onBatchProbe,
   onStopBatchProbe,
   batchProbing,
   batchProbeDisabled = false,
+  batchProbeEmphasized = true,
+  batchProbeLabel,
+  batchProbeTourId,
   batchProgress,
   onTestSingle,
   onSave,
   saving = false,
   hasUnsavedChanges = false,
+  autoSaveStatus = 'idle',
+  onRetryAutoSave,
   onToggleModel,
   onBatchToggle,
   onDisableFailed,
@@ -385,8 +399,9 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
     hasSearchFilter && derived.filtered.length > 0 && derived.filtered.length < items.length
   const showEnableAll = derived.selected.length < items.length
   const showDisableAll = derived.selected.length > 0
-  const hasAnyQuickSelectItem =
-    derived.hasBothTiers || showQuickSearchOnly || showEnableAll || showDisableAll
+  // Table header already has a select-all checkbox; only show Quick Select when
+  // free/paid tier filtering or search-scoped selection adds real value.
+  const hasAnyQuickSelectItem = derived.hasBothTiers || showQuickSearchOnly
 
   const viewTabs: Array<{
     key: 'all' | 'selected' | 'unselected' | 'free' | 'paid' | 'special'
@@ -489,6 +504,19 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
           <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-label-slate-600 font-mono text-[10px] font-semibold">
             {derived.selected.length < items.length ? `${derived.selected.length}/${items.length}` : items.length}
           </span>
+          {compactFetchInHeader && !textMode && items.length > 0 && (
+            <button
+              type="button"
+              data-tour={fetchTourId}
+              onClick={onFetch}
+              disabled={fetching || fetchDisabled}
+              aria-label={fetchLabel}
+              title={fetchTitle || fetchLabel}
+              className="p-1 rounded-lg text-label-slate-400 hover:text-label-violet-600 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${fetching ? 'animate-spin text-label-violet-600' : ''}`} />
+            </button>
+          )}
           {hasProbedSummary && (
             <div className="inline-flex items-center gap-2 pl-1 text-[11px] font-mono">
               {derived.probedHealthyCount > 0 && (
@@ -535,9 +563,10 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
         textModeContent
       ) : (
         <>
-          {/* Row 1: Search + Primary Actions */}
+          {/* Row 1: Search + Primary Actions (hidden in compact empty state so empty CTA stays the sole focus) */}
+          {(!compactFetchInHeader || items.length > 0) && (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[130px] max-w-[210px]">
+            <div className="relative flex-1 min-w-[130px] max-w-[220px]">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-label-slate-400 pointer-events-none" />
               <input
                 type="text"
@@ -565,36 +594,49 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-              <button
-                type="button"
-                data-tour={fetchTourId}
-                onClick={onFetch}
-                disabled={fetching || fetchDisabled}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-panel text-label-slate-700 hover:bg-slate-50 text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
-                title={fetchTitle}
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${fetching ? 'animate-spin text-label-violet-600' : 'text-label-slate-500'}`} />
-                <span>{fetching ? t('providers.modal_fetching') : fetchLabel}</span>
-              </button>
+              {!compactFetchInHeader && (
+                <button
+                  type="button"
+                  data-tour={fetchTourId}
+                  onClick={onFetch}
+                  disabled={fetching || fetchDisabled}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-panel text-label-slate-700 hover:bg-slate-50 text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
+                  title={fetchTitle}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${fetching ? 'animate-spin text-label-violet-600' : 'text-label-slate-500'}`} />
+                  <span>{fetching ? t('providers.modal_fetching') : fetchLabel}</span>
+                </button>
+              )}
 
               <button
                 type="button"
+                data-tour={batchProbeTourId}
                 onClick={() => onBatchProbe(derived.batchTargets.map((item) => item.name))}
                 disabled={batchProbing || batchProbeDisabled || derived.batchTargetChatCount === 0}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 text-label-violet-700 border border-violet-200/80 text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50 ${
+                  batchProbeEmphasized
+                    ? 'bg-violet-50 hover:bg-violet-100 text-label-violet-700 border border-violet-200/80'
+                    : 'bg-panel hover:bg-slate-50 text-label-slate-700 border border-slate-200'
+                }`}
                 title={t('providers.tip_batch_probe')}
               >
                 {batchProbing ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-label-violet-600" />
                 ) : (
-                  <Zap className="w-3.5 h-3.5 text-label-violet-600 fill-violet-600" />
+                  <Zap
+                    className={`w-3.5 h-3.5 ${
+                      batchProbeEmphasized
+                        ? 'text-label-violet-600 fill-violet-600'
+                        : 'text-label-slate-500'
+                    }`}
+                  />
                 )}
                 <span>
                   {batchProbing && batchProgress
                     ? `${t('providers.btn_batch_probing')} ${batchProgress.completed}/${batchProgress.total}`
                     : derived.isBatchSubset
                       ? t('providers.btn_batch_probe_filtered', { count: derived.batchTargetChatCount })
-                      : t('providers.btn_batch_probe')}
+                      : batchProbeLabel || t('providers.btn_batch_probe')}
                 </span>
               </button>
 
@@ -642,6 +684,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
               )}
             </div>
           </div>
+          )}
 
           {/* Row 2: Single Mutually-Exclusive View Filter (Neutral) + Minimal Quick Select */}
           {items.length > 0 && (
@@ -816,7 +859,24 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
             <div className="text-center py-8 bg-slate-50/60 rounded-2xl border border-dashed border-slate-200 text-xs text-label-slate-500 space-y-2.5">
               {items.length === 0 ? (
                 <>
-                  <p>{t('providers.modal_models_empty')}</p>
+                  <p>{emptyHint || t('providers.modal_models_empty')}</p>
+                  {!fetchDisabled && (
+                    <div>
+                      <button
+                        type="button"
+                        disabled={fetching || batchProbing}
+                        onClick={onFetch}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+                      >
+                        {fetching ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        )}
+                        <span>{fetching ? t('providers.modal_fetching') : fetchLabel}</span>
+                      </button>
+                    </div>
+                  )}
                   <div className="inline-flex items-center gap-1.5">
                     <input
                       type="text"
@@ -1186,6 +1246,32 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                       selected: derived.selected.length,
                     })}
                   </span>
+                  {autoSaveStatus === 'saving' && (
+                    <span className="inline-flex items-center gap-1 text-label-slate-400">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>{t('providers.autosave_saving')}</span>
+                    </span>
+                  )}
+                  {autoSaveStatus === 'saved' && (
+                    <span className="inline-flex items-center gap-1 text-label-emerald-600 font-medium">
+                      <Check className="w-3 h-3" />
+                      <span>{t('providers.autosave_saved')}</span>
+                    </span>
+                  )}
+                  {autoSaveStatus === 'blocked_empty' && (
+                    <span className="text-label-amber-700 font-medium">
+                      {t('providers.autosave_need_one')}
+                    </span>
+                  )}
+                  {autoSaveStatus === 'error' && (
+                    <button
+                      type="button"
+                      onClick={onRetryAutoSave}
+                      className="text-label-rose-600 hover:text-label-rose-800 font-medium underline underline-offset-2 cursor-pointer"
+                    >
+                      {t('providers.autosave_failed_retry')}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

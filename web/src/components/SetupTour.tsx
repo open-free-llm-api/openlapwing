@@ -50,6 +50,23 @@ const KEY_TIP: TourTip = {
   stops: [{ target: 'form-auth', bodyKey: 'tour.catalog_key' }],
 }
 
+const STAGE_TAB: Record<number, string> = {
+  0: 'providers',
+  1: 'providers',
+  2: 'playground',
+  3: 'agents',
+}
+
+const TOTAL_DISPLAY_STEPS = 3
+
+// Map internal 4-stage coach-mark state onto OverviewSetup's 3 user-facing
+// milestones (1: channel ready [add + verify], 2: playground test, 3: agent).
+function stageToDisplayStep(stage: number): number {
+  if (stage <= 1) return 1
+  if (stage === 2) return 2
+  return 3
+}
+
 const DISMISSED_KEY = 'lapwing.tour.dismissed'
 const SEEN_KEY = 'lapwing.tour.seen'
 
@@ -168,15 +185,28 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
       if (verified || s.setup_activity.playground_succeeded) next = 2
     }
     // A step completed while the user is away from the Overview: tell them
-    // it is done and offer the way back, or they will not know what is next.
+    // it is done and offer the way back — ONLY when the completed step belongs
+    // to the tab the user is currently on, and the next step lives elsewhere
+    // (avoid popping "Step done — back to Overview" when background auto-verify
+    // finishes while the user is already on Playground for the next step).
     const prev = prevStageRef.current
-    if (prev !== null && currentTabRef.current !== 'overview') {
+    const curTab = currentTabRef.current
+    if (prev !== null && curTab !== 'overview') {
+      const prevTab = STAGE_TAB[prev]
       if (next === null) {
-        promptTabRef.current = currentTabRef.current
-        setPrompt({ kind: 'done', titleKey: prev === 3 ? 'tour.fully_done' : 'tour.all_done' })
+        if (prevTab === curTab) {
+          promptTabRef.current = curTab
+          setPrompt({ kind: 'done', titleKey: prev === 3 ? 'tour.fully_done' : 'tour.all_done' })
+        }
       } else if (next > prev) {
-        promptTabRef.current = currentTabRef.current
-        setPrompt({ kind: 'step', n: prev + 1 })
+        const nextTab = STAGE_TAB[next]
+        if (nextTab === curTab) {
+          promptTabRef.current = ''
+          setPrompt(null)
+        } else if (prevTab === curTab) {
+          promptTabRef.current = curTab
+          setPrompt({ kind: 'step', n: stageToDisplayStep(prev) })
+        }
       }
     }
     prevStageRef.current = next
@@ -447,7 +477,7 @@ export function SetupTour({ currentTab, onBackToOverview }: SetupTourProps) {
         style={{ top: popTop, bottom: popBottom, left: popLeft }}
       >
         <p className="text-[11px] font-semibold tracking-wide text-label-violet-600 mb-1">
-          {t('tour.step_of', { current: tip.stage + 1, total: TIPS.length })}
+          {t('tour.step_of', { current: stageToDisplayStep(tip.stage), total: TOTAL_DISPLAY_STEPS })}
           {displayStopTotal > 1 && (
             <span className="text-label-slate-400">
               {' · '}

@@ -4396,3 +4396,105 @@ func TestOpenCodeBarePrefixDefaultModelFallsBackToAuto(t *testing.T) {
 		t.Fatalf("expected bare prefix default_model to fall back to lapwing/auto, got %v", parsed["model"])
 	}
 }
+
+func TestClaudeGatewayModelDiscoveryLifecycle(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
+	t.Setenv("GATEWAY_DATA_DIR", filepath.Join(tmpDir, ".lapwing"))
+
+	claudePath := GetClaudeConfigPath()
+	_ = os.MkdirAll(filepath.Dir(claudePath), 0755)
+	initial := `{
+  "env": {
+    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "0",
+    "KEEP_ME": "yes"
+  }
+}`
+	if err := os.WriteFile(claudePath, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	readEnv := func() map[string]interface{} {
+		t.Helper()
+		b, err := os.ReadFile(claudePath)
+		if err != nil {
+			t.Fatalf("read claude settings: %v", err)
+		}
+		var m map[string]interface{}
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatalf("unmarshal claude settings: %v", err)
+		}
+		env, _ := m["env"].(map[string]interface{})
+		return env
+	}
+
+	// 1. Gateway apply enables CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY="1".
+	if err := ApplyAgentWithOptions("claude", ApplyOptions{
+		GatewayURL:   "http://127.0.0.1:8399",
+		DefaultModel: "auto",
+		APIKey:       "sk-gw-disc",
+	}); err != nil {
+		t.Fatalf("ApplyAgentWithOptions(claude) failed: %v", err)
+	}
+	env := readEnv()
+	if env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] != "1" {
+		t.Fatalf("expected CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1 in gateway mode, got %v", env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"])
+	}
+	if env["KEEP_ME"] != "yes" {
+		t.Fatalf("expected KEEP_ME preserved, got %v", env["KEEP_ME"])
+	}
+
+	// 2. Switching to Direct Mode strips the gateway-only discovery flag.
+	if err := ApplyDirectProvider("claude", DirectProviderOptions{
+		ProviderName: "anthropic-official",
+		ProviderType: "anthropic",
+		APIKey:       "sk-ant-direct",
+		Model:        "claude-sonnet-4-5",
+		GatewayURL:   "http://127.0.0.1:8399",
+	}); err != nil {
+		t.Fatalf("ApplyDirectProvider(claude) failed: %v", err)
+	}
+	env = readEnv()
+	if _, exists := env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"]; exists {
+		t.Fatalf("expected CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY removed in direct mode, got %+v", env)
+	}
+
+	// 3. Re-applying Gateway Mode turns it back on, and RestoreAgent restores original "0".
+	if err := ApplyAgentWithOptions("claude", ApplyOptions{
+		GatewayURL:   "http://127.0.0.1:8399",
+		DefaultModel: "auto",
+		APIKey:       "sk-gw-disc",
+	}); err != nil {
+		t.Fatalf("re-apply gateway claude failed: %v", err)
+	}
+	if env := readEnv(); env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] != "1" {
+		t.Fatalf("expected discovery=1 after re-applying gateway mode, got %v", env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"])
+	}
+
+	// Modify file mid-session to force surgicalRestore path (not raw byte restore).
+	raw, _ := os.ReadFile(claudePath)
+	patchedMid, err := setJSONCPath(raw, "custom", "userAddedMidSession")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(claudePath, patchedMid, 0600)
+
+	if err := RestoreAgent("claude"); err != nil {
+		t.Fatalf("RestoreAgent(claude) failed: %v", err)
+	}
+	env = readEnv()
+	if env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] != "0" {
+		t.Fatalf("expected original CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=0 restored, got %v", env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"])
+	}
+
+	// 4. softDetachAgent removes CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY cleanly.
+	if err := os.WriteFile(claudePath, []byte(`{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8399","ANTHROPIC_AUTH_TOKEN":"PROXY_MANAGED","CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY":"1"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := softDetachAgent("claude", claudePath); err != nil {
+		t.Fatalf("softDetachAgent(claude) failed: %v", err)
+	}
+	if fileExists(claudePath) {
+		t.Fatalf("expected empty claude settings.json removed after softDetachAgent, got %s", string(mustReadFile(t, claudePath)))
+	}
+}

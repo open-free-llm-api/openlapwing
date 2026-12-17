@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/open-free-llm-api/lapwing/internal/adapter"
 	"github.com/open-free-llm-api/lapwing/internal/config"
@@ -366,7 +367,10 @@ func buildRouteModelEntry(item RouteStatusItem, now int64, activeProviders []str
 	entry := map[string]interface{}{
 		"id":              item.ID,
 		"object":          "model",
+		"type":            "model",
+		"display_name":    item.ID,
 		"created":         now,
+		"created_at":      time.Unix(now, 0).UTC().Format(time.RFC3339),
 		"owned_by":        ownedBy,
 		"providers":       providers,
 		"root":            item.ID,

@@ -1401,131 +1401,156 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
           <div className="divide-y divide-slate-100">
             {config?.providers && config.providers.length > 0 ? (
-              config.providers.slice(0, 5).map((p, idx) => {
+              (() => {
                 const activeList = config.active_providers
-                const lowerName = p.name.toLowerCase()
-                const activeIdx =
-                  activeList === null || activeList === undefined
-                    ? idx
-                    : activeList.findIndex((n) => n.toLowerCase() === lowerName)
-                const isActive =
-                  activeList === null || activeList === undefined ? true : activeIdx !== -1
-                const priorityLabel = isActive && activeIdx >= 0 ? `P${activeIdx + 1}` : 'OFF'
-                const pStat = stats?.providers?.find((sp) => sp.name === p.name)
-                const isDegraded =
-                  pStat?.status === 'degraded' || pStat?.status === 'offline' || pStat?.status === 'error'
-                const errorOpen = expandedProviderError === p.name
-                const baseDisplayName =
-                  p.name === 'gcp'
-                    ? 'Google Vertex AI (gcp)'
-                    : p.name === 'aistudio'
-                    ? 'Google AI Studio (aistudio)'
-                    : p.name === 'openrouter'
-                    ? 'OpenRouter (openrouter)'
-                    : p.name === 'nvidia'
-                    ? 'NVIDIA NIM (nvidia)'
-                    : p.name === 'deepseek'
-                    ? 'DeepSeek (deepseek)'
-                    : `${p.name} (${p.type})`
-                return (
-                  <div key={p.name} className="py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {getProviderIcon(p.name, 'w-5 h-5 shrink-0')}
-                        <span className="text-xs font-semibold text-label-slate-800 truncate">
-                          {p.label ? formatProviderLabel(p) : baseDisplayName}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        {!isActive ? (
-                          <span className="flex items-center gap-1 text-[11px] text-label-slate-400 font-medium">
-                            <span className="w-1.5 h-1.5 rounded-full bg-slate-300"></span>
-                            {t('common.offline')}
+                const enriched = config.providers.map((p, idx) => {
+                  const lowerName = p.name.toLowerCase()
+                  const activeIdx =
+                    activeList === null || activeList === undefined
+                      ? idx
+                      : activeList.findIndex((n) => n.toLowerCase() === lowerName)
+                  const isActive =
+                    activeList === null || activeList === undefined ? true : activeIdx !== -1
+                  const pStat = stats?.providers?.find((sp) => sp.name === p.name)
+                  const isDegraded =
+                    pStat?.status === 'degraded' || pStat?.status === 'offline' || pStat?.status === 'error'
+                  // Priority order: active healthy -> active frozen -> active degraded -> active untested -> inactive.
+                  const rank = !isActive
+                    ? 4
+                    : pStat?.frozen
+                      ? 1
+                      : isDegraded
+                        ? 2
+                        : pStat?.status === 'healthy'
+                          ? 0
+                          : 3
+                  return { p, idx, activeIdx, isActive, pStat, isDegraded, rank }
+                })
+                const activeOnly = enriched.filter((item) => item.isActive)
+                const displayList = (activeOnly.length > 0 ? activeOnly : enriched)
+                  .sort((a, b) => {
+                    if (a.rank !== b.rank) return a.rank - b.rank
+                    if (a.isActive && b.isActive && a.activeIdx !== b.activeIdx) {
+                      return a.activeIdx - b.activeIdx
+                    }
+                    return a.idx - b.idx
+                  })
+                  .slice(0, 5)
+                return displayList.map(({ p, activeIdx, isActive, pStat, isDegraded }) => {
+                  const priorityLabel = isActive && activeIdx >= 0 ? `P${activeIdx + 1}` : 'OFF'
+                  const errorOpen = expandedProviderError === p.name
+                  const baseDisplayName =
+                    p.name === 'gcp'
+                      ? 'Google Vertex AI (gcp)'
+                      : p.name === 'aistudio'
+                      ? 'Google AI Studio (aistudio)'
+                      : p.name === 'openrouter'
+                      ? 'OpenRouter (openrouter)'
+                      : p.name === 'nvidia'
+                      ? 'NVIDIA NIM (nvidia)'
+                      : p.name === 'deepseek'
+                      ? 'DeepSeek (deepseek)'
+                      : `${p.name} (${p.type})`
+                  return (
+                    <div key={p.name} className="py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {getProviderIcon(p.name, 'w-5 h-5 shrink-0')}
+                          <span className="text-xs font-semibold text-label-slate-800 truncate">
+                            {p.label ? formatProviderLabel(p) : baseDisplayName}
                           </span>
-                        ) : pStat?.frozen ? (
-                          <span className="inline-flex items-center gap-1.5 text-[11px] text-label-amber-700 font-medium">
-                            <Snowflake className="w-3 h-3 text-label-amber-600 shrink-0" />
-                            <span>
-                              {t('frozen.badge_paused_short', {
-                                remaining: formatFreezeRemaining(pStat.frozen_remaining_ms || 60000, t),
-                              })}
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          {!isActive ? (
+                            <span className="flex items-center gap-1 text-[11px] text-label-slate-400 font-medium">
+                              <span className="w-1.5 h-1.5 rounded-full bg-slate-300"></span>
+                              {t('common.offline')}
                             </span>
-                            <button
-                              type="button"
-                              disabled={unfreezingProvider === p.name}
-                              onClick={async () => {
-                                setUnfreezingProvider(p.name)
-                                try {
-                                  await api.unfreezeProvider(p.name)
-                                  showToast(t('frozen.toast_unfrozen', { provider: p.label ? formatProviderLabel(p) : p.name }), 'success')
-                                  await loadData()
-                                } catch (e: any) {
-                                  showToast(e?.message || t('frozen.toast_unfreeze_err'), 'error')
-                                } finally {
-                                  setUnfreezingProvider(null)
-                                }
-                              }}
-                              className="px-1.5 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                              {t('frozen.btn_unfreeze_short')}
-                            </button>
-                          </span>
-                        ) : isDegraded ? (
-                          <span className="flex items-center gap-1.5 text-[11px] text-label-rose-600 font-medium">
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                            <span title={pStat?.last_error}>{t('overview.status_warning')}</span>
-                            {pStat?.last_error && (
+                          ) : pStat?.frozen ? (
+                            <span className="inline-flex items-center gap-1.5 text-[11px] text-label-amber-700 font-medium">
+                              <Snowflake className="w-3 h-3 text-label-amber-600 shrink-0" />
+                              <span>
+                                {t('frozen.badge_paused_short', {
+                                  remaining: formatFreezeRemaining(pStat.frozen_remaining_ms || 60000, t),
+                                })}
+                              </span>
                               <button
                                 type="button"
-                                aria-expanded={errorOpen}
-                                onClick={() => setExpandedProviderError(errorOpen ? null : p.name)}
-                                className="text-[10px] underline hover:text-label-rose-800 cursor-pointer"
+                                disabled={unfreezingProvider === p.name}
+                                onClick={async () => {
+                                  setUnfreezingProvider(p.name)
+                                  try {
+                                    await api.unfreezeProvider(p.name)
+                                    showToast(t('frozen.toast_unfrozen', { provider: p.label ? formatProviderLabel(p) : p.name }), 'success')
+                                    await loadData()
+                                  } catch (e: any) {
+                                    showToast(e?.message || t('frozen.toast_unfreeze_err'), 'error')
+                                  } finally {
+                                    setUnfreezingProvider(null)
+                                  }
+                                }}
+                                className="px-1.5 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
                               >
-                                {t('overview.failure_reason')}
+                                {t('frozen.btn_unfreeze_short')}
                               </button>
-                            )}
-                          </span>
-                        ) : pStat?.status !== 'healthy' ? (
-                          <span className="text-xs text-label-slate-500">{t('providers.status_untested')}</span>
-                        ) : (
+                            </span>
+                          ) : isDegraded ? (
+                            <span className="flex items-center gap-1.5 text-[11px] text-label-rose-600 font-medium">
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                              <span title={pStat?.last_error}>{t('overview.status_warning')}</span>
+                              {pStat?.last_error && (
+                                <button
+                                  type="button"
+                                  aria-expanded={errorOpen}
+                                  onClick={() => setExpandedProviderError(errorOpen ? null : p.name)}
+                                  className="text-[10px] underline hover:text-label-rose-800 cursor-pointer"
+                                >
+                                  {t('overview.failure_reason')}
+                                </button>
+                              )}
+                            </span>
+                          ) : pStat?.status !== 'healthy' ? (
+                            <span className="text-xs text-label-slate-500">{t('providers.status_untested')}</span>
+                          ) : (
+                            <span
+                              className="flex items-center gap-1 text-[11px] text-label-emerald-600 font-medium"
+                              title={pStat?.last_check || undefined}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                              {t('overview.status_normal')}
+                            </span>
+                          )}
                           <span
-                            className="flex items-center gap-1 text-[11px] text-label-emerald-600 font-medium"
-                            title={pStat?.last_check || undefined}
+                            className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded border ${
+                              priorityLabel === 'OFF'
+                                ? 'bg-slate-100 text-label-slate-400 border-slate-200/60'
+                                : priorityLabel === 'P1'
+                                ? 'bg-amber-50 text-label-amber-700 border-amber-200/60'
+                                : 'bg-violet-50 text-label-violet-700 border-violet-200/60'
+                            }`}
                           >
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                            {t('overview.status_normal')}
+                            {priorityLabel}
                           </span>
-                        )}
-                        <span
-                          className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded border ${
-                            priorityLabel === 'OFF'
-                              ? 'bg-slate-100 text-label-slate-400 border-slate-200/60'
-                              : priorityLabel === 'P1'
-                              ? 'bg-amber-50 text-label-amber-700 border-amber-200/60'
-                              : 'bg-violet-50 text-label-violet-700 border-violet-200/60'
-                          }`}
-                        >
-                          {priorityLabel}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onNavigateTab?.('providers', { selectedId: p.name })}
-                          title={t('overview.tip_view_provider')}
-                          aria-label={t('overview.tip_view_provider')}
-                          className="text-label-slate-400 hover:text-label-violet-600 hover:bg-slate-50 p-1.5 rounded-lg transition-all cursor-pointer"
-                        >
-                          <MoreVertical className="w-4 h-4" />
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => onNavigateTab?.('providers', { selectedId: p.name })}
+                            title={t('overview.tip_view_provider')}
+                            aria-label={t('overview.tip_view_provider')}
+                            className="text-label-slate-400 hover:text-label-violet-600 hover:bg-slate-50 p-1.5 rounded-lg transition-all cursor-pointer"
+                          >
+                            <MoreVertical className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
+                      {isActive && isDegraded && errorOpen && pStat?.last_error && (
+                        <p role="alert" className="mt-1.5 rounded-lg bg-rose-50/90 border border-rose-200/70 px-2.5 py-1.5 text-[11px] font-mono text-label-rose-700 break-all">
+                          {pStat.last_error}
+                        </p>
+                      )}
                     </div>
-                    {isActive && isDegraded && errorOpen && pStat?.last_error && (
-                      <p role="alert" className="mt-1.5 rounded-lg bg-rose-50/90 border border-rose-200/70 px-2.5 py-1.5 text-[11px] font-mono text-label-rose-700 break-all">
-                        {pStat.last_error}
-                      </p>
-                    )}
-                  </div>
-                )
-              })
+                  )
+                })
+              })()
             ) : (
               <div className="py-6 text-center text-xs text-label-slate-400">
                 {t('providers.empty_providers')}

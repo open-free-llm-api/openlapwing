@@ -1184,7 +1184,9 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 
 	aggList := make([]*modelAgg, 0)
 	modelIndex := make(map[string]int)
-	now := time.Now().Unix()
+	nowTime := time.Now().UTC()
+	now := nowTime.Unix()
+	nowRFC3339 := nowTime.Format(time.RFC3339)
 
 	for _, prov := range cfg.Providers {
 		provActive := cfg.IsProviderNameActive(prov.Name) && prov.HasRequiredCredentials()
@@ -1247,7 +1249,10 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		entry := map[string]interface{}{
 			"id":                    agg.id,
 			"object":                "model",
+			"type":                  "model",
+			"display_name":          agg.id,
 			"created":               now,
+			"created_at":            nowRFC3339,
 			"owned_by":              owner,
 			"providers":             displayProvs,
 			"available_providers":   agg.availProvs,
@@ -1329,11 +1334,14 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"id":        singleID,
-			"object":    "model",
-			"created":   now,
-			"owned_by":  "unknown",
-			"providers": []string{},
+			"id":           singleID,
+			"object":       "model",
+			"type":         "model",
+			"display_name": singleID,
+			"created":      now,
+			"created_at":   nowRFC3339,
+			"owned_by":     "unknown",
+			"providers":    []string{},
 		})
 		return
 	}
@@ -1349,10 +1357,23 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	var firstID, lastID interface{}
+	if len(list) > 0 {
+		if id, _ := list[0]["id"].(string); id != "" {
+			firstID = id
+		}
+		if id, _ := list[len(list)-1]["id"].(string); id != "" {
+			lastID = id
+		}
+	}
+
 	res := map[string]interface{}{
-		"object": "list",
-		"data":   list,
-		"models": geminiModels,
+		"object":   "list",
+		"data":     list,
+		"models":   geminiModels,
+		"has_more": false,
+		"first_id": firstID,
+		"last_id":  lastID,
 	}
 	b, _ := json.Marshal(res)
 	w.Header().Set("Content-Type", "application/json")

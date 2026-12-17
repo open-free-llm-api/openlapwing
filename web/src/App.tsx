@@ -43,6 +43,8 @@ export const App: React.FC = () => {
     upgrade: false,
   })
   const [cloudRefreshNonce, setCloudRefreshNonce] = useState<number>(0)
+  const [autoVerifyingIds, setAutoVerifyingIds] = useState<string[]>([])
+  const autoVerifyingSetRef = useRef<Set<string>>(new Set())
   const pendingCloudLoginRef = useRef<{ mode: 'vault' | 'catalog'; startedAt: number } | null>(null)
   const prevCloudLoggedInRef = useRef<boolean | null>(null)
   const [waitingForCloudLogin, setWaitingForCloudLogin] = useState(false)
@@ -317,18 +319,66 @@ export const App: React.FC = () => {
         : null
       const candidates = cfg.providers
         .filter((p) => {
-          if (activeSet && !activeSet.has(p.name.toLowerCase())) return false
-          if (preferredSet && !preferredSet.has(p.name.toLowerCase())) return false
-          if (!p.models?.length) return false
+          const lower = p.name.toLowerCase()
+          if (autoVerifyingSetRef.current.has(lower)) return false
+          if (activeSet && !activeSet.has(lower)) return false
+          if (preferredSet && !preferredSet.has(lower)) return false
+          const hasCreds = Boolean((p.api_key || '').trim() || (p.credentials_json || '').trim())
+          if (!hasCreds) return false
+          if (!p.models?.length) return true
           const hasVerified = p.models.some((m) => {
             const st = p.model_status?.[m]
             return Boolean(st && st.available === true && !st.disabled)
           })
           return !hasVerified
         })
-        .slice(0, 3)
       if (candidates.length === 0) return
-      await Promise.all(candidates.map((p) => api.testProvider(p.name).catch(() => null)))
+
+      for (const p of candidates) {
+        autoVerifyingSetRef.current.add(p.name.toLowerCase())
+      }
+      setAutoVerifyingIds(Array.from(autoVerifyingSetRef.current))
+
+      const CONCURRENCY = 3
+      let cursor = 0
+      const runWorker = async () => {
+        while (cursor < candidates.length) {
+          const prov = candidates[cursor++]
+          try {
+            let hasModels = Boolean(prov.models?.length)
+            if (!hasModels) {
+              const fetched = await api
+                .fetchProviderModels({
+                  name: prov.name,
+                  type: prov.type,
+                  base_url: prov.base_url,
+                  api_key: prov.api_key,
+                })
+                .catch(() => null)
+              if (fetched?.models?.length) {
+                await api
+                  .saveProviderModelsStatus({
+                    provider: prov.name,
+                    models: fetched.models,
+                    model_status: prov.model_status || {},
+                  })
+                  .catch(() => null)
+                hasModels = true
+              }
+            }
+            if (hasModels) {
+              await api.testProvider(prov.name).catch(() => null)
+            }
+          } finally {
+            autoVerifyingSetRef.current.delete(prov.name.toLowerCase())
+            setAutoVerifyingIds(Array.from(autoVerifyingSetRef.current))
+            setCloudRefreshNonce((n) => n + 1)
+          }
+        }
+      }
+      await Promise.all(
+        Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, () => runWorker())
+      )
       await loadGlobalData()
       setCloudRefreshNonce((n) => n + 1)
     } catch {
@@ -419,11 +469,13 @@ export const App: React.FC = () => {
         onSessionChanged={loadGlobalData}
         onLoginStarted={handleCloudLoginStarted}
         onNotify={showToast}
-        onImported={async (msg) => {
+        onImported={async (msg, shouldAutoVerify) => {
           await loadGlobalData()
           setCloudRefreshNonce((n) => n + 1)
           showToast(msg, 'success')
-          void autoVerifyImportedProviders()
+          if (shouldAutoVerify !== false) {
+            void autoVerifyImportedProviders()
+          }
         }}
       />
 
@@ -485,6 +537,7 @@ export const App: React.FC = () => {
               openEditNonce={providerOpenEditNonce}
               onEditNonceConsumed={() => setProviderOpenEditNonce(0)}
               cloudRefreshNonce={cloudRefreshNonce}
+              autoVerifyingIds={autoVerifyingIds}
               onConfigSaved={loadGlobalData}
               onOpenCloudImport={(mode) => openCloudImport(mode)}
               onNotify={showToast}

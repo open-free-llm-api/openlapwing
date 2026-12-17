@@ -115,16 +115,35 @@ func TestRoutesCRUDAndModelsExposure(t *testing.T) {
 		t.Fatalf("GET /v1/models status=%d", wMod.Code)
 	}
 	var modResp struct {
-		Data []map[string]interface{} `json:"data"`
+		HasMore *bool                    `json:"has_more"`
+		FirstID string                   `json:"first_id"`
+		LastID  string                   `json:"last_id"`
+		Data    []map[string]interface{} `json:"data"`
 	}
 	if err := json.Unmarshal(wMod.Body.Bytes(), &modResp); err != nil {
 		t.Fatalf("decode /v1/models: %v", err)
+	}
+	if modResp.HasMore == nil || *modResp.HasMore {
+		t.Fatalf("expected Anthropic-compatible has_more=false, got %v", modResp.HasMore)
+	}
+	if len(modResp.Data) > 0 {
+		wantFirst, _ := modResp.Data[0]["id"].(string)
+		wantLast, _ := modResp.Data[len(modResp.Data)-1]["id"].(string)
+		if modResp.FirstID != wantFirst || modResp.LastID != wantLast {
+			t.Fatalf("expected first_id=%q last_id=%q, got first_id=%q last_id=%q", wantFirst, wantLast, modResp.FirstID, modResp.LastID)
+		}
 	}
 	claudeCount := 0
 	foundCoding := false
 	foundAuto := false
 	for _, m := range modResp.Data {
 		id, _ := m["id"].(string)
+		if m["type"] != "model" || m["display_name"] != id {
+			t.Fatalf("expected Anthropic-compatible type=model and display_name=%q on %+v", id, m)
+		}
+		if createdAt, _ := m["created_at"].(string); createdAt == "" {
+			t.Fatalf("expected non-empty RFC3339 created_at on %q", id)
+		}
 		if id == "auto" {
 			foundAuto = true
 		}

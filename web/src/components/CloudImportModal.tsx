@@ -39,7 +39,7 @@ export interface CloudImportModalProps {
   initialUpgrade?: boolean
   session?: CloudSession | null
   onClose: () => void
-  onImported: (message: string) => Promise<void> | void
+  onImported: (message: string, autoVerify?: boolean) => Promise<void> | void
   onSessionChanged: () => Promise<void> | void
   onLoginStarted?: (mode: 'vault' | 'catalog') => void
   onNotify?: (text: string, type?: 'success' | 'info' | 'error') => void
@@ -860,7 +860,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       } else {
         summaryMsg = msg('imported')
       }
-      await onImported(summaryMsg)
+      await onImported(summaryMsg, Boolean(vaultRes))
       onClose()
     } catch (e: any) {
       if (anySucceeded) {

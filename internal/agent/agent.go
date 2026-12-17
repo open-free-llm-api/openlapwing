@@ -217,7 +217,11 @@ func computeApplyContractKey(agentID, gatewayURL, defaultModel, bearerToken stri
 	sorted := make([]string, len(models))
 	copy(sorted, models)
 	sort.Strings(sorted)
-	raw := fmt.Sprintf("%s|%s|%s|%s|%s", agentID, gatewayURL, defaultModel, bearerToken, strings.Join(sorted, ","))
+	extra := ""
+	if agentID == "claude" {
+		extra = "|gw_discovery=1"
+	}
+	raw := fmt.Sprintf("%s|%s|%s|%s|%s%s", agentID, gatewayURL, defaultModel, bearerToken, strings.Join(sorted, ","), extra)
 	return sha256Hex([]byte(raw))
 }
 
@@ -515,6 +519,7 @@ var claudeManagedEnvKeys = []string{
 	"ANTHROPIC_DEFAULT_SONNET_MODEL",
 	"ANTHROPIC_DEFAULT_OPUS_MODEL",
 	"ANTHROPIC_DEFAULT_HAIKU_MODEL",
+	"CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
 	"CLAUDE_CODE_USE_BEDROCK",
 	"CLAUDE_CODE_USE_VERTEX",
 	"CLAUDE_CODE_USE_FOUNDRY",
@@ -4008,6 +4013,11 @@ func applyAgentWithOptionsLocked(agentID string, opts ApplyOptions) error {
 		if err != nil {
 			return err
 		}
+		// Enable Claude Code's gateway model discovery so /model lists live /v1/models entries (including custom routes).
+		patched, err = setJSONCPath(patched, "1", "env", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY")
+		if err != nil {
+			return err
+		}
 		// Remove conflicting auth/cloud-override env vars and ANTHROPIC_MODEL (which locks /model); originals are in FieldStash.
 		for _, asideKey := range []string{
 			"ANTHROPIC_API_KEY",
@@ -5602,6 +5612,7 @@ func softDetachAgent(agentID, p string) error {
 			"ANTHROPIC_DEFAULT_SONNET_MODEL",
 			"ANTHROPIC_DEFAULT_OPUS_MODEL",
 			"ANTHROPIC_DEFAULT_HAIKU_MODEL",
+			"CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
 		} {
 			patched, _ = deleteJSONCPath(patched, "env", k)
 		}
