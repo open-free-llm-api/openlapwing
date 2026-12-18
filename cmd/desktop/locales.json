@@ -89,5 +89,18 @@
     "startup_setup_failed": "ゲートウェイコアの初期化に失敗しました: %v",
     "startup_bind_failed": "ゲートウェイポート %s のバインドに失敗しました: %v",
     "startup_upgrade_failed": "実行中の旧バージョン OpenLapwing (v%s) を停止できませんでした。システムトレイまたはメニューバーから旧バージョンを終了してから、OpenLapwing v%s を再起動してください。"
+  },
+  "tr": {
+    "open_dashboard": "Kontrol Panelini Aç",
+    "copy_address": "Ağ Geçidi URL'sini Kopyala (%s)",
+    "status_running": "Durum: Çalışıyor (:%s)",
+    "language": "Dil",
+    "quit": "OpenLapwing'den Çık",
+    "tooltip": "OpenLapwing çalışıyor (%s)",
+    "settings_menu": "Ayarlar…",
+    "startup_error_title": "OpenLapwing Başlatılamadı",
+    "startup_setup_failed": "Ağ geçidi çekirdeği başlatılamadı: %v",
+    "startup_bind_failed": "Ağ geçidi bağlantı noktası %s bağlanamadı: %v",
+    "startup_upgrade_failed": "Çalışan eski OpenLapwing sürümü (v%s) durdurulamadı. Lütfen eski sürümü sistem tepsisinden veya menü çubuğundan kapatıp OpenLapwing v%s sürümünü yeniden başlatın."
   }
 }

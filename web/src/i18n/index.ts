@@ -7,6 +7,7 @@ import fr from './locales/fr.json';
 import pt from './locales/pt.json';
 import es from './locales/es.json';
 import ja from './locales/ja.json';
+import tr from './locales/tr.json';
 
 export const SUPPORTED_LANGUAGES = [
   { code: 'en', label: 'English', subLabel: 'EN', htmlLang: 'en', dateLocale: 'en-US' },
@@ -16,6 +17,7 @@ export const SUPPORTED_LANGUAGES = [
   { code: 'pt', label: 'Português', subLabel: 'PT', htmlLang: 'pt-BR', dateLocale: 'pt-BR' },
   { code: 'es', label: 'Español', subLabel: 'ES', htmlLang: 'es', dateLocale: 'es-ES' },
   { code: 'ja', label: '日本語', subLabel: 'JA', htmlLang: 'ja', dateLocale: 'ja-JP' },
+  { code: 'tr', label: 'Türkçe', subLabel: 'TR', htmlLang: 'tr', dateLocale: 'tr-TR' },
 ] as const;
 
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number]['code'];
@@ -53,6 +55,7 @@ i18n
       pt: { translation: pt },
       es: { translation: es },
       ja: { translation: ja },
+      tr: { translation: tr },
     },
     lng: savedLng,
     fallbackLng: 'en',

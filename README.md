@@ -19,7 +19,7 @@ with lossless cross-protocol translation, custom routing chains, prompt-cache st
 [![React](https://img.shields.io/badge/React%2019-TypeScript-61DAFB?logo=react&logoColor=black)](web/package.json)
 [![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
-**English** · [简体中文](README_ZH.md) · [Русский](docs/i18n/README.ru.md) · [Français](docs/i18n/README.fr.md) · [Português](docs/i18n/README.pt.md) · [Español](docs/i18n/README.es.md) · [日本語](docs/i18n/README.ja.md)
+**English** · [简体中文](README_ZH.md) · [Русский](docs/i18n/README.ru.md) · [Français](docs/i18n/README.fr.md) · [Português](docs/i18n/README.pt.md) · [Español](docs/i18n/README.es.md) · [日本語](docs/i18n/README.ja.md) · [Türkçe](docs/i18n/README.tr.md)
 
 **[Website](https://openlapwing.org) · [Why OpenLapwing?](#why-openlapwing) · [Screenshots](#screenshots) · [Providers](#supported-providers) · [Download](#download--installation) · [Compare](#how-openlapwing-compares) · [FAQ](#faq)**
 

@@ -29,7 +29,7 @@ function extractPrintfVerbs(str) {
 
 const errors = []
 
-const requiredLocales = ['en', 'zh', 'ru', 'fr', 'pt', 'es', 'ja']
+const requiredLocales = ['en', 'zh', 'ru', 'fr', 'pt', 'es', 'ja', 'tr']
 
 // 1. Validate web/src/i18n/locales/*.json against en.json
 const files = (await readdir(webLocaleDir)).filter((f) => f.endsWith('.json')).sort()

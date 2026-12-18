@@ -53,6 +53,7 @@ var trayLanguages = []struct {
 	{Code: "pt", Label: "Português"},
 	{Code: "es", Label: "Español"},
 	{Code: "ja", Label: "日本語"},
+	{Code: "tr", Label: "Türkçe"},
 }
 
 var desktopLocales = loadDesktopLocales()

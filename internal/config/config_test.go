@@ -293,6 +293,10 @@ func TestSaveUISettingsAtomicAndHomeDirFallback(t *testing.T) {
 	if got := DetectSystemLanguage(); got != "ja" {
 		t.Fatalf("expected DetectSystemLanguage ja, got %q", got)
 	}
+	t.Setenv("LC_ALL", "tr_TR.UTF-8")
+	if got := DetectSystemLanguage(); got != "tr" {
+		t.Fatalf("expected DetectSystemLanguage tr, got %q", got)
+	}
 
 	t.Setenv("HOME", "")
 	t.Setenv("USERPROFILE", filepath.Join(tmpDir, "winprofile"))

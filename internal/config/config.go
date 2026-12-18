@@ -1032,17 +1032,17 @@ func PersistDefaultModel(path, defaultModel string) error {
 }
 
 type UISettings struct {
-	Language string `json:"language"` // "en", "zh", "ru", "fr", "pt", "es", "ja"
+	Language string `json:"language"` // "en", "zh", "ru", "fr", "pt", "es", "ja", "tr"
 }
 
 // SupportedUILanguages lists the canonical UI language codes supported by the
 // embedded web dashboard and desktop tray.
-var SupportedUILanguages = []string{"en", "zh", "ru", "fr", "pt", "es", "ja"}
+var SupportedUILanguages = []string{"en", "zh", "ru", "fr", "pt", "es", "ja", "tr"}
 
 // IsSupportedUILanguage reports whether lang is a canonical supported UI language code.
 func IsSupportedUILanguage(lang string) bool {
 	switch lang {
-	case "en", "zh", "ru", "fr", "pt", "es", "ja":
+	case "en", "zh", "ru", "fr", "pt", "es", "ja", "tr":
 		return true
 	default:
 		return false

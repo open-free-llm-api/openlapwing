@@ -16,7 +16,7 @@
 [![Скачивания](https://img.shields.io/github/downloads/open-free-llm-api/openlapwing/total?color=10b981&label=downloads)](https://github.com/open-free-llm-api/openlapwing/releases)
 [![Лицензия](https://img.shields.io/badge/license-MIT-111111)](../../LICENSE)
 
-[English](../../README.md) · [简体中文](../../README_ZH.md) · **Русский** · [Français](README.fr.md) · [Português](README.pt.md) · [Español](README.es.md) · [日本語](README.ja.md)
+[English](../../README.md) · [简体中文](../../README_ZH.md) · **Русский** · [Français](README.fr.md) · [Português](README.pt.md) · [Español](README.es.md) · [日本語](README.ja.md) · [Türkçe](README.tr.md)
 
 </div>
 
