@@ -190,6 +190,7 @@ func TestDetectSupportScenarios(t *testing.T) {
 	}
 
 	// 7. Linux desktop (.deb) -> package_manager
+	t.Setenv("APPIMAGE", "")
 	info = DetectSupport(DetectOptions{
 		AppMode:        "desktop",
 		CurrentVersion: "0.2.0",
@@ -198,9 +199,24 @@ func TestDetectSupportScenarios(t *testing.T) {
 		GOARCH:         "amd64",
 		RootFS:         tmp,
 	})
-	if info.Supported || info.Reason != ReasonPackageManager {
+	if info.Supported || info.Reason != ReasonPackageManager || info.Detail != "deb" {
 		t.Fatalf("expected linux desktop .deb unsupported, got %+v", info)
 	}
+
+	// 7b. Linux desktop (AppImage) -> package_manager with AppImage detail
+	t.Setenv("APPIMAGE", "/home/user/OpenLapwing.AppImage")
+	info = DetectSupport(DetectOptions{
+		AppMode:        "desktop",
+		CurrentVersion: "0.2.0",
+		ExecutablePath: filepath.Join(tmp, "lapwing-desktop"),
+		GOOS:           "linux",
+		GOARCH:         "amd64",
+		RootFS:         tmp,
+	})
+	if info.Supported || info.Reason != ReasonPackageManager || info.Detail != "AppImage" {
+		t.Fatalf("expected linux desktop AppImage unsupported, got %+v", info)
+	}
+	t.Setenv("APPIMAGE", "")
 
 	// 8. Linux CLI owned by dpkg -> package_manager
 	fakeRoot := t.TempDir()

@@ -45,6 +45,6 @@ curl -fsSL https://openlapwing.org/install.sh | sh -s -- --cli
 irm https://openlapwing.org/install.ps1 | iex
 ```
 
-バイナリ直接ダウンロードは **[GitHub Releases](https://github.com/open-free-llm-api/openlapwing/releases/latest)**、公式サイトは **[openlapwing.org/ja/](https://openlapwing.org/ja/)** をご覧ください。
+バイナリ直接ダウンロード（`.exe` / `.dmg` / `.deb` / `.AppImage` / CLI）は **[GitHub Releases](https://github.com/open-free-llm-api/openlapwing/releases/latest)**、公式サイトは **[openlapwing.org/ja/](https://openlapwing.org/ja/)** をご覧ください。Debian 系以外の Linux（Fedora / Arch / openSUSE、glibc 2.35+）では GTK 3 と WebKitGTK 4.1 を内蔵した `openlapwing-desktop-linux-x64.AppImage`（`chmod +x` してそのまま実行可能）をご利用ください。
 
 詳細ドキュメント：**[English README](../../README.md)** · **[Installation Guide](../install.md)** · **[CLI Guide](../cli-guide.md)** · **[Usage Guide](../usage.md)**

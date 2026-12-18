@@ -83,6 +83,7 @@ mkdir -p "$(dirname "${OUT}")"
 | Windows | [openlapwing-desktop-windows-x64.exe](https://github.com/${REPO}/releases/download/${TAG}/openlapwing-desktop-windows-x64.exe) | Double-click — no install, no extraction |
 | macOS | [openlapwing-desktop-macos.dmg](https://github.com/${REPO}/releases/download/${TAG}/openlapwing-desktop-macos.dmg) | Open it, drag OpenLapwing into Applications |
 | Linux (Ubuntu / Debian / Mint) | [openlapwing-desktop-linux-x64.deb](https://github.com/${REPO}/releases/download/${TAG}/openlapwing-desktop-linux-x64.deb) | Double-click to install, or \`sudo apt install ./openlapwing-desktop-linux-x64.deb\` — then launch OpenLapwing from your app menu |
+| Linux (Other distros — AppImage) | [openlapwing-desktop-linux-x64.AppImage](https://github.com/${REPO}/releases/download/${TAG}/openlapwing-desktop-linux-x64.AppImage) | \`chmod +x ./openlapwing-desktop-linux-x64.AppImage && ./openlapwing-desktop-linux-x64.AppImage\` — bundles GTK 3 & WebKitGTK 4.1, works out of the box (glibc 2.35+) |
 
 **Most users only need the desktop app above.** The \`openlapwing-cli-*\` files are the headless server for terminals and servers — no window opens if you run those. [checksums.sha256](https://github.com/${REPO}/releases/download/${TAG}/checksums.sha256) only verifies downloads, and the "Source code" archives at the bottom are the raw source code, not the app.
 
@@ -92,7 +93,7 @@ mkdir -p "$(dirname "${OUT}")"
   \`xattr -dr com.apple.quarantine /Applications/OpenLapwing.app\`
 - **macOS CLI**: \`chmod +x ./openlapwing-cli-macos && xattr -d com.apple.quarantine ./openlapwing-cli-macos\`
 - **Windows**: if SmartScreen says "Windows protected your PC", click **More info** → **Run anyway**. No administrator rights are needed.
-- **Linux**: install the \`.deb\` with your package manager (double-click, or \`sudo apt install ./…\`) so the WebKitGTK dependency is resolved automatically — do not use \`dpkg -i\` alone, it cannot fetch dependencies. The CLI file still needs \`chmod +x\` once before running.
+- **Linux**: On Ubuntu/Debian/Mint, install the \`.deb\` with your package manager (double-click, or \`sudo apt install ./…\`) so dependencies are resolved automatically — do not use \`dpkg -i\` alone. On Fedora/Arch/openSUSE and other distros (glibc 2.35+), use the self-contained \`.AppImage\` after running \`chmod +x\` once. The CLI file also needs \`chmod +x\` once before running.
 
 Official website: https://openlapwing.org · Full installation guide: [docs/install.md](https://github.com/${REPO}/blob/main/docs/install.md) · 中文说明见 [README_ZH.md](https://github.com/${REPO}/blob/main/README_ZH.md)。
 EOF

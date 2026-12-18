@@ -45,6 +45,6 @@ curl -fsSL https://openlapwing.org/install.sh | sh -s -- --cli
 irm https://openlapwing.org/install.ps1 | iex
 ```
 
-Téléchargements directs sur **[GitHub Releases](https://github.com/open-free-llm-api/openlapwing/releases/latest)** et site officiel **[openlapwing.org/fr/](https://openlapwing.org/fr/)**.
+Téléchargements directs (`.exe`, `.dmg`, `.deb`, `.AppImage`, CLI) sur **[GitHub Releases](https://github.com/open-free-llm-api/openlapwing/releases/latest)** et site officiel **[openlapwing.org/fr/](https://openlapwing.org/fr/)**. Sur les distributions Linux non Debian (Fedora, Arch, openSUSE, glibc 2.35+), utilisez `openlapwing-desktop-linux-x64.AppImage` (`chmod +x` puis exécution ; GTK 3 et WebKitGTK 4.1 intégrés).
 
 Documentation complète : **[English README](../../README.md)** · **[Installation Guide](../install.md)** · **[CLI Guide](../cli-guide.md)** · **[Usage Guide](../usage.md)**

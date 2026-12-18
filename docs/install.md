@@ -6,13 +6,13 @@ This guide covers downloading, installing, and first-launch permissions for Open
 
 ## 1. Pick ONE file for your system
 
-Every release ships exactly six files — a desktop app and a headless CLI per system. All names are lowercase and follow the pattern `lapwing-<desktop|cli>-<system>`.
+Every release ships desktop apps and headless CLIs per system. All names are lowercase and follow the pattern `openlapwing-<desktop|cli>-<system>`.
 
 | Your system | Desktop app (window + tray) | Headless CLI (terminal / server) |
 |---|---|---|
 | macOS | `openlapwing-desktop-macos.dmg` | `openlapwing-cli-macos` |
 | Windows (x86_64) | `openlapwing-desktop-windows-x64.exe` | `openlapwing-cli-windows-x64.exe` |
-| Linux (x86_64) | `openlapwing-desktop-linux-x64.deb` | `openlapwing-cli-linux-x64` |
+| Linux (x86_64) | `openlapwing-desktop-linux-x64.deb` (Ubuntu/Debian/Mint) / `openlapwing-desktop-linux-x64.AppImage` (other distros) | `openlapwing-cli-linux-x64` |
 
 - **Most users want the desktop app.** The CLI is a headless server: it opens no window and is driven from the terminal and the web dashboard.
 - **macOS files are Universal** — one file runs natively on both Apple Silicon (M1–M4) and Intel Macs. There is nothing to choose.
@@ -77,7 +77,19 @@ curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/do
 sudo apt install ./openlapwing-desktop-linux-x64.deb
 ```
 
-You can also double-click the `.deb` in your file manager. Afterwards, launch **OpenLapwing** from your application menu. Do not install with `dpkg -i` alone — it cannot download missing dependencies. On other distributions, use the headless CLI below, which has no GUI dependency.
+You can also double-click the `.deb` in your file manager. Afterwards, launch **OpenLapwing** from your application menu. Do not install with `dpkg -i` alone — it cannot download missing dependencies.
+
+#### Other distributions — AppImage (out of the box)
+
+On Fedora, Arch, Manjaro, openSUSE, and other distributions with **glibc 2.35+**, use the self-contained AppImage (bundles GTK 3 and WebKitGTK 4.1):
+
+```bash
+curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.AppImage
+chmod +x ./openlapwing-desktop-linux-x64.AppImage
+./openlapwing-desktop-linux-x64.AppImage
+```
+
+If you see flickering or a blank window under NVIDIA/Wayland, try `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./openlapwing-desktop-linux-x64.AppImage`. On minimal systems without FUSE, run with `--appimage-extract-and-run`. For servers without a desktop environment, use the headless CLI below.
 
 ### Headless CLI
 

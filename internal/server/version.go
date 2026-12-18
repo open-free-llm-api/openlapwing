@@ -476,7 +476,11 @@ func selectPlatformDownloadURL(assets []githubReleaseAsset, goos, goarch, fallba
 	case "windows":
 		patterns = []string{"desktop-windows-x64.exe", "desktop-windows", "cli-windows-x64.exe", "windows"}
 	case "linux":
-		patterns = []string{"desktop-linux-x64.deb", "desktop-linux", "cli-linux-x64", "linux"}
+		if strings.TrimSpace(os.Getenv("APPIMAGE")) != "" {
+			patterns = []string{"desktop-linux-x64.appimage", "desktop-linux-x64.deb", "desktop-linux", "cli-linux-x64", "linux"}
+		} else {
+			patterns = []string{"desktop-linux-x64.deb", "desktop-linux-x64.appimage", "desktop-linux", "cli-linux-x64", "linux"}
+		}
 	}
 	for _, pat := range patterns {
 		for _, a := range assets {
@@ -648,6 +652,7 @@ func synthesizeGitHubAssets(repo, ver string) []ReleaseAsset {
 		"openlapwing-desktop-macos.dmg",
 		"openlapwing-desktop-windows-x64.exe",
 		"openlapwing-desktop-linux-x64.deb",
+		"openlapwing-desktop-linux-x64.AppImage",
 		"openlapwing-cli-macos",
 		"openlapwing-cli-linux-x64",
 		"openlapwing-cli-windows-x64.exe",

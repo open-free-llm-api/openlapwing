@@ -133,8 +133,11 @@ func DetectSupport(opts DetectOptions) SupportInfo {
 		return SupportInfo{Supported: false, Reason: ReasonPackageManager, Detail: pkgMgr}
 	}
 
-	// Linux desktop ships via .deb (and even if unpacked elsewhere, no standalone desktop binary is released).
+	// Linux desktop ships via .deb or AppImage; report accurately instead of always claiming .deb.
 	if mode == "desktop" && goos == "linux" {
+		if strings.TrimSpace(os.Getenv("APPIMAGE")) != "" {
+			return SupportInfo{Supported: false, Reason: ReasonPackageManager, Detail: "AppImage"}
+		}
 		return SupportInfo{Supported: false, Reason: ReasonPackageManager, Detail: "deb"}
 	}
 

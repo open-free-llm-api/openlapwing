@@ -120,7 +120,7 @@ OpenLapwing supports 5 upstream adapter types, letting you combine official pay-
 Every script downloads directly from GitHub Releases and verifies official `checksums.sha256`:
 
 ```bash
-# macOS (installs OpenLapwing.app to /Applications & clears Gatekeeper) / Linux (auto .deb or CLI)
+# macOS (installs OpenLapwing.app to /Applications & clears Gatekeeper) / Linux (auto .deb, .AppImage, or CLI)
 curl -fsSL https://openlapwing.org/install.sh | sh
 
 # Headless CLI only (macOS / Linux servers, includes embedded Web UI at http://127.0.0.1:8399)
@@ -145,7 +145,7 @@ Full guides: **[Installation Guide](docs/install.md)** · **[Usage Guide](docs/u
 | :--- | :--- | :--- |
 | **macOS** (Apple Silicon & Intel Universal) | [`openlapwing-desktop-macos.dmg`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-macos.dmg) | [`openlapwing-cli-macos`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-macos) (Universal) |
 | **Windows** (`x86_64`) | [`openlapwing-desktop-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-windows-x64.exe) | [`openlapwing-cli-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-windows-x64.exe) |
-| **Linux** (`x86_64`) | [`openlapwing-desktop-linux-x64.deb`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.deb) | [`openlapwing-cli-linux-x64`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64) |
+| **Linux** (`x86_64`) | [`openlapwing-desktop-linux-x64.deb`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.deb) / [`openlapwing-desktop-linux-x64.AppImage`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.AppImage) | [`openlapwing-cli-linux-x64`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64) |
 
 #### macOS
 
@@ -184,6 +184,14 @@ sudo apt install ./openlapwing-desktop-linux-x64.deb
 ```
 
 Or double-click the `.deb` in your file manager. Then launch **OpenLapwing** from your application menu.
+
+**Desktop App — Universal AppImage** (Fedora, Arch, Manjaro, openSUSE, and other distros with glibc 2.35+ — bundles GTK 3 & WebKitGTK 4.1 for out-of-the-box launch):
+
+```bash
+curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.AppImage
+chmod +x ./openlapwing-desktop-linux-x64.AppImage
+./openlapwing-desktop-linux-x64.AppImage
+```
 
 **Headless CLI** (for servers, SSH, or containers):
 
@@ -325,7 +333,7 @@ You can always verify the downloaded file against `checksums.sha256` on the [Rel
 <summary><strong>Windows shows a SmartScreen warning, or Linux says "Permission denied"</strong></summary>
 
 - **Windows**: Because the open-source executable does not carry a commercial EV code-signing certificate yet, Microsoft Defender SmartScreen may show a warning on first run. Click **More info** → **Run anyway**, or verify the binary hash against `checksums.sha256`.
-- **Linux**: The CLI binary needs execute permission before it can run (`chmod +x ./openlapwing-cli-linux-x64`). The desktop app ships as a `.deb` package — install it with `sudo apt install ./openlapwing-desktop-linux-x64.deb` so its dependencies resolve automatically.
+- **Linux**: The CLI binary and `.AppImage` need execute permission before running (`chmod +x ./openlapwing-desktop-linux-x64.AppImage` or `chmod +x ./openlapwing-cli-linux-x64`). On Ubuntu/Debian/Mint, install the `.deb` with `sudo apt install ./openlapwing-desktop-linux-x64.deb` so its dependencies resolve automatically.
 
 </details>
 

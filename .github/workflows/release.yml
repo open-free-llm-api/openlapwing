@@ -9,9 +9,13 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build & Release
+  build-main:
+    name: Build macOS / Windows / Linux (.deb & CLI)
     runs-on: macos-latest
+    outputs:
+      version: ${{ steps.get_version.outputs.version }}
+      prerelease: ${{ steps.get_version.outputs.prerelease }}
+      build_time: ${{ steps.get_version.outputs.build_time }}
 
     steps:
       - name: Checkout Code
@@ -92,15 +96,170 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/release/openlapwing-cli-linux-x64 ./cmd/server
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/release/openlapwing-cli-windows-x64.exe ./cmd/server
 
+      - name: Upload Main Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-main
+          path: |
+            dist/release/openlapwing-desktop-macos.dmg
+            dist/release/openlapwing-desktop-macos.zip
+            dist/release/openlapwing-desktop-windows-x64.exe
+            dist/release/openlapwing-desktop-linux-x64.deb
+            dist/release/openlapwing-cli-macos
+            dist/release/openlapwing-cli-linux-x64
+            dist/release/openlapwing-cli-windows-x64.exe
+          if-no-files-found: error
+
+      - name: Upload Linux Desktop Binary for AppImage Packaging
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-desktop-bin
+          path: dist/linux/lapwing
+          if-no-files-found: error
+
+  build-linux-appimage:
+    name: Build Linux Desktop (AppImage)
+    needs: build-main
+    # Ubuntu 22.04 baseline (glibc 2.35) ensures compatibility across
+    # Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch, Manjaro, and openSUSE.
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download Linux Desktop Binary
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-desktop-bin
+          path: dist/linux
+
+      - name: Install AppImage & WebKitGTK 4.1 Runtime Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl \
+            file \
+            patchelf \
+            desktop-file-utils \
+            xvfb \
+            libglib2.0-bin \
+            libgtk-3-0 \
+            libwebkit2gtk-4.1-0 \
+            libjavascriptcoregtk-4.1-0 \
+            libsoup-3.0-0 \
+            libayatana-appindicator3-1 \
+            libdbusmenu-gtk3-4 \
+            libdbusmenu-glib4 \
+            libsecret-1-0 \
+            libepoxy0 \
+            libnotify4 \
+            librsvg2-common \
+            glib-networking \
+            gsettings-desktop-schemas
+
+      - name: Build Self-Contained AppImage
+        env:
+          VERSION: ${{ needs.build-main.outputs.version }}
+        run: |
+          chmod +x dist/linux/lapwing scripts/build_appimage.sh
+          ./scripts/build_appimage.sh dist/linux/lapwing dist/release/openlapwing-desktop-linux-x64.AppImage
+
+      - name: Smoke-Test AppImage Extraction & Startup
+        run: |
+          set -euo pipefail
+          TEST_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TEST_DIR"' EXIT
+          cp dist/release/openlapwing-desktop-linux-x64.AppImage "$TEST_DIR/app.AppImage"
+          chmod +x "$TEST_DIR/app.AppImage"
+          (cd "$TEST_DIR" && ./app.AppImage --appimage-extract >/dev/null)
+          test -x "$TEST_DIR/squashfs-root/AppRun"
+          test -x "$TEST_DIR/squashfs-root/usr/bin/lapwing-desktop"
+          test -f "$TEST_DIR/squashfs-root/usr/lib/libwebkit2gtk-4.1.so.0"
+          test -f "$TEST_DIR/squashfs-root/usr/lib/libgtk-3.so.0"
+          test -x "$TEST_DIR/squashfs-root/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess"
+          test -f "$TEST_DIR/squashfs-root/usr/share/glib-2.0/schemas/gschemas.compiled"
+
+          TEST_HOME="$TEST_DIR/home"
+          TEST_DATA="$TEST_DIR/data"
+          mkdir -p "$TEST_HOME" "$TEST_DATA"
+          HOME="$TEST_HOME" \
+          XDG_CONFIG_HOME="$TEST_HOME/.config" \
+          XDG_DATA_HOME="$TEST_HOME/.local/share" \
+          XDG_CACHE_HOME="$TEST_HOME/.cache" \
+          GATEWAY_DATA_DIR="$TEST_DATA" \
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
+          WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+          xvfb-run -a "$TEST_DIR/squashfs-root/AppRun" >"$TEST_DIR/app.log" 2>&1 &
+          APP_PID=$!
+          READY=0
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8399/api/health >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          kill "$APP_PID" 2>/dev/null || true
+          wait "$APP_PID" 2>/dev/null || true
+          if [ "$READY" -ne 1 ]; then
+            echo "AppImage smoke test failed. Logs:" >&2
+            cat "$TEST_DIR/app.log" >&2 || true
+            exit 1
+          fi
+          echo "AppImage smoke test passed."
+
+      - name: Upload Linux AppImage Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-linux-appimage
+          path: dist/release/openlapwing-desktop-linux-x64.AppImage
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-main, build-linux-appimage]
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          check-latest: false
+
+      - name: Download Main Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets-main
+          path: dist/release
+
+      - name: Download Linux AppImage Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets-linux-appimage
+          path: dist/release
+
       - name: Re-calculate SHA256 Checksums
         run: |
           cd dist/release
+          chmod +x openlapwing-desktop-linux-x64.AppImage openlapwing-cli-macos openlapwing-cli-linux-x64
           shasum -a 256 openlapwing-* > checksums.sha256
 
       - name: Sign Checksums (Ed25519, optional)
         env:
           LAPWING_UPDATE_SIGNING_KEY: ${{ secrets.LAPWING_UPDATE_SIGNING_KEY }}
-          VERSION: ${{ steps.get_version.outputs.version }}
+          VERSION: ${{ needs.build-main.outputs.version }}
         run: |
           if [ -z "${LAPWING_UPDATE_SIGNING_KEY}" ]; then
             echo "Skipping checksum signing (LAPWING_UPDATE_SIGNING_KEY not configured)."
@@ -125,10 +284,11 @@ jobs:
             dist/release/openlapwing-desktop-macos.zip
             dist/release/openlapwing-desktop-windows-x64.exe
             dist/release/openlapwing-desktop-linux-x64.deb
+            dist/release/openlapwing-desktop-linux-x64.AppImage
             dist/release/openlapwing-cli-macos
             dist/release/openlapwing-cli-linux-x64
             dist/release/openlapwing-cli-windows-x64.exe
             dist/release/checksums.sha256*
           draft: false
-          prerelease: ${{ steps.get_version.outputs.prerelease }}
+          prerelease: ${{ needs.build-main.outputs.prerelease }}
           body_path: dist/release/release-notes.md

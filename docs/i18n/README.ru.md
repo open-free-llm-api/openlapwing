@@ -45,7 +45,7 @@ curl -fsSL https://openlapwing.org/install.sh | sh
 curl -fsSL https://openlapwing.org/install.sh | sh -s -- --cli
 ```
 
-Готовые сборки (`.exe`, `.dmg`, `.deb`, CLI) доступны на **[GitHub Releases](https://github.com/open-free-llm-api/openlapwing/releases/latest)** и на официальном сайте **[openlapwing.org/ru/](https://openlapwing.org/ru/)**.
+Готовые сборки (`.exe`, `.dmg`, `.deb`, `.AppImage`, CLI) доступны на **[GitHub Releases](https://github.com/open-free-llm-api/openlapwing/releases/latest)** и на официальном сайте **[openlapwing.org/ru/](https://openlapwing.org/ru/)**. Для дистрибутивов Linux не на базе Debian (Fedora, Arch, openSUSE, glibc 2.35+) используйте `openlapwing-desktop-linux-x64.AppImage` (`chmod +x` и запуск; GTK 3 и WebKitGTK 4.1 встроены).
 
 ## Поддерживаемые агенты (7) и провайдеры (5)
 

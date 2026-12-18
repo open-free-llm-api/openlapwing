@@ -69,8 +69,10 @@ func TestSelectPlatformDownloadURL(t *testing.T) {
 		{Name: "openlapwing-desktop-macos.dmg", BrowserDownloadURL: "https://example.com/openlapwing-desktop-macos.dmg"},
 		{Name: "openlapwing-desktop-windows-x64.exe", BrowserDownloadURL: "https://example.com/openlapwing-desktop-windows-x64.exe"},
 		{Name: "openlapwing-desktop-linux-x64.deb", BrowserDownloadURL: "https://example.com/openlapwing-desktop-linux-x64.deb"},
+		{Name: "openlapwing-desktop-linux-x64.AppImage", BrowserDownloadURL: "https://example.com/openlapwing-desktop-linux-x64.AppImage"},
 	}
 
+	t.Setenv("APPIMAGE", "")
 	if got := selectPlatformDownloadURL(assets, "darwin", "arm64", "https://fallback"); got != "https://example.com/openlapwing-desktop-macos.dmg" {
 		t.Errorf("darwin asset mismatch: got %q", got)
 	}
@@ -79,6 +81,10 @@ func TestSelectPlatformDownloadURL(t *testing.T) {
 	}
 	if got := selectPlatformDownloadURL(assets, "linux", "amd64", "https://fallback"); got != "https://example.com/openlapwing-desktop-linux-x64.deb" {
 		t.Errorf("linux asset mismatch: got %q", got)
+	}
+	t.Setenv("APPIMAGE", "/home/user/OpenLapwing.AppImage")
+	if got := selectPlatformDownloadURL(assets, "linux", "amd64", "https://fallback"); got != "https://example.com/openlapwing-desktop-linux-x64.AppImage" {
+		t.Errorf("linux AppImage asset mismatch: got %q", got)
 	}
 	if got := selectPlatformDownloadURL(nil, "darwin", "arm64", "https://fallback"); got != "https://fallback" {
 		t.Errorf("empty assets should return fallback, got %q", got)

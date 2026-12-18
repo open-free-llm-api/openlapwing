@@ -120,7 +120,7 @@ OpenLapwing 内置 5 类上游适配器，可将官方按量付费 API、免费�
 脚本直接从 GitHub Releases 下载并严格校验官方 `checksums.sha256`：
 
 ```bash
-# macOS（自动安装 OpenLapwing.app 并清除未签名隔离属性）/ Linux（自动装 .deb 或 CLI）
+# macOS（自动安装 OpenLapwing.app 并清除未签名隔离属性）/ Linux（自动装 .deb、.AppImage 或 CLI）
 curl -fsSL https://openlapwing.org/install.sh | sh
 
 # 仅安装无头 CLI（适合 Linux 服务器 / SSH，启动自带 http://127.0.0.1:8399 Web 控制台）
@@ -145,7 +145,7 @@ irm https://openlapwing.org/install.ps1 | iex
 | :--- | :--- | :--- |
 | **macOS**（Apple Silicon & Intel 通用） | [`openlapwing-desktop-macos.dmg`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-macos.dmg) | [`openlapwing-cli-macos`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-macos)（通用版） |
 | **Windows**（`x86_64`） | [`openlapwing-desktop-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-windows-x64.exe) | [`openlapwing-cli-windows-x64.exe`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-windows-x64.exe) |
-| **Linux**（`x86_64`） | [`openlapwing-desktop-linux-x64.deb`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.deb) | [`openlapwing-cli-linux-x64`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64) |
+| **Linux**（`x86_64`） | [`openlapwing-desktop-linux-x64.deb`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.deb) / [`openlapwing-desktop-linux-x64.AppImage`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.AppImage) | [`openlapwing-cli-linux-x64`](https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-cli-linux-x64) |
 
 #### macOS 安装指南
 
@@ -184,6 +184,14 @@ sudo apt install ./openlapwing-desktop-linux-x64.deb
 ```
 
 也可以在文件管理器里双击 `.deb` 安装。装好后从应用菜单启动 **OpenLapwing**。
+
+**桌面端 — 通用 AppImage**（适用于 Fedora、Arch、Manjaro、openSUSE 等其它 glibc 2.35+ 发行版，内置 GTK 3 与 WebKitGTK 4.1，开箱即用）：
+
+```bash
+curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.AppImage
+chmod +x ./openlapwing-desktop-linux-x64.AppImage
+./openlapwing-desktop-linux-x64.AppImage
+```
 
 **无头 CLI**（适合服务器、SSH 与容器环境）：
 
@@ -325,7 +333,7 @@ xattr -d com.apple.quarantine ./openlapwing-cli-macos
 <summary><strong>Windows 弹出 SmartScreen 警告，或 Linux 提示无执行权限怎么办？</strong></summary>
 
 - **Windows**：由于开源版本暂未购买商业 EV 代码签名证书，首次运行可能触发 Microsoft Defender SmartScreen 提示，点击 **「更多信息」→「仍要运行」** 即可（也可先核对 `checksums.sha256`）。
-- **Linux**：CLI 版二进制需要先赋予可执行权限才能运行（`chmod +x ./openlapwing-cli-linux-x64`）。桌面版是 `.deb` 安装包，用 `sudo apt install ./openlapwing-desktop-linux-x64.deb` 安装，依赖会自动解决。
+- **Linux**：CLI 版二进制和 `.AppImage` 都需要先赋予可执行权限才能运行（`chmod +x ./openlapwing-desktop-linux-x64.AppImage` 或 `chmod +x ./openlapwing-cli-linux-x64`）。Ubuntu/Debian/Mint 用户用 `sudo apt install ./openlapwing-desktop-linux-x64.deb` 安装，依赖会自动解决。
 
 </details>
 

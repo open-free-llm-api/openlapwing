@@ -6,13 +6,13 @@
 
 ## 1. 按你的系统只选一个文件
 
-每个版本只发布六个文件——每个系统一个桌面版、一个命令行版。文件名全小写，格式统一为 `lapwing-<desktop|cli>-<系统>`。
+每个版本都会发布各平台的桌面端与无头 CLI 文件，文件名全小写，格式统一为 `openlapwing-<desktop|cli>-<系统>`。
 
 | 你的系统 | 桌面版（窗口 + 系统托盘） | 无头 CLI（终端 / 服务器） |
 |---|---|---|
 | macOS | `openlapwing-desktop-macos.dmg` | `openlapwing-cli-macos` |
 | Windows（x86_64） | `openlapwing-desktop-windows-x64.exe` | `openlapwing-cli-windows-x64.exe` |
-| Linux（x86_64） | `openlapwing-desktop-linux-x64.deb` | `openlapwing-cli-linux-x64` |
+| Linux（x86_64） | `openlapwing-desktop-linux-x64.deb`（Ubuntu/Debian/Mint）/ `openlapwing-desktop-linux-x64.AppImage`（其它发行版） | `openlapwing-cli-linux-x64` |
 
 - **大多数用户下桌面版。** CLI 是无头服务端，不弹出窗口，靠终端和 Web 仪表盘操作。
 - **macOS 的文件是通用版（Universal）**——同一个文件在 Apple Silicon（M1–M4）和 Intel Mac 上都是原生运行，不用选芯片。
@@ -77,7 +77,19 @@ curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/do
 sudo apt install ./openlapwing-desktop-linux-x64.deb
 ```
 
-也可以在文件管理器里双击 `.deb` 安装。装好后从应用菜单启动 **OpenLapwing**。不要只用 `dpkg -i` 安装——它不会自动下载缺失的依赖。其他发行版请用下面的无头 CLI（无图形库依赖）。
+也可以在文件管理器里双击 `.deb` 安装。装好后从应用菜单启动 **OpenLapwing**。不要只用 `dpkg -i` 安装——它不会自动下载缺失的依赖。
+
+#### 其它发行版 — 通用 AppImage（开箱即用）
+
+Fedora、Arch、Manjaro、openSUSE 等 **glibc 2.35+** 发行版可直接下载内置 GTK 3 与 WebKitGTK 4.1 的 AppImage：
+
+```bash
+curl -fSL -O https://github.com/open-free-llm-api/openlapwing/releases/latest/download/openlapwing-desktop-linux-x64.AppImage
+chmod +x ./openlapwing-desktop-linux-x64.AppImage
+./openlapwing-desktop-linux-x64.AppImage
+```
+
+若在 NVIDIA/Wayland 环境下出现闪烁或白屏，可尝试 `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./openlapwing-desktop-linux-x64.AppImage`；若系统缺少 FUSE，可附加 `--appimage-extract-and-run` 运行。无桌面环境的服务器请用下面的无头 CLI。
 
 ### 无头 CLI
 
