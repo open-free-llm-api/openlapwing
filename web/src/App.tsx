@@ -441,9 +441,9 @@ export const App: React.FC = () => {
       <DeepLinkModal
         key={pendingDeepLink?.id}
         pending={pendingDeepLink}
-        onConfirm={async (apiKey) => {
+        onConfirm={async (apiKey, accountId) => {
           try {
-            const res = await api.confirmDeepLink(pendingDeepLink!.id, apiKey)
+            const res = await api.confirmDeepLink(pendingDeepLink!.id, apiKey, accountId)
             setPendingDeepLink(null)
             await loadGlobalData()
             setCloudRefreshNonce((n) => n + 1)

@@ -600,15 +600,23 @@ func buildInitialFieldStash(agentID string, target fileSnapshot) map[string]stas
 			stashJSONValue(stash, k, cfgMap, k)
 		}
 		var provMap map[string]interface{}
+		var provsMap map[string]interface{}
 		if cfgMap != nil {
 			if pm, ok := cfgMap["provider"].(map[string]interface{}); ok {
 				provMap = pm
 				stash["has_provider_object"] = stashedField{Existed: true}
 			}
+			if pm2, ok := cfgMap["providers"].(map[string]interface{}); ok {
+				provsMap = pm2
+				stash["has_providers_object"] = stashedField{Existed: true}
+			}
 		}
 		stashJSONValue(stash, "provider."+opencodeProviderKey, provMap, opencodeProviderKey)
 		stashJSONValue(stash, "provider."+legacyOpencodeProviderKey, provMap, legacyOpencodeProviderKey)
 		stashJSONValue(stash, "provider."+opencodeDirectProviderKey, provMap, opencodeDirectProviderKey)
+		stashJSONValue(stash, "providers."+opencodeProviderKey, provsMap, opencodeProviderKey)
+		stashJSONValue(stash, "providers."+legacyOpencodeProviderKey, provsMap, legacyOpencodeProviderKey)
+		stashJSONValue(stash, "providers."+opencodeDirectProviderKey, provsMap, opencodeDirectProviderKey)
 	case "agy":
 		var cfgMap map[string]interface{}
 		if target.Existed && len(bytes.TrimSpace(target.Content)) > 0 {
@@ -865,17 +873,12 @@ func isAgentPointedAtGateway(agentID string, raw []byte, gatewayURL string) bool
 	case "opencode":
 		var m map[string]interface{}
 		if unmarshalJSONC(body, &m) == nil && m != nil {
-			mod, _ := m["model"].(string)
-			mod = strings.TrimSpace(mod)
+			mod := extractOpenCodeModelString(m)
 			if strings.HasPrefix(mod, opencodeProviderKey+"/") || strings.HasPrefix(mod, legacyOpencodeProviderKey+"/") {
-				if provMap, ok := m["provider"].(map[string]interface{}); ok {
-					for _, pk := range []string{opencodeProviderKey, legacyOpencodeProviderKey} {
-						if gwProv, ok := provMap[pk].(map[string]interface{}); ok {
-							if opts, ok := gwProv["options"].(map[string]interface{}); ok {
-								if bu, _ := opts["baseURL"].(string); sameURLHostPort(bu, gatewayURL) {
-									return true
-								}
-							}
+				for _, pk := range []string{opencodeProviderKey, legacyOpencodeProviderKey} {
+					if gwProv, _ := extractOpenCodeProviderEntry(m, pk); gwProv != nil {
+						if bu, _ := extractOpenCodeEndpointAndKey(gwProv); sameURLHostPort(bu, gatewayURL) {
+							return true
 						}
 					}
 				}
@@ -967,8 +970,10 @@ func isAlreadyGatewayManaged(agentID string, raw []byte, gatewayURL string) bool
 	case "claude":
 		var m map[string]interface{}
 		if unmarshalJSONC(body, &m) == nil {
-			if envMap, ok := m["env"].(map[string]interface{}); ok {
-				if tok, _ := envMap["ANTHROPIC_AUTH_TOKEN"].(string); tok == "PROXY_MANAGED" {
+			if envMap, ok := m["env"].(map[string]interface{}); ok && !hasClaudeCloudOverride(envMap) {
+				tok, _ := envMap["ANTHROPIC_AUTH_TOKEN"].(string)
+				bu, _ := envMap["ANTHROPIC_BASE_URL"].(string)
+				if tok == "PROXY_MANAGED" && (strings.TrimSpace(bu) == "" || strings.TrimSpace(gatewayURL) == "" || sameURLHostPort(bu, gatewayURL)) {
 					return true
 				}
 			}
@@ -976,8 +981,7 @@ func isAlreadyGatewayManaged(agentID string, raw []byte, gatewayURL string) bool
 	case "opencode":
 		var m map[string]interface{}
 		if unmarshalJSONC(body, &m) == nil && m != nil {
-			mod, _ := m["model"].(string)
-			mod = strings.TrimSpace(mod)
+			mod := extractOpenCodeModelString(m)
 			if strings.HasPrefix(mod, opencodeDirectProviderKey+"/") {
 				return false
 			}
@@ -985,13 +989,11 @@ func isAlreadyGatewayManaged(agentID string, raw []byte, gatewayURL string) bool
 				return true
 			}
 			if mod == "" {
-				if provMap, ok := m["provider"].(map[string]interface{}); ok {
-					if _, exists := provMap[opencodeProviderKey]; exists {
-						return true
-					}
-					if _, exists := provMap[legacyOpencodeProviderKey]; exists {
-						return true
-					}
+				if gwProv, _ := extractOpenCodeProviderEntry(m, opencodeProviderKey); gwProv != nil {
+					return true
+				}
+				if gwProv, _ := extractOpenCodeProviderEntry(m, legacyOpencodeProviderKey); gwProv != nil {
+					return true
 				}
 			}
 		}
@@ -1038,10 +1040,11 @@ func isAlreadyGatewayManaged(agentID string, raw []byte, gatewayURL string) bool
 			mp, _ := m["modelProvider"].(string)
 			if strings.EqualFold(strings.TrimSpace(mp), "gemini") {
 				if envMap, ok := m["env"].(map[string]interface{}); ok && !isTruthyEnvFlag(envMap, "GOOGLE_GENAI_USE_VERTEXAI") {
-					if tok := jsonEnvString(envMap, "GEMINI_API_KEY"); tok == "gateway-local" || tok == "PROXY_MANAGED" {
+					bu := jsonEnvString(envMap, "GOOGLE_GEMINI_BASE_URL")
+					if tok := jsonEnvString(envMap, "GEMINI_API_KEY"); (tok == "gateway-local" || tok == "PROXY_MANAGED") && (bu == "" || strings.TrimSpace(gatewayURL) == "" || sameURLHostPort(bu, gatewayURL)) {
 						return true
 					}
-					if bu := jsonEnvString(envMap, "GOOGLE_GEMINI_BASE_URL"); bu != "" && isLoopbackBaseURL(bu) {
+					if bu != "" && ((strings.TrimSpace(gatewayURL) == "" && isLoopbackBaseURL(bu)) || sameURLHostPort(bu, gatewayURL)) {
 						return true
 					}
 				}
@@ -1998,8 +2001,20 @@ func LaunchTerminal(agentID string) error {
 
 	home := getHomeDir()
 	extraPath := buildUnixExtraPath(cliPath, home)
-	launcherCmd := fmt.Sprintf("export PATH=%s:\"$PATH\"; exec %s",
+	var agyEnvMap map[string]string
+	agyEnvSourcePrefix := ""
+	if agentID == "agy" {
+		agyEnvMap = readAgyManagedEnvFromDisk()
+		if len(agyEnvMap) > 0 && runtime.GOOS != "windows" {
+			if writeErr := writeAgyEnvScript(agyEnvMap); writeErr == nil {
+				envScript := activeAgyEnvScriptPath()
+				agyEnvSourcePrefix = fmt.Sprintf("if [ -f %s ]; then . %s; fi; ", posixSingleQuote(envScript), posixSingleQuote(envScript))
+			}
+		}
+	}
+	launcherCmd := fmt.Sprintf("export PATH=%s:\"$PATH\"; %sexec %s",
 		posixSingleQuote(extraPath),
+		agyEnvSourcePrefix,
 		posixSingleQuote(cmdToRun),
 	)
 
@@ -2016,8 +2031,23 @@ func LaunchTerminal(agentID string) error {
 		appleScript := buildMacTerminalScript(launcherCmd)
 		return startAndReap(exec.Command("osascript", "-e", appleScript))
 	case "windows":
+		baseEnv := os.Environ()
+		if len(agyEnvMap) > 0 {
+			filtered := make([]string, 0, len(baseEnv)+len(agyEnvMap))
+			for _, kv := range baseEnv {
+				k, _, _ := strings.Cut(kv, "=")
+				if _, override := agyEnvMap[strings.ToUpper(k)]; override {
+					continue
+				}
+				filtered = append(filtered, kv)
+			}
+			for k, v := range agyEnvMap {
+				filtered = append(filtered, k+"="+v)
+			}
+			baseEnv = filtered
+		}
 		psPath, psErr := exec.LookPath("powershell")
-		bin, args, env := buildWindowsTerminalSpec(cliPath, cmdToRun, psErr == nil, psPath, os.Environ())
+		bin, args, env := buildWindowsTerminalSpec(cliPath, cmdToRun, psErr == nil, psPath, baseEnv)
 		cmd := exec.Command(bin, args...)
 		if len(env) > 0 {
 			cmd.Env = env
@@ -2124,7 +2154,7 @@ func GetOpenCodeConfigPath() string {
 		}
 	}
 	legacy := filepath.Join(getHomeDir(), ".opencode", "config.json")
-	if fileExists(legacy) {
+	if isLegacyOpenCodeConfigManaged(legacy) {
 		return legacy
 	}
 	return primary
@@ -2621,6 +2651,7 @@ func SaveAgentConfigOnly(agentID string, opts ConfigOnlyOptions) error {
 	if authMode != "vertex-ai" || apiKey != "" {
 		_ = removeFileCrossPlatform(activeGCPCredsFilePath("agy"))
 	}
+	_ = syncAgyEnvScriptFromSettings(patchedSettings)
 
 	appliedFields := map[string]string{
 		"auth_mode":       authMode,
@@ -2875,22 +2906,17 @@ func extractLiveAgentBaseURL(agentID string, raw []byte) string {
 	case "opencode":
 		var m map[string]interface{}
 		if unmarshalJSONC(body, &m) == nil && m != nil {
-			mod, _ := m["model"].(string)
-			mod = strings.TrimSpace(mod)
-			if provMap, ok := m["provider"].(map[string]interface{}); ok {
-				var order []string
-				if prefix, _, hasSlash := strings.Cut(mod, "/"); hasSlash && prefix != "" {
-					order = append(order, prefix)
-				} else {
-					order = []string{opencodeProviderKey, opencodeDirectProviderKey, "openai"}
-				}
-				for _, pk := range order {
-					if pObj, ok := provMap[pk].(map[string]interface{}); ok {
-						if opts, ok := pObj["options"].(map[string]interface{}); ok {
-							if bu, _ := opts["baseURL"].(string); strings.TrimSpace(bu) != "" {
-								return strings.TrimSpace(bu)
-							}
-						}
+			mod := extractOpenCodeModelString(m)
+			var order []string
+			if prefix, _, hasSlash := strings.Cut(mod, "/"); hasSlash && prefix != "" {
+				order = append(order, prefix)
+			} else {
+				order = []string{opencodeProviderKey, legacyOpencodeProviderKey, opencodeDirectProviderKey, "openai"}
+			}
+			for _, pk := range order {
+				if pObj, _ := extractOpenCodeProviderEntry(m, pk); pObj != nil {
+					if bu, _ := extractOpenCodeEndpointAndKey(pObj); bu != "" {
+						return bu
 					}
 				}
 			}
@@ -3142,7 +3168,7 @@ func listAgentsLocked(gatewayURL string) ([]model.AgentInfo, error) {
 			}
 			var m map[string]interface{}
 			if unmarshalJSONC(data, &m) == nil {
-				if mod, ok := m["model"].(string); ok {
+				if mod := extractOpenCodeModelString(m); mod != "" {
 					opencodeModel = normalizeOpenCodeModelName(mod)
 				}
 			}
@@ -4094,15 +4120,27 @@ func applyAgentWithOptionsLocked(agentID string, opts ApplyOptions) error {
 				return err
 			}
 			preTargetHash = sha256Hex(rawBytes)
-			if snap, ok := loadExistingSnapshotLocked("opencode"); ok &&
-				snap.LastContractKey == contractKey &&
-				snap.LastAppliedHash == preTargetHash {
-				return nil
-			}
 			body, _ := splitUTF8BOM(rawBytes)
 			if len(strings.TrimSpace(string(body))) > 0 {
 				if err := unmarshalJSONC(rawBytes, &existingMap); err != nil {
 					return fmt.Errorf("failed to parse existing %s; aborted write to protect original file: %w", p, err)
+				}
+			}
+		}
+
+		useV2 := shouldUseOpenCodeV2Schema(existingMap)
+		targetContainer := "provider"
+		otherContainer := "providers"
+		if useV2 {
+			targetContainer = "providers"
+			otherContainer = "provider"
+		}
+		if preTargetHash != "" {
+			if snap, ok := loadExistingSnapshotLocked("opencode"); ok &&
+				snap.LastContractKey == contractKey &&
+				snap.LastAppliedHash == preTargetHash {
+				if _, curContainer := extractOpenCodeProviderEntry(existingMap, opencodeProviderKey); curContainer == targetContainer {
+					return nil
 				}
 			}
 		}
@@ -4132,73 +4170,33 @@ func applyAgentWithOptionsLocked(agentID string, opts ApplyOptions) error {
 			return err
 		}
 
-		// Preserve custom provider options (e.g. timeout, headers) already configured under the gateway provider.
-		gwOptions := map[string]interface{}{
-			"baseURL": cleanGatewayURL + "/v1",
-			"apiKey":  bearerToken,
-		}
-		var prevModels map[string]interface{}
-		gwProvObj := map[string]interface{}{
-			"npm":  "@ai-sdk/openai-compatible",
-			"name": "Lapwing",
-		}
-		if existingMap != nil {
-			if pm, ok := existingMap["provider"].(map[string]interface{}); ok {
-				if prevGW, ok := pm[opencodeProviderKey].(map[string]interface{}); ok {
-					for k, v := range prevGW {
-						if k != "options" && k != "models" && k != "npm" && k != "name" {
-							gwProvObj[k] = v
-						}
-					}
-					if prevOpts, ok := prevGW["options"].(map[string]interface{}); ok {
-						for k, v := range prevOpts {
-							if k != "baseURL" && k != "apiKey" {
-								gwOptions[k] = v
-							}
-						}
-					}
-					prevModels, _ = prevGW["models"].(map[string]interface{})
-				}
-			}
-		}
+		gwProvObj := buildOpenCodeGatewayProviderObject(useV2, cleanGatewayURL, bearerToken, modelList, existingMap)
 
-		modelsObj := make(map[string]interface{})
-		for _, m := range modelList {
-			mName := normalizeOpenCodeModelName(m)
-			if mName == "" {
-				continue
-			}
-			entry := map[string]interface{}{
-				"name": mName,
-				"modalities": map[string]interface{}{
-					"input":  modelInputModalities(mName),
-					"output": []string{"text"},
-				},
-			}
-			if prevModels != nil {
-				if prevM, ok := prevModels[mName].(map[string]interface{}); ok {
-					for pk, pv := range prevM {
-						if pk != "name" {
-							entry[pk] = pv
-						}
-					}
-				}
-			}
-			modelsObj[mName] = entry
-		}
-		gwProvObj["options"] = gwOptions
-		gwProvObj["models"] = modelsObj
-
-		// Clean up previously injected direct_provider when switching back to gateway mode.
-		if snap, ok := loadExistingSnapshotLocked("opencode"); !ok || !snap.FieldStash["provider."+opencodeDirectProviderKey].Existed {
+		// Clean up previously injected direct_provider and legacy/other-schema gateway entries.
+		snap, hasSnap := loadExistingSnapshotLocked("opencode")
+		if !hasSnap || !snap.FieldStash["provider."+opencodeDirectProviderKey].Existed {
 			patched, _ = deleteJSONCPath(patched, "provider", opencodeDirectProviderKey)
 		}
+		if !hasSnap || !snap.FieldStash["providers."+opencodeDirectProviderKey].Existed {
+			patched, _ = deleteJSONCPath(patched, "providers", opencodeDirectProviderKey)
+		}
+		if !hasSnap || !snap.FieldStash[otherContainer+"."+opencodeProviderKey].Existed {
+			patched, _ = deleteJSONCPath(patched, otherContainer, opencodeProviderKey)
+		}
+		patched, _ = deleteJSONCPath(patched, "provider", legacyOpencodeProviderKey)
+		patched, _ = deleteJSONCPath(patched, "providers", legacyOpencodeProviderKey)
+		otherHasFlag := "has_providers_object"
+		if otherContainer == "provider" {
+			otherHasFlag = "has_provider_object"
+		}
+		if isJSONObjectEmpty(patched, otherContainer) && (!hasSnap || !snap.FieldStash[otherHasFlag].Existed) {
+			patched, _ = deleteJSONCPath(patched, otherContainer)
+		}
 
-		patched, err = setJSONCPath(patched, gwProvObj, "provider", opencodeProviderKey)
+		patched, err = setJSONCPath(patched, gwProvObj, targetContainer, opencodeProviderKey)
 		if err != nil {
 			return err
 		}
-		patched, _ = deleteJSONCPath(patched, "provider", legacyOpencodeProviderKey)
 
 		// Strip JSONC syntax only if targeting a strict .json file that fails standard JSON parsing.
 		if isStrictJSONTarget {
@@ -4609,6 +4607,7 @@ func applyAgentWithOptionsLocked(agentID string, opts ApplyOptions) error {
 			return err
 		}
 		_ = removeFileCrossPlatform(activeGCPCredsFilePath("agy"))
+		_ = syncAgyEnvScriptFromSettings(patched)
 
 		appliedFields := map[string]string{
 			"auth_mode":         "gemini-api-key",
@@ -4805,11 +4804,14 @@ func restoreFromFieldStash(agentID, p string, currentBytes []byte, snap agentSna
 		if err := unmarshalJSONC(currentBytes, &curMap); err != nil {
 			return restoreFileSnapshot(snap.Target)
 		}
-		curModel, _ := curMap["model"].(string)
-		stillManaged := strings.HasPrefix(curModel, opencodeProviderKey+"/") || strings.HasPrefix(curModel, legacyOpencodeProviderKey+"/") || strings.HasPrefix(curModel, opencodeDirectProviderKey+"/")
+		curModel := extractOpenCodeModelString(curMap)
+		stillManaged := isManagedOpenCodeModelString(curModel)
 		if !stillManaged {
-			if pm, ok := curMap["provider"].(map[string]interface{}); ok && (pm[opencodeProviderKey] != nil || pm[legacyOpencodeProviderKey] != nil || pm[opencodeDirectProviderKey] != nil) {
-				stillManaged = true
+			for _, pk := range []string{opencodeProviderKey, legacyOpencodeProviderKey, opencodeDirectProviderKey} {
+				if entry, _ := extractOpenCodeProviderEntry(curMap, pk); entry != nil {
+					stillManaged = true
+					break
+				}
 			}
 		}
 
@@ -4824,24 +4826,30 @@ func restoreFromFieldStash(agentID, p string, currentBytes []byte, snap agentSna
 				return err
 			}
 		}
-		patched, err = restoreJSONCFieldFromStash(patched, snap.FieldStash["provider."+opencodeProviderKey], "provider", opencodeProviderKey)
-		if err != nil {
-			return err
-		}
-		if fs, ok := snap.FieldStash["provider."+legacyOpencodeProviderKey]; ok {
-			patched, err = restoreJSONCFieldFromStash(patched, fs, "provider", legacyOpencodeProviderKey)
+		for _, container := range []string{"provider", "providers"} {
+			patched, err = restoreJSONCFieldFromStash(patched, snap.FieldStash[container+"."+opencodeProviderKey], container, opencodeProviderKey)
 			if err != nil {
 				return err
 			}
-		} else {
-			patched, _ = deleteJSONCPath(patched, "provider", legacyOpencodeProviderKey)
-		}
-		patched, err = restoreJSONCFieldFromStash(patched, snap.FieldStash["provider."+opencodeDirectProviderKey], "provider", opencodeDirectProviderKey)
-		if err != nil {
-			return err
-		}
-		if isJSONObjectEmpty(patched, "provider") && !snap.FieldStash["has_provider_object"].Existed {
-			patched, _ = deleteJSONCPath(patched, "provider")
+			if fs, ok := snap.FieldStash[container+"."+legacyOpencodeProviderKey]; ok {
+				patched, err = restoreJSONCFieldFromStash(patched, fs, container, legacyOpencodeProviderKey)
+				if err != nil {
+					return err
+				}
+			} else {
+				patched, _ = deleteJSONCPath(patched, container, legacyOpencodeProviderKey)
+			}
+			patched, err = restoreJSONCFieldFromStash(patched, snap.FieldStash[container+"."+opencodeDirectProviderKey], container, opencodeDirectProviderKey)
+			if err != nil {
+				return err
+			}
+			hasFlag := "has_provider_object"
+			if container == "providers" {
+				hasFlag = "has_providers_object"
+			}
+			if isJSONObjectEmpty(patched, container) && !snap.FieldStash[hasFlag].Existed {
+				patched, _ = deleteJSONCPath(patched, container)
+			}
 		}
 		var afterMap map[string]interface{}
 		_ = unmarshalJSONC(patched, &afterMap)
@@ -5264,6 +5272,9 @@ func restoreAgentInternalLocked(agentID string) (retErr error) {
 		_ = removeFileCrossPlatform(legacySnapFile)
 		_ = removeFileCrossPlatform(legacyBak)
 		_ = removeFileCrossPlatform(activeGCPCredsFilePath(agentID))
+		if agentID == "agy" {
+			_ = removeFileCrossPlatform(activeAgyEnvScriptPath())
+		}
 		if agentID == "codex" {
 			cleanupCodexGatewayArtifacts(filepath.Dir(p))
 		}
@@ -5637,13 +5648,15 @@ func softDetachAgent(agentID, p string) error {
 			return nil
 		}
 		patched, _ := deleteJSONCPath(data, "baseURL")
-		patched, _ = deleteJSONCPath(patched, "provider", opencodeProviderKey)
-		patched, _ = deleteJSONCPath(patched, "provider", legacyOpencodeProviderKey)
-		patched, _ = deleteJSONCPath(patched, "provider", opencodeDirectProviderKey)
-		if isJSONObjectEmpty(patched, "provider") {
-			patched, _ = deleteJSONCPath(patched, "provider")
+		for _, container := range []string{"provider", "providers"} {
+			patched, _ = deleteJSONCPath(patched, container, opencodeProviderKey)
+			patched, _ = deleteJSONCPath(patched, container, legacyOpencodeProviderKey)
+			patched, _ = deleteJSONCPath(patched, container, opencodeDirectProviderKey)
+			if isJSONObjectEmpty(patched, container) {
+				patched, _ = deleteJSONCPath(patched, container)
+			}
 		}
-		if mod, ok := cfgMap["model"].(string); ok && (strings.HasPrefix(mod, opencodeProviderKey+"/") || strings.HasPrefix(mod, legacyOpencodeProviderKey+"/") || strings.HasPrefix(mod, opencodeDirectProviderKey+"/")) {
+		if isManagedOpenCodeModelString(extractOpenCodeModelString(cfgMap)) {
 			patched, _ = deleteJSONCPath(patched, "model")
 		}
 		var afterMap map[string]interface{}
@@ -5655,6 +5668,7 @@ func softDetachAgent(agentID, p string) error {
 
 	case "agy":
 		_ = removeFileCrossPlatform(activeGCPCredsFilePath("agy"))
+		_ = removeFileCrossPlatform(activeAgyEnvScriptPath())
 		if !fileExists(p) {
 			return nil
 		}
@@ -5848,14 +5862,10 @@ func extractConfiguredAgentToken(agentID string, cfgBytes []byte) string {
 	case "opencode":
 		var m map[string]interface{}
 		if unmarshalJSONC(cfgBytes, &m) == nil && m != nil {
-			if provMap, ok := m["provider"].(map[string]interface{}); ok {
-				for _, pk := range []string{opencodeProviderKey, legacyOpencodeProviderKey} {
-					if gwMap, ok := provMap[pk].(map[string]interface{}); ok {
-						if opts, ok := gwMap["options"].(map[string]interface{}); ok {
-							if tok, _ := opts["apiKey"].(string); tok != "" {
-								return tok
-							}
-						}
+			for _, pk := range []string{opencodeProviderKey, legacyOpencodeProviderKey} {
+				if gwMap, _ := extractOpenCodeProviderEntry(m, pk); gwMap != nil {
+					if _, tok := extractOpenCodeEndpointAndKey(gwMap); tok != "" {
+						return tok
 					}
 				}
 			}
@@ -6031,7 +6041,7 @@ func TestAgentWithAuth(agentID, gatewayURL, gatewayAPIKey string) (bool, string,
 	} else if agentID == "opencode" {
 		var m map[string]interface{}
 		if unmarshalJSONC(cfgBytes, &m) == nil {
-			if mod, ok := m["model"].(string); ok {
+			if mod := extractOpenCodeModelString(m); mod != "" {
 				expectedModel = normalizeOpenCodeModelName(mod)
 			}
 		}

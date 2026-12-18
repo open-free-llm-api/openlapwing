@@ -318,8 +318,9 @@ func (s *Server) handleAPIDeepLinkConfirm(w http.ResponseWriter, r *http.Request
 	}
 
 	var req struct {
-		ID     string `json:"id"`
-		APIKey string `json:"api_key"`
+		ID        string `json:"id"`
+		APIKey    string `json:"api_key"`
+		AccountID string `json:"account_id"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
@@ -341,6 +342,16 @@ func (s *Server) handleAPIDeepLinkConfirm(w http.ResponseWriter, r *http.Request
 	if req.ID == "" || req.ID != pending.ID {
 		writeJSONError(w, http.StatusConflict, "import changed; review the current import")
 		return
+	}
+	resolvedBaseURL := pending.BaseURL
+	if _, isCF, cfErr := resolveCloudflareWorkersAIModelsURL(resolvedBaseURL); isCF && cfErr != "" {
+		acctID := strings.TrimSpace(req.AccountID)
+		candidate := "https://api.cloudflare.com/client/v4/accounts/" + acctID + "/ai/v1"
+		if _, okCF, candErr := resolveCloudflareWorkersAIModelsURL(candidate); !okCF || candErr != "" {
+			writeJSONError(w, http.StatusBadRequest, "Cloudflare Account ID is required to complete this import")
+			return
+		}
+		resolvedBaseURL = candidate
 	}
 	nextCfg = curCfg.Clone()
 	if nextCfg == nil {
@@ -373,7 +384,7 @@ func (s *Server) handleAPIDeepLinkConfirm(w http.ResponseWriter, r *http.Request
 		Type:     pending.ProviderType,
 		Source:   config.SourceImported,
 		AuthType: "api_key",
-		BaseURL:  pending.BaseURL,
+		BaseURL:  resolvedBaseURL,
 		APIKey:   apiKey,
 		Models:   pending.Models,
 	}

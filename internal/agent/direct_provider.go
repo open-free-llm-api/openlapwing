@@ -359,6 +359,7 @@ func applyDirectProviderToAgyLocked(opts DirectProviderOptions) error {
 	if !isVertexType(opts.ProviderType) || !strings.EqualFold(strings.TrimSpace(opts.AuthType), "credentials_json") {
 		_ = removeFileCrossPlatform(activeGCPCredsFilePath("agy"))
 	}
+	_ = syncAgyEnvScriptFromSettings(patchedSettings)
 
 	customFlag := ""
 	if opts.CustomBaseURL {
@@ -626,9 +627,30 @@ func applyDirectProviderToOpenCodeLocked(opts DirectProviderOptions) error {
 		}
 	}
 
-	if snap, ok := loadExistingSnapshotLocked("opencode"); !ok || !snap.FieldStash["provider."+opencodeProviderKey].Existed {
-		patched, _ = deleteJSONCPath(patched, "provider", opencodeProviderKey)
-		patched, _ = deleteJSONCPath(patched, "provider", legacyOpencodeProviderKey)
+	useV2 := shouldUseOpenCodeV2Schema(existingMap)
+	targetContainer := "provider"
+	otherContainer := "providers"
+	if useV2 {
+		targetContainer = "providers"
+		otherContainer = "provider"
+	}
+
+	snap, hasSnap := loadExistingSnapshotLocked("opencode")
+	for _, container := range []string{"provider", "providers"} {
+		if !hasSnap || !snap.FieldStash[container+"."+opencodeProviderKey].Existed {
+			patched, _ = deleteJSONCPath(patched, container, opencodeProviderKey)
+			patched, _ = deleteJSONCPath(patched, container, legacyOpencodeProviderKey)
+		}
+	}
+	if !hasSnap || !snap.FieldStash[otherContainer+"."+opencodeDirectProviderKey].Existed {
+		patched, _ = deleteJSONCPath(patched, otherContainer, opencodeDirectProviderKey)
+	}
+	otherHasFlag := "has_providers_object"
+	if otherContainer == "provider" {
+		otherHasFlag = "has_provider_object"
+	}
+	if isJSONObjectEmpty(patched, otherContainer) && (!hasSnap || !snap.FieldStash[otherHasFlag].Existed) {
+		patched, _ = deleteJSONCPath(patched, otherContainer)
 	}
 	if existingMap != nil {
 		if _, hasLegacyBase := existingMap["baseURL"]; hasLegacyBase {
@@ -648,35 +670,10 @@ func applyDirectProviderToOpenCodeLocked(opts DirectProviderOptions) error {
 		cleanModel = "gpt-4o"
 	}
 
-	modelsObj := make(map[string]interface{})
 	allModels := append([]string{cleanModel}, opts.Models...)
-	for _, m := range allModels {
-		mName := normalizeOpenCodeModelName(m)
-		if mName == "" {
-			continue
-		}
-		if _, exists := modelsObj[mName]; !exists {
-			modelsObj[mName] = map[string]interface{}{
-				"name": mName,
-				"modalities": map[string]interface{}{
-					"input":  modelInputModalities(mName),
-					"output": []string{"text"},
-				},
-			}
-		}
-	}
+	directProvObj := buildOpenCodeDirectProviderObject(useV2, opts.ProviderName, effectiveBaseURL, opts.APIKey, allModels)
 
-	directProvObj := map[string]interface{}{
-		"npm":  "@ai-sdk/openai-compatible",
-		"name": opts.ProviderName,
-		"options": map[string]interface{}{
-			"baseURL": effectiveBaseURL,
-			"apiKey":  strings.TrimSpace(opts.APIKey),
-		},
-		"models": modelsObj,
-	}
-
-	patched, err = setJSONCPath(patched, directProvObj, "provider", opencodeDirectProviderKey)
+	patched, err = setJSONCPath(patched, directProvObj, targetContainer, opencodeDirectProviderKey)
 	if err != nil {
 		return err
 	}
@@ -1226,19 +1223,16 @@ func validateDirectAgentConfig(agentID, cliName, cfgPath string, cfgBytes []byte
 				return false, fmt.Sprintf("OpenCode config syntax error: %v", err), nil
 			}
 		}
-		rawMod, _ := m["model"].(string)
-		if !strings.HasPrefix(strings.TrimSpace(rawMod), opencodeDirectProviderKey+"/") {
+		rawMod := extractOpenCodeModelString(m)
+		if !strings.HasPrefix(rawMod, opencodeDirectProviderKey+"/") {
 			return false, "OpenCode model does not point to the managed direct provider; re-save direct configuration", nil
 		}
 		modelName = normalizeOpenCodeModelName(rawMod)
-		provMap, _ := m["provider"].(map[string]interface{})
-		dpMap, _ := provMap[opencodeDirectProviderKey].(map[string]interface{})
+		dpMap, _ := extractOpenCodeProviderEntry(m, opencodeDirectProviderKey)
 		if dpMap == nil {
-			return false, "OpenCode direct config is missing provider.direct_provider; re-save direct configuration", nil
+			return false, "OpenCode direct config is missing direct_provider (provider.direct_provider / providers.direct_provider); re-save direct configuration", nil
 		}
-		opts, _ := dpMap["options"].(map[string]interface{})
-		apiKey, _ := opts["apiKey"].(string)
-		bu, _ := opts["baseURL"].(string)
+		bu, apiKey := extractOpenCodeEndpointAndKey(dpMap)
 		if strings.TrimSpace(apiKey) == "" {
 			return false, "OpenCode direct config is missing a valid apiKey", nil
 		}
@@ -1483,17 +1477,14 @@ func isAgentPointedAtDirectProvider(agentID string, data []byte, gatewayURL stri
 		if unmarshalJSONC(body, &m) != nil || m == nil {
 			return false
 		}
-		provMap, _ := m["provider"].(map[string]interface{})
-		dpMap, _ := provMap[opencodeDirectProviderKey].(map[string]interface{})
+		dpMap, _ := extractOpenCodeProviderEntry(m, opencodeDirectProviderKey)
 		if dpMap == nil {
 			return false
 		}
-		opts, _ := dpMap["options"].(map[string]interface{})
-		apiKey, _ := opts["apiKey"].(string)
+		bu, apiKey := extractOpenCodeEndpointAndKey(dpMap)
 		if strings.TrimSpace(apiKey) == "" {
 			return false
 		}
-		bu, _ := opts["baseURL"].(string)
 		bu = strings.TrimRight(strings.TrimSpace(bu), "/")
 		if bu == "" || sameURLHostPort(bu, gatewayURL) {
 			return false
@@ -1501,8 +1492,8 @@ func isAgentPointedAtDirectProvider(agentID string, data []byte, gatewayURL stri
 		if expBase != "" && !sameDirectBaseURL(bu, expBase) {
 			return false
 		}
-		mod, _ := m["model"].(string)
-		if !strings.HasPrefix(strings.TrimSpace(mod), opencodeDirectProviderKey+"/") {
+		mod := extractOpenCodeModelString(m)
+		if !strings.HasPrefix(mod, opencodeDirectProviderKey+"/") {
 			return false
 		}
 		return true

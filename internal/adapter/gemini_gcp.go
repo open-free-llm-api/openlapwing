@@ -525,6 +525,9 @@ func buildGCPAPIKeyTargetURL(prov config.ProviderConfig, cleanModel string, stre
 		if strings.Contains(base, "/models") {
 			return fmt.Sprintf("%s/%s:%s?%s", base, cleanModel, action, query), nil
 		}
+		if strings.EqualFold(base, "https://aiplatform.googleapis.com") && location != "global" {
+			base = vertexAIHostForLocation(location)
+		}
 		if projectID == "" {
 			return fmt.Sprintf("%s/v1/publishers/google/models/%s:%s?%s", base, cleanModel, action, query), nil
 		}

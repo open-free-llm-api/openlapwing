@@ -6,8 +6,16 @@ import { DeepLinkPending } from '../api'
 
 interface DeepLinkModalProps {
   pending: DeepLinkPending | null
-  onConfirm: (apiKey: string) => Promise<void>
+  onConfirm: (apiKey: string, accountId?: string) => Promise<void>
   onDismiss: () => Promise<void>
+}
+
+const needsCloudflareAccountId = (rawUrl?: string): boolean => {
+  const u = (rawUrl || '').trim().toLowerCase()
+  return (
+    u.includes('api.cloudflare.com/client/v4/accounts/') &&
+    (u.includes('{account_id}') || u.includes('%7baccount_id%7d') || u.includes('/accounts/account_id/'))
+  )
 }
 
 export const DeepLinkModal: React.FC<DeepLinkModalProps> = ({
@@ -17,17 +25,27 @@ export const DeepLinkModal: React.FC<DeepLinkModalProps> = ({
 }) => {
   const { t } = useTranslation()
   const [apiKey, setApiKey] = useState('')
+  const [accountId, setAccountId] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   if (!pending) return null
 
+  const requireCfAccountId = needsCloudflareAccountId(pending.base_url)
+  const trimmedAccountId = accountId.trim()
+  const previewBaseUrl =
+    requireCfAccountId && trimmedAccountId
+      ? `https://api.cloudflare.com/client/v4/accounts/${trimmedAccountId}/ai/v1`
+      : pending.base_url
+
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault()
     if (submitting) return
+    if (requireCfAccountId && !trimmedAccountId) return
     setSubmitting(true)
     try {
-      await onConfirm(apiKey)
+      await onConfirm(apiKey, requireCfAccountId ? trimmedAccountId : undefined)
       setApiKey('')
+      setAccountId('')
     } finally {
       setSubmitting(false)
     }
@@ -67,11 +85,11 @@ export const DeepLinkModal: React.FC<DeepLinkModalProps> = ({
               <span className="text-label-slate-400">{t('providers.col_type')}</span>
               <span className="font-mono text-label-slate-700">{pending.provider_type}</span>
             </div>
-            {pending.base_url && (
+            {previewBaseUrl && (
               <div className="flex justify-between gap-2">
                 <span className="text-label-slate-400 shrink-0">Base URL</span>
-                <span className="font-mono text-label-slate-600 break-all text-right" title={pending.base_url}>
-                  {pending.base_url}
+                <span className="font-mono text-label-slate-600 break-all text-right" title={previewBaseUrl}>
+                  {previewBaseUrl}
                 </span>
               </div>
             )}
@@ -82,6 +100,22 @@ export const DeepLinkModal: React.FC<DeepLinkModalProps> = ({
               </div>
             )}
           </div>
+
+          {requireCfAccountId && (
+            <div className="space-y-1.5">
+              <label htmlFor="deeplink-cf-account-id" className="block text-[11px] font-semibold text-label-slate-700">
+                {t('providers.cf_account_id_label')} <span className="text-label-rose-500">*</span>
+              </label>
+              <input
+                id="deeplink-cf-account-id"
+                type="text"
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                placeholder={t('providers.cf_account_id_placeholder')}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500"
+              />
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label className="block text-[11px] font-semibold text-label-slate-700">
@@ -106,7 +140,7 @@ export const DeepLinkModal: React.FC<DeepLinkModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (requireCfAccountId && !trimmedAccountId)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-semibold shadow-xs disabled:opacity-60 cursor-pointer"
             >
               {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

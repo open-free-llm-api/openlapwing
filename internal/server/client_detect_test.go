@@ -183,6 +183,12 @@ func TestDetectClientAndTelemetryNormalization(t *testing.T) {
 			wantClient: "CustomHarness",
 			wantAgent:  "unknown",
 		},
+		{
+			name:       "Antigravity CLI via google-genai-sdk gl-go cl runtime UA",
+			ua:         "google-genai-sdk/1.84.0 gl-go/go1.28-20261211-RC00 cl/1042562424 +8b66a5f510 X:fieldtrack",
+			wantClient: "Antigravity CLI",
+			wantAgent:  "antigravity",
+		},
 	}
 
 	for _, tc := range cases {

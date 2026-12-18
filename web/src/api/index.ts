@@ -1014,10 +1014,10 @@ export const api = {
     }),
   cloudPreferences: (auto_sync: boolean) => request<CloudSession>('/api/cloud/preferences', { method: 'POST', body: JSON.stringify({auto_sync}) }),
   getPendingDeepLink: () => request<{ pending: DeepLinkPending | null }>('/api/cloud/deeplink/pending'),
-  confirmDeepLink: (id: string, apiKey?: string) =>
+  confirmDeepLink: (id: string, apiKey?: string, accountId?: string) =>
     request<{ success: boolean; name: string }>('/api/cloud/deeplink/confirm', {
       method: 'POST',
-      body: JSON.stringify({ id, api_key: apiKey || '' }),
+      body: JSON.stringify({ id, api_key: apiKey || '', ...(accountId ? { account_id: accountId } : {}) }),
     }),
   dismissDeepLink: () => request<{ success: boolean }>('/api/cloud/deeplink/dismiss', { method: 'POST' }),
 }

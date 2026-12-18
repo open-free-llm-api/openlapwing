@@ -3806,6 +3806,19 @@ func (s *Server) handleAPIFetchModels(w http.ResponseWriter, r *http.Request) {
 	baseURL = strings.TrimSuffix(baseURL, "/responses")
 	baseURL = strings.TrimRight(baseURL, "/")
 
+	if cfSearchURL, isCF, cfErr := resolveCloudflareWorkersAIModelsURL(baseURL); isCF {
+		if cfErr != "" {
+			writeJSONError(w, http.StatusBadRequest, cfErr)
+			return
+		}
+		if apiKey == "" {
+			writeJSONError(w, http.StatusBadRequest, "API key is required to fetch models")
+			return
+		}
+		s.handleAPIFetchCloudflareModels(w, r, cfSearchURL, apiKey)
+		return
+	}
+
 	targetURL := baseURL + "/models"
 
 	if apiKey == "" {

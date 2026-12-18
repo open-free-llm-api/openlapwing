@@ -20,7 +20,7 @@ var httpLibraryProducts = map[string]struct{}{
 	"apache-httpclient": {}, "reactor-netty": {}, "ruby": {}, "faraday": {}, "rest-client": {},
 	"guzzlehttp": {}, "dart": {}, "reqwest": {}, "libcurl": {},
 	"openai": {}, "asyncopenai": {}, "anthropic": {}, "asyncanthropic": {}, "ai-sdk": {},
-	"google-genai-sdk": {}, "gl-node": {}, "gl-python": {}, "gl-go": {}, "litellm": {},
+	"google-genai-sdk": {}, "gl-node": {}, "gl-python": {}, "gl-go": {}, "cl": {}, "litellm": {},
 }
 
 // browserEngineProducts lists lowercase User-Agent tokens emitted by browser or
@@ -83,7 +83,8 @@ func detectClient(r *http.Request, isResponses bool) string {
 	if strings.Contains(ua, "pi-coding-agent") || hasProductToken(lowerProducts, "pi") {
 		return "Pi"
 	}
-	if strings.Contains(ua, "antigravity") || hasProductToken(lowerProducts, "agy") {
+	if strings.Contains(ua, "antigravity") || hasProductToken(lowerProducts, "agy") ||
+		(hasProductToken(lowerProducts, "google-genai-sdk") && hasProductToken(lowerProducts, "gl-go") && hasProductToken(lowerProducts, "cl")) {
 		return "Antigravity CLI"
 	}
 	if strings.Contains(ua, "cursor") || titleHas(title, "cursor") {

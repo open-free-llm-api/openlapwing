@@ -533,6 +533,12 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
       const freshAgents = await loadAll()
       void onAgentStateChanged?.()
       updateActivationHint(id, isLiveUpdate ? 'live' : 'restart', freshAgents)
+      setTestResult((prev) => {
+        if (!prev[id]) return prev
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
       setViewMode((prev) => ({ ...prev, [id]: 'gateway' }))
       showToast(
         pickBackendOrFallback(res.message, t('agents.toast_gateway_applied', { id, model: targetModel || 'auto' })),
@@ -565,6 +571,12 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
       const freshAgents = await loadAll()
       void onAgentStateChanged?.()
       updateActivationHint(agentId, 'restart', freshAgents)
+      setTestResult((prev) => {
+        if (!prev[agentId]) return prev
+        const next = { ...prev }
+        delete next[agentId]
+        return next
+      })
       setViewMode((prev) => ({ ...prev, [agentId]: 'direct' }))
       showToast(
         pickBackendOrFallback(res.message, t('agents.toast_direct_applied', { provider: providerName })),

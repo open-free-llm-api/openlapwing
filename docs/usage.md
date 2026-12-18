@@ -35,6 +35,8 @@ Launch OpenLapwing (desktop app window, or `http://127.0.0.1:8399` for the CLI) 
 
 **Starting at $0:** create a free Google AI Studio key, or add an OpenAI-compatible provider pointing at OpenRouter's free models (IDs ending in `:free`) or NVIDIA's free model APIs. Google AI Pro / Ultra subscribers can also claim monthly developer credits for both Vertex AI and AI Studio — the README's [Providers section](../README.md#supported-providers) walks through claiming them.
 
+**Google Cloud Vertex AI notes:** Find your **Project ID** in the Google Cloud Console project picker (or run `gcloud config get-value project`); you can leave it empty when using Vertex AI Express Mode API keys, and OpenLapwing auto-detects it when importing a Service Account or `gcloud` ADC JSON file. Leave **Location** blank to use `global` (recommended for current Gemini models), or specify `us`, `eu`, or a region such as `us-central1` when required. See the full [Vertex AI & GCP Credits guide](https://openlapwing.org/guides/claude-code-vertex-ai/) for step-by-step setup.
+
 API keys are stored only in the local SQLite database (`~/.lapwing/gateway.db`, file permission `0600`) — never in plaintext config files.
 
 ## Step 2 — Test the provider and load its models

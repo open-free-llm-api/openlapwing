@@ -70,6 +70,13 @@ func ParseDeepLink(rawURL string) (*DeepLinkImportRequest, error) {
 		if parseErr != nil || bu.Host == "" || bu.User != nil || bu.RawQuery != "" || bu.Fragment != "" || (!strings.EqualFold(bu.Scheme, "http") && !strings.EqualFold(bu.Scheme, "https")) {
 			return nil, fmt.Errorf("%w: base_url must be HTTP(S) without credentials, query or fragment", ErrInvalidLink)
 		}
+		if strings.EqualFold(strings.TrimSuffix(bu.Hostname(), "."), "api.cloudflare.com") {
+			trimmedPath := strings.TrimRight(bu.Path, "/")
+			if strings.HasSuffix(strings.ToLower(trimmedPath), "/ai/run") {
+				bu.Path = trimmedPath[:len(trimmedPath)-len("/ai/run")] + "/ai/v1"
+				baseURL = bu.String()
+			}
+		}
 	}
 
 	var models []string

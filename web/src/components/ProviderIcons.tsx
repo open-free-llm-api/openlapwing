@@ -66,6 +66,19 @@ export const NvidiaIcon: React.FC<{ className?: string }> = ({ className = 'w-5 
   </svg>
 )
 
+export const CloudflareIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M16.509 17.515l.282-.982c.134-.465.084-.895-.141-1.211-.207-.291-.551-.462-.971-.482l-7.92-.103a.147.147 0 01-.121-.066.167.167 0 01-.017-.145.222.222 0 01.196-.145l7.992-.103c.948-.044 1.976-.812 2.337-1.751l.456-1.191a.285.285 0 00.013-.157c-.516-2.335-2.598-4.08-5.087-4.08-2.293 0-4.242 1.48-4.94 3.539a2.345 2.345 0 00-1.64-.459c-1.104.11-1.99 1.001-2.094 2.105a2.41 2.41 0 00.06.827C2.968 13.173 1.5 14.701 1.5 16.578c0 .167.013.332.036.494a.245.245 0 00.242.208h14.432a.31.31 0 00.299-.225v.46z"
+      fill="#F38020"
+    />
+    <path
+      d="M19.295 11.454c-.074 0-.148.002-.221.006a.193.193 0 00-.176.139l-.311 1.074c-.134.465-.084.895.141 1.211.207.291.551.462.971.482l1.693.103a.144.144 0 01.12.064.168.168 0 01.017.147.223.223 0 01-.196.145l-1.76.103c-.951.044-1.979.812-2.34 1.751l-.127.332a.14.14 0 00.131.19h5.984a.237.237 0 00.23-.172A3.77 3.77 0 0023.6 15.8c0-2.4-1.928-4.346-4.305-4.346z"
+      fill="#FAAE40"
+    />
+  </svg>
+)
+
 export const DeepSeekIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path
@@ -402,6 +415,9 @@ export const getProviderIcon = (id: string, className = 'w-4 h-4 shrink-0') => {
   }
   if (lower.includes('nvidia')) {
     return <NvidiaIcon className={className} />
+  }
+  if (lower.includes('cloudflare') || lower.includes('workers-ai') || lower.includes('cf-ai')) {
+    return <CloudflareIcon className={className} />
   }
   if (lower.includes('deepseek')) {
     return <DeepSeekIcon className={className} />

@@ -491,6 +491,69 @@ func TestGCPLocationHostRoutingAndValidation(t *testing.T) {
 	}
 }
 
+func TestGCPAPIKeyRegionalBaseURLDerivation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		baseURL   string
+		location  string
+		projectID string
+		want      string
+	}{
+		{
+			name:      "default global host adapts to regional location",
+			baseURL:   "https://aiplatform.googleapis.com",
+			location:  "us-central1",
+			projectID: "proj-1",
+			want:      "https://us-central1-aiplatform.googleapis.com/v1/projects/proj-1/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent?key=k1",
+		},
+		{
+			name:      "default global host with trailing slash adapts to multi-region rep host",
+			baseURL:   "https://aiplatform.googleapis.com/",
+			location:  "eu",
+			projectID: "proj-1",
+			want:      "https://aiplatform.eu.rep.googleapis.com/v1/projects/proj-1/locations/eu/publishers/google/models/gemini-2.5-flash:generateContent?key=k1",
+		},
+		{
+			name:      "default global host with empty project adapts to regional location",
+			baseURL:   "https://aiplatform.googleapis.com",
+			location:  "us",
+			projectID: "",
+			want:      "https://aiplatform.us.rep.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=k1",
+		},
+		{
+			name:      "explicit regional base URL is preserved",
+			baseURL:   "https://europe-west4-aiplatform.googleapis.com",
+			location:  "us-central1",
+			projectID: "proj-1",
+			want:      "https://europe-west4-aiplatform.googleapis.com/v1/projects/proj-1/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent?key=k1",
+		},
+		{
+			name:      "custom proxy base URL is preserved",
+			baseURL:   "https://vertex-proxy.example.com",
+			location:  "us-central1",
+			projectID: "proj-1",
+			want:      "https://vertex-proxy.example.com/v1/projects/proj-1/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent?key=k1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := buildGCPAPIKeyTargetURL(config.ProviderConfig{
+				Name:      "gcp",
+				AuthType:  "api_key",
+				APIKey:    "k1",
+				BaseURL:   tc.baseURL,
+				Location:  tc.location,
+				ProjectID: tc.projectID,
+			}, "gemini-2.5-flash", false)
+			if err != nil {
+				t.Fatalf("buildGCPAPIKeyTargetURL failed: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestGCPCredentialsJSONRejectsCustomBaseURL(t *testing.T) {
 	var oauthCalled atomic.Bool
 	var evilCalled atomic.Bool

@@ -28,6 +28,7 @@ import {
   Upload,
   AlertCircle,
   Info,
+  HelpCircle,
   Cloud,
   ChevronDown,
   Snowflake,
@@ -48,6 +49,7 @@ import {
   AiStudioIcon,
   OpenRouterIcon,
   NvidiaIcon,
+  CloudflareIcon,
   DeepSeekIcon,
   AnthropicIcon,
   OpenAIIcon,
@@ -71,7 +73,8 @@ const normalizeFormProviderType = (rawType?: string): string => {
   if (t === 'ai_studio' || t === 'google_ai_studio') return 'google_ai_studio'
   if (t === 'openai_responses' || t === 'responses') return 'openai_responses'
   if (t === 'anthropic' || t === 'anthropic_messages' || t === 'anthropic_compatible') return 'anthropic'
-  if (t === 'openai_compatible' || t === 'openrouter' || t === 'nvidia') return 'openai_compatible'
+  if (t === 'openrouter' || t === 'nvidia') return 'openai_chat'
+  if (t === 'openai_compatible') return 'openai_compatible'
   return 'openai_chat'
 }
 
@@ -255,7 +258,7 @@ const resolveFreeLLMProviderUrlBase = (
       return buildFreeLLMProviderUrl(slug, campaign)
     }
   }
-  if (type === 'google_ai_studio') {
+  if (isAiStudioProviderType(type)) {
     return buildFreeLLMProviderUrl('google-gemini', campaign)
   }
   if (p.source === 'freellm_curated' || p.source === 'freellm_vault') {
@@ -291,12 +294,59 @@ const sleepWithSignal = (ms: number, signal?: AbortSignal): Promise<void> =>
     signal?.addEventListener('abort', onAbort, { once: true })
   })
 
+const isValidVertexLocation = (loc: string): boolean => /^[a-z]+(?:-[a-z0-9]+)*$/.test(loc)
+
 const vertexHostForLocation = (location?: string): string => {
-  const loc = (location || '').trim().toLowerCase() || 'global'
-  if (loc === 'global') return 'https://aiplatform.googleapis.com'
+  const loc = (location || '').trim().toLowerCase()
+  if (!loc || loc === 'global') return 'https://aiplatform.googleapis.com'
   if (loc === 'us' || loc === 'eu') return `https://aiplatform.${loc}.rep.googleapis.com`
+  if (!isValidVertexLocation(loc)) return 'https://aiplatform.googleapis.com'
   return `https://${loc}-aiplatform.googleapis.com`
 }
+
+const isDefaultVertexGlobalBaseURL = (rawUrl?: string): boolean => {
+  const trimmed = (rawUrl || '').trim().replace(/\/+$/, '').toLowerCase()
+  return trimmed === 'https://aiplatform.googleapis.com'
+}
+
+const isOfficialVertexHostURL = (rawUrl?: string): boolean => {
+  const trimmed = (rawUrl || '').trim().replace(/\/+$/, '').toLowerCase()
+  if (!trimmed) return false
+  return (
+    trimmed === 'https://aiplatform.googleapis.com' ||
+    trimmed === 'https://aiplatform.us.rep.googleapis.com' ||
+    trimmed === 'https://aiplatform.eu.rep.googleapis.com' ||
+    /^https:\/\/[a-z]+(?:-[a-z0-9]+)*-aiplatform\.googleapis\.com$/.test(trimmed)
+  )
+}
+
+const CLOUDFLARE_AI_URL_TEMPLATE = 'https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1'
+const CLOUDFLARE_AI_GUIDE_URL = 'https://developers.cloudflare.com/workers-ai/get-started/rest-api/'
+
+const isCloudflareWorkersAIURL = (rawUrl?: string): boolean => {
+  const u = (rawUrl || '').trim().toLowerCase()
+  return u.includes('api.cloudflare.com/client/v4/accounts/') && u.includes('/ai')
+}
+
+const extractCloudflareAccountID = (rawUrl?: string): string => {
+  const m = (rawUrl || '').trim().match(/api\.cloudflare\.com\/client\/v4\/accounts\/([^/?#]+)\/ai/i)
+  if (!m) return ''
+  const raw = m[1].trim()
+  if (!raw || raw.includes('{') || raw.includes('}') || raw.toLowerCase() === 'account_id' || raw.toLowerCase() === 'your_account_id') {
+    return ''
+  }
+  return raw
+}
+
+const cloudflareWorkersAIBaseURL = (accountId?: string): string => {
+  const raw = (accountId || '').trim()
+  const extracted = extractCloudflareAccountID(raw)
+  const id = extracted || raw.replace(/[/?#\s]+/g, '')
+  return `https://api.cloudflare.com/client/v4/accounts/${id || '{account_id}'}/ai/v1`
+}
+
+const hasUnfilledCloudflareAccountID = (rawUrl?: string): boolean =>
+  isCloudflareWorkersAIURL(rawUrl) && !extractCloudflareAccountID(rawUrl)
 
 type ProviderPresetId =
   | 'deepseek'
@@ -310,23 +360,310 @@ type ProviderPresetId =
   | 'aistudio'
   | 'vertex'
   | 'nvidia'
+  | 'cloudflare'
   | 'custom'
 
-const inferProviderPreset = (type?: string, baseURL?: string): ProviderPresetId | null => {
+const VERTEX_AI_GUIDE_URL = 'https://openlapwing.org/guides/claude-code-vertex-ai/'
+const ANTHROPIC_KEYS_URL = 'https://console.anthropic.com/settings/keys'
+const OPENAI_KEYS_URL = 'https://platform.openai.com/api-keys'
+
+const VertexFieldHelpTip: React.FC<{
+  text: string
+  align?: 'left' | 'right'
+  url?: string
+}> = ({ text, align = 'left', url = VERTEX_AI_GUIDE_URL }) => (
+  <span className="relative inline-flex items-center group/tip">
+    <button
+      type="button"
+      onClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        void api.openExternal(url)
+      }}
+      aria-label={text}
+      className="p-0.5 rounded-full text-label-slate-400 hover:text-label-violet-600 focus:text-label-violet-600 transition-colors cursor-pointer"
+    >
+      <HelpCircle className="w-3.5 h-3.5" />
+    </button>
+    <span
+      role="tooltip"
+      className={`pointer-events-none opacity-0 translate-y-0.5 group-hover/tip:opacity-100 group-hover/tip:translate-y-0 group-focus-within/tip:opacity-100 group-focus-within/tip:translate-y-0 transition-all duration-150 absolute top-full mt-1.5 z-50 w-64 max-w-[calc(100vw-3rem)] p-2.5 rounded-xl border border-white/10 bg-slate-900/95 text-white text-[11px] leading-relaxed font-normal shadow-xl text-left ${
+        align === 'right' ? 'left-0 sm:left-auto sm:right-0' : 'left-0'
+      }`}
+    >
+      {text}
+    </span>
+  </span>
+)
+
+const resolveProviderKeyGuideUrl = (p: {
+  cloudId?: string
+  source?: string
+  name?: string
+  baseUrl?: string
+  type?: string
+  preset?: ProviderPresetId | null
+}): string => {
+  const freeUrl = resolveFreeLLMProviderUrl(p, 'get_key')
+  if (freeUrl) return freeUrl
+  if (isLocalNoAuthEndpoint(p.baseUrl)) return ''
+
+  const url = (p.baseUrl || '').trim().toLowerCase()
+  const type = (p.type || '').trim().toLowerCase()
+  if (p.preset === 'cloudflare' || url.includes('cloudflare.com')) {
+    return `${buildFreeLLMProviderUrl('cloudflare-workers-ai', 'get_key')}#quick-start`
+  }
+  if (isVertexProviderType(type)) {
+    if (!url || isOfficialVertexHostURL(url)) {
+      return VERTEX_AI_GUIDE_URL
+    }
+    return ''
+  }
+  if (type === 'anthropic' || type === 'anthropic_messages' || type === 'anthropic_compatible') {
+    if ((!url && p.preset !== 'custom') || url.includes('api.anthropic.com')) {
+      return ANTHROPIC_KEYS_URL
+    }
+    return ''
+  }
+  if (
+    url.includes('api.openai.com') ||
+    (!url && (p.preset === 'openai_chat' || p.preset === 'openai_responses' || type === 'openai_responses'))
+  ) {
+    return OPENAI_KEYS_URL
+  }
+  return ''
+}
+
+const inferProviderPreset = (type?: string, baseURL?: string, name?: string): ProviderPresetId | null => {
   const t = (type || '').trim().toLowerCase()
   const u = (baseURL || '').trim().toLowerCase()
+  const n = (name || '').trim().toLowerCase()
   if (t === 'gcp_vertex_ai' || t === 'vertex_ai' || t === 'gcp') return 'vertex'
   if (t === 'google_ai_studio' || t === 'ai_studio') return 'aistudio'
   if (u.includes('opencode.ai/inference/go') || u.includes('opencode.ai/zen/go')) return 'opencode_go'
   if (u.includes('opencode.ai/zen') || u.includes('opencode.ai/inference')) return 'opencode'
   if (u.includes('deepseek.com')) return 'deepseek'
-  if (u.includes('openrouter.ai')) return 'openrouter'
+  if (t === 'openrouter' || u.includes('openrouter.ai')) return 'openrouter'
   if (u.includes('groq.com')) return 'groq'
-  if (u.includes('nvidia.com')) return 'nvidia'
-  if (t === 'anthropic' || t === 'anthropic_messages' || u.includes('anthropic.com')) return 'anthropic'
+  if (t === 'nvidia' || u.includes('nvidia.com')) return 'nvidia'
+  if (u.includes('cloudflare.com')) return 'cloudflare'
+  if (t === 'anthropic' || t === 'anthropic_messages' || t === 'anthropic_compatible' || u.includes('anthropic.com')) return 'anthropic'
   if (t === 'openai_responses' || t === 'responses') return 'openai_responses'
   if (u.includes('api.openai.com')) return 'openai_chat'
+  if (!u && n) {
+    if (n === 'openrouter' || n.startsWith('openrouter-')) return 'openrouter'
+    if (n === 'nvidia' || n.startsWith('nvidia-')) return 'nvidia'
+    if (n === 'cloudflare' || n.startsWith('cloudflare-')) return 'cloudflare'
+    if (n === 'groq' || n.startsWith('groq-')) return 'groq'
+    if (n === 'deepseek' || n.startsWith('deepseek-')) return 'deepseek'
+    if (n === 'opencode-go' || n.startsWith('opencode-go-')) return 'opencode_go'
+    if (n === 'opencode' || n.startsWith('opencode-')) return 'opencode'
+    if (n === 'openai' || n.startsWith('openai-')) return 'openai_chat'
+  }
   return null
+}
+
+const resolveEffectivePreset = (opts: {
+  type?: string
+  rawType?: string
+  baseURL?: string
+  preset?: ProviderPresetId | null
+}): ProviderPresetId | null => {
+  const rawT = (opts.rawType || '').trim().toLowerCase()
+  const t = (opts.type || rawT).trim().toLowerCase()
+  const inferred = inferProviderPreset(t, opts.baseURL)
+  if (isVertexProviderType(t)) return 'vertex'
+  if (isAiStudioProviderType(t)) return 'aistudio'
+  if (t === 'anthropic' || t === 'anthropic_messages' || t === 'anthropic_compatible') {
+    if (inferred === 'opencode_go' || inferred === 'opencode') return inferred
+    if (opts.preset === 'opencode_go' || opts.preset === 'opencode') return opts.preset
+    return 'anthropic'
+  }
+  if (rawT === 'openrouter') return 'openrouter'
+  if (rawT === 'nvidia') return 'nvidia'
+  if (inferred && inferred !== 'openai_responses') return inferred
+  if (
+    opts.preset &&
+    opts.preset !== 'vertex' &&
+    opts.preset !== 'aistudio' &&
+    opts.preset !== 'anthropic' &&
+    opts.preset !== 'custom'
+  ) {
+    return opts.preset
+  }
+  return inferred
+}
+
+const resolveDefaultBaseURL = (opts: {
+  type?: string
+  rawType?: string
+  location?: string
+  preset?: ProviderPresetId | null
+}): string => {
+  const rawT = (opts.rawType || '').trim().toLowerCase()
+  const t = (opts.type || rawT).trim().toLowerCase()
+  if (isVertexProviderType(t) || (!t && opts.preset === 'vertex')) {
+    return vertexHostForLocation(opts.location)
+  }
+  if (isAiStudioProviderType(t) || (!t && opts.preset === 'aistudio')) {
+    return 'https://generativelanguage.googleapis.com'
+  }
+  if (t === 'anthropic' || t === 'anthropic_messages' || t === 'anthropic_compatible') {
+    if (opts.preset === 'opencode_go') return 'https://opencode.ai/inference/go/anthropic/v1'
+    if (opts.preset === 'opencode') return 'https://opencode.ai/zen/v1'
+    return 'https://api.anthropic.com'
+  }
+  if (rawT === 'openrouter' || opts.preset === 'openrouter') {
+    return 'https://openrouter.ai/api/v1'
+  }
+  if (rawT === 'nvidia' || opts.preset === 'nvidia') {
+    return 'https://integrate.api.nvidia.com/v1'
+  }
+  switch (opts.preset) {
+    case 'deepseek':
+      return 'https://api.deepseek.com/v1'
+    case 'groq':
+      return 'https://api.groq.com/openai/v1'
+    case 'opencode':
+      return 'https://opencode.ai/zen/v1'
+    case 'opencode_go':
+      return 'https://opencode.ai/inference/go/openai/v1'
+    case 'cloudflare':
+      return CLOUDFLARE_AI_URL_TEMPLATE
+    case 'openai_chat':
+    case 'openai_responses':
+      return 'https://api.openai.com/v1'
+  }
+  return 'https://api.openai.com/v1'
+}
+
+const isBuiltInOfficialBaseURL = (rawUrl?: string): boolean => {
+  const u = (rawUrl || '').trim().replace(/\/+$/, '').toLowerCase()
+  if (!u) return true
+  return (
+    u === 'https://api.deepseek.com/v1' ||
+    u === 'https://api.anthropic.com' ||
+    u === 'https://api.openai.com/v1' ||
+    u === 'https://generativelanguage.googleapis.com' ||
+    isOfficialVertexHostURL(u)
+  )
+}
+
+const isKnownOpenAIPresetBaseURL = (rawUrl?: string): boolean => {
+  const u = (rawUrl || '').trim().replace(/\/+$/, '').toLowerCase()
+  return (
+    u === 'https://api.deepseek.com/v1' ||
+    u === 'https://openrouter.ai/api/v1' ||
+    u === 'https://api.groq.com/openai/v1' ||
+    u === 'https://integrate.api.nvidia.com/v1' ||
+    hasUnfilledCloudflareAccountID(rawUrl)
+  )
+}
+
+const resolveBaseURLOnProtocolChange = (
+  nextType: string,
+  currentBaseURL: string,
+  location?: string
+): string => {
+  const trimmed = currentBaseURL.trim()
+  const lower = trimmed.toLowerCase()
+
+  if (nextType === 'anthropic' && lower.includes('opencode.ai/inference/go/openai/v1')) {
+    return trimmed.replace(/opencode\.ai\/inference\/go\/openai\/v1/i, 'opencode.ai/inference/go/anthropic/v1')
+  }
+  if (
+    (nextType === 'openai_chat' || nextType === 'openai_responses' || nextType === 'openai_compatible') &&
+    lower.includes('opencode.ai/inference/go/anthropic/v1')
+  ) {
+    return trimmed.replace(/opencode\.ai\/inference\/go\/anthropic\/v1/i, 'opencode.ai/inference/go/openai/v1')
+  }
+
+  if (nextType === 'google_ai_studio') {
+    if (isBuiltInOfficialBaseURL(trimmed) || isKnownOpenAIPresetBaseURL(trimmed)) {
+      return 'https://generativelanguage.googleapis.com'
+    }
+    return currentBaseURL
+  }
+  if (nextType === 'gcp_vertex_ai') {
+    if (isBuiltInOfficialBaseURL(trimmed) || isKnownOpenAIPresetBaseURL(trimmed)) {
+      return isOfficialVertexHostURL(trimmed) ? vertexHostForLocation(location) : ''
+    }
+    return currentBaseURL
+  }
+  if (nextType === 'anthropic') {
+    if (isBuiltInOfficialBaseURL(trimmed)) {
+      return 'https://api.anthropic.com'
+    }
+    return currentBaseURL
+  }
+  if (nextType === 'openai_chat' || nextType === 'openai_responses' || nextType === 'openai_compatible') {
+    if (
+      lower.replace(/\/+$/, '') === 'https://api.anthropic.com' ||
+      lower.replace(/\/+$/, '') === 'https://generativelanguage.googleapis.com' ||
+      isOfficialVertexHostURL(trimmed)
+    ) {
+      return 'https://api.openai.com/v1'
+    }
+    return currentBaseURL
+  }
+  return currentBaseURL
+}
+
+const resolveApiKeyPlaceholder = (opts: {
+  type?: string
+  baseURL?: string
+  preset?: ProviderPresetId | null
+}): string => {
+  const u = (opts.baseURL || '').trim().toLowerCase()
+  const preset = resolveEffectivePreset(opts)
+  if (preset === 'opencode' || preset === 'opencode_go' || u.includes('opencode.ai')) return 'oc_sk_...'
+  if (preset === 'aistudio' || u.includes('generativelanguage.googleapis.com')) return 'AIza...'
+  if (preset === 'vertex' || u.includes('aiplatform.googleapis.com')) return 'AQ....'
+  if (preset === 'anthropic' || u.includes('anthropic.com')) return 'sk-ant-...'
+  if (preset === 'openrouter' || u.includes('openrouter.ai')) return 'sk-or-...'
+  if (preset === 'groq' || u.includes('groq.com')) return 'gsk_...'
+  if (preset === 'nvidia' || u.includes('nvidia.com')) return 'nvapi-...'
+  if (preset === 'cloudflare' || u.includes('cloudflare.com')) return 'cf_...'
+  return 'sk-...'
+}
+
+const resolveModelsPlaceholder = (opts: {
+  type?: string
+  baseURL?: string
+  preset?: ProviderPresetId | null
+}): string => {
+  const preset = resolveEffectivePreset(opts)
+  switch (preset) {
+    case 'deepseek':
+      return 'deepseek-chat, deepseek-reasoner'
+    case 'anthropic':
+      return 'claude-sonnet-4-6, claude-opus-4-6'
+    case 'openai_chat':
+    case 'openai_responses':
+      return 'gpt-5.4, gpt-5.4-mini'
+    case 'openrouter':
+      return 'openai/gpt-4o-mini, anthropic/claude-sonnet-4'
+    case 'groq':
+      return 'llama-3.3-70b-versatile, openai/gpt-oss-120b'
+    case 'opencode':
+    case 'opencode_go':
+      return 'big-pickle, minimax-m2.5-free'
+    case 'aistudio':
+    case 'vertex':
+      return 'gemini-2.5-flash, gemini-2.5-pro'
+    case 'nvidia':
+      return 'meta/llama-3.3-70b-instruct, deepseek-ai/deepseek-r1'
+    case 'cloudflare':
+      return '@cf/meta/llama-3.3-70b-instruct-fp8-fast, @cf/openai/gpt-oss-120b'
+    default:
+      if (isVertexProviderType(opts.type) || isAiStudioProviderType(opts.type)) {
+        return 'gemini-2.5-flash, gemini-2.5-pro'
+      }
+      if ((opts.type || '').toLowerCase().startsWith('anthropic')) {
+        return 'claude-sonnet-4-6, claude-opus-4-6'
+      }
+      return 'gpt-4o-mini, deepseek-chat'
+  }
 }
 
 interface ProviderItem {
@@ -2137,14 +2474,25 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     setCopiedModalKey(false)
     setIsRevealingCreds(false)
     setNewModelInput('')
-    const inferredPreset = src ? inferProviderPreset(src.type, src.base_url) : 'vertex'
+    const inferredPreset = src ? inferProviderPreset(src.type, src.base_url, src.name) : 'vertex'
+    const normalizedType = src ? normalizeFormProviderType(src.type) : 'gcp_vertex_ai'
+    const resolvedBaseURL =
+      (src?.base_url || '').trim() ||
+      (isVertexProviderType(normalizedType)
+        ? ''
+        : resolveDefaultBaseURL({
+            type: normalizedType,
+            rawType: src?.type,
+            location: src?.location,
+            preset: inferredPreset,
+          }))
     setSelectedPreset(inferredPreset)
     setShowEndpointConfig(!inferredPreset || inferredPreset === 'custom')
     setFormName(nextUniqueProviderName(basePrefix))
     setFormLabel('')
-    setFormType(src ? normalizeFormProviderType(src.type) : 'gcp_vertex_ai')
+    setFormType(normalizedType)
     setFormAuthType(src ? inferProviderAuthType(src) : 'api_key')
-    setFormBaseURL(src?.base_url || '')
+    setFormBaseURL(resolvedBaseURL)
     setFormApiKey('')
     setFormCredentialsJSON('')
     setFormProjectID('')
@@ -2419,6 +2767,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   }
 
   const handleFetchModels = async () => {
+    if (hasUnfilledCloudflareAccountID(formBaseURL)) {
+      showToast(t('providers.toast_cf_account_id_required'), 'error')
+      return
+    }
     const isMaskedOrEmpty = !formApiKey || formApiKey.includes('•') || formApiKey.includes('*')
     if (modalMode === 'add' && isMaskedOrEmpty && !isVertexProviderType(formType)) {
       showToast(t('providers.toast_enter_key_before_fetch'), 'error')
@@ -2495,6 +2847,14 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       const initialKey = p.api_key || ''
       const normalizedType = normalizeFormProviderType(p.type)
       const inferredAuthType = inferProviderAuthType(p)
+      const rawTypeLower = (p.type || '').trim().toLowerCase()
+      const initialBaseURL =
+        (p.base_url || '').trim() ||
+        (rawTypeLower === 'openrouter'
+          ? 'https://openrouter.ai/api/v1'
+          : rawTypeLower === 'nvidia'
+            ? 'https://integrate.api.nvidia.com/v1'
+            : '')
       const activeListForEdit = rawConfig?.active_providers
       const isCurrentlyActive =
         activeListForEdit == null
@@ -2504,7 +2864,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       initialEditAuthRef.current = {
         type: normalizedType,
         authType: inferredAuthType,
-        baseUrl: (p.base_url || '').trim(),
+        baseUrl: initialBaseURL,
         apiKey: initialKey.trim(),
         credentialsJson: (p.credentials_json || '').trim(),
         projectId: (p.project_id || '').trim(),
@@ -2514,7 +2874,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       setFormLabel(p.label || '')
       setFormType(normalizedType)
       setFormAuthType(inferredAuthType)
-      setFormBaseURL(p.base_url || '')
+      setFormBaseURL(initialBaseURL)
       setFormApiKey(initialKey)
       setFormCredentialsJSON(p.credentials_json || '')
       setFormProjectID(p.project_id || '')
@@ -2805,6 +3165,9 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       } else if (lowerNameForIcon.includes('nvidia') || lowerBaseForIcon.includes('nvidia.com')) {
         icon = <NvidiaIcon className="w-5 h-5 shrink-0" />
         typeLabel = 'NVIDIA'
+      } else if (lowerNameForIcon.includes('cloudflare') || lowerBaseForIcon.includes('cloudflare.com')) {
+        icon = <CloudflareIcon className="w-5 h-5 shrink-0" />
+        typeLabel = 'Cloudflare AI'
       } else if (lowerNameForIcon.includes('deepseek') || lowerBaseForIcon.includes('deepseek.com')) {
         icon = <DeepSeekIcon className="w-5 h-5 shrink-0" />
         typeLabel = 'DeepSeek'
@@ -2845,17 +3208,13 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       const isAiStudio = isAiStudioProviderType(p.type)
       const effectiveAuth = isGcp ? inferProviderAuthType(p) : undefined
       const resolvedLocation = isGcp ? (p.location?.trim() || 'global') : ''
-      let resolvedApiUrl = p.base_url || ''
+      let resolvedApiUrl = (p.base_url || '').trim()
       if (isGcp && effectiveAuth === 'credentials_json') {
         resolvedApiUrl = vertexHostForLocation(resolvedLocation)
-      } else if (isAiStudio && !resolvedApiUrl) {
-        resolvedApiUrl = 'https://generativelanguage.googleapis.com'
-      } else if (isGcp && !resolvedApiUrl) {
+      } else if (isGcp && (!resolvedApiUrl || (isDefaultVertexGlobalBaseURL(resolvedApiUrl) && resolvedLocation !== 'global'))) {
         resolvedApiUrl = vertexHostForLocation(resolvedLocation)
-      } else if ((p.type === 'anthropic' || p.type === 'anthropic_messages' || p.type === 'anthropic_compatible') && !resolvedApiUrl) {
-        resolvedApiUrl = 'https://api.anthropic.com'
       } else if (!resolvedApiUrl) {
-        resolvedApiUrl = 'https://api.openai.com/v1'
+        resolvedApiUrl = resolveDefaultBaseURL({ type: p.type, rawType: p.type, location: resolvedLocation })
       }
 
       const isLocalEndpoint = !isGcp && !isAiStudioProviderType(p.type) && isLocalNoAuthEndpoint(resolvedApiUrl)
@@ -2873,7 +3232,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         baseUrl: resolvedApiUrl,
         type: p.type,
       }
-      const getApiKeyUrl = resolveFreeLLMProviderUrl(providerUrlInput, 'get_key')
+      const getApiKeyUrl = resolveProviderKeyGuideUrl(providerUrlInput)
       const providerGuideUrl = resolveFreeLLMProviderUrl(providerUrlInput, 'provider_guide')
 
       const resolvedAuthMethod = isGcp
@@ -3265,12 +3624,17 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         setFormAuthType('api_key')
         setFormCredentialsJSON('')
         setFormLocation('')
-        setFormBaseURL('https://aiplatform.googleapis.com')
+        setFormBaseURL('')
         break
       case 'nvidia':
         setFormName(nextUniqueProviderName('nvidia'))
         setFormType('openai_chat')
         setFormBaseURL('https://integrate.api.nvidia.com/v1')
+        break
+      case 'cloudflare':
+        setFormName(nextUniqueProviderName('cloudflare'))
+        setFormType('openai_chat')
+        setFormBaseURL(CLOUDFLARE_AI_URL_TEMPLATE)
         break
       case 'custom':
         setFormName('')
@@ -3292,6 +3656,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     }
     if (!formName.trim()) {
       showToast(t('providers.toast_name_required'), 'error')
+      return
+    }
+    if (hasUnfilledCloudflareAccountID(formBaseURL)) {
+      showToast(t('providers.toast_cf_account_id_required'), 'error')
       return
     }
 
@@ -5246,17 +5614,31 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                   selectedProvider.rawType ||
                   'OpenAI API'
                 const editingRaw = rawConfig?.providers?.find((pr) => pr.name === selectedProvider.id)
+                const inlineInferredPreset = inferProviderPreset(
+                  formType,
+                  formBaseURL.trim() || editingRaw?.base_url,
+                  editingRaw?.name
+                )
+                const inlineBaseURLPlaceholder = resolveDefaultBaseURL({
+                  type: formType,
+                  rawType: editingRaw?.type,
+                  location: formLocation,
+                  preset: inlineInferredPreset,
+                })
+                const inlineApiKeyPlaceholder = resolveApiKeyPlaceholder({
+                  type: formType,
+                  baseURL: formBaseURL.trim() || editingRaw?.base_url,
+                  preset: inlineInferredPreset,
+                })
                 const keyGuideUrl = isInlineEditing
-                  ? resolveFreeLLMProviderUrl(
-                      {
-                        cloudId: editingRaw?.cloud_id,
-                        source: editingRaw?.source,
-                        name: formName,
-                        baseUrl: formBaseURL,
-                        type: formType,
-                      },
-                      'get_key'
-                    )
+                  ? resolveProviderKeyGuideUrl({
+                      cloudId: editingRaw?.cloud_id,
+                      source: editingRaw?.source,
+                      name: formName,
+                      baseUrl: formBaseURL,
+                      type: formType,
+                      preset: inlineInferredPreset,
+                    })
                   : selectedProvider.getApiKeyUrl
 
                 if (!isInlineEditing) {
@@ -5376,14 +5758,14 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       }
                     }}
                     noValidate
-                    className={`rounded-xl border divide-y divide-slate-200/60 text-xs overflow-hidden transition-[background-color,border-color,box-shadow] duration-200 ease-out ${
+                    className={`rounded-xl border divide-y divide-slate-200/60 text-xs transition-[background-color,border-color,box-shadow] duration-200 ease-out ${
                       isInlineEditing
                         ? 'bg-panel border-violet-300/80 shadow-xs ring-2 ring-violet-500/10'
                         : 'bg-slate-50/45 border-slate-200/75'
                     }`}
                   >
                     <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
-                    <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-violet-50/45">
+                    <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-violet-50/45 rounded-t-[11px]">
                       <span className="text-xs font-semibold text-label-slate-800">
                         {t('providers.drawer_edit_config_title')}
                       </span>
@@ -5466,17 +5848,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                             options={protocolOptions}
                             onChange={(next) => {
                               setFormType(next)
-                              if (next === 'google_ai_studio' && (!formBaseURL || formBaseURL.includes('deepseek') || formBaseURL.includes('openai.com') || formBaseURL.includes('anthropic.com'))) {
-                                setFormBaseURL('https://generativelanguage.googleapis.com')
-                              } else if (next === 'gcp_vertex_ai') {
-                                setFormBaseURL('https://aiplatform.googleapis.com')
-                              } else if (next === 'anthropic' && formBaseURL.includes('opencode.ai/inference/go/openai/v1')) {
-                                setFormBaseURL('https://opencode.ai/inference/go/anthropic/v1')
-                              } else if ((next === 'openai_chat' || next === 'openai_responses' || next === 'openai_compatible') && formBaseURL.includes('opencode.ai/inference/go/anthropic/v1')) {
-                                setFormBaseURL('https://opencode.ai/inference/go/openai/v1')
-                              } else if (next === 'anthropic' && (!formBaseURL || formBaseURL.includes('deepseek') || formBaseURL.includes('openai.com') || formBaseURL.includes('googleapis.com'))) {
-                                setFormBaseURL('https://api.anthropic.com')
-                              }
+                              setFormBaseURL((prev) => resolveBaseURLOnProtocolChange(next, prev, formLocation))
                             }}
                           />
                         ) : (
@@ -5569,10 +5941,15 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                         </div>
 
                         <div className="flex items-center gap-3 px-3.5 min-h-[40px] py-1.5">
-                          <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500">
-                            {t('providers.lbl_project_id')}
-                            {isInlineEditing && formAuthType === 'credentials_json' && (
-                              <span className="text-label-rose-500 ml-0.5">*</span>
+                          <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500 inline-flex items-center gap-1">
+                            <span>
+                              {t('providers.lbl_project_id')}
+                              {isInlineEditing && formAuthType === 'credentials_json' && (
+                                <span className="text-label-rose-500 ml-0.5">*</span>
+                              )}
+                            </span>
+                            {isInlineEditing && (
+                              <VertexFieldHelpTip text={t('providers.project_id_how_to_find')} />
                             )}
                           </span>
                           <div className="flex-1 min-w-0">
@@ -5594,8 +5971,11 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                         </div>
 
                         <div className="flex items-center gap-3 px-3.5 min-h-[40px] py-1.5">
-                          <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500">
-                            {t('providers.lbl_location')}
+                          <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500 inline-flex items-center gap-1">
+                            <span>{t('providers.lbl_location')}</span>
+                            {isInlineEditing && (
+                              <VertexFieldHelpTip text={t('providers.location_how_to_choose')} />
+                            )}
                           </span>
                           <div className="flex-1 min-w-0">
                             {isInlineEditing ? (
@@ -5604,7 +5984,14 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                                 type="text"
                                 placeholder={t('providers.location_placeholder')}
                                 value={formLocation}
-                                onChange={(e) => setFormLocation(e.target.value)}
+                                onChange={(e) => {
+                                  const nextLoc = e.target.value
+                                  setFormLocation(nextLoc)
+                                  const trimmedLoc = nextLoc.trim().toLowerCase()
+                                  if (isOfficialVertexHostURL(formBaseURL) && (!trimmedLoc || isValidVertexLocation(trimmedLoc))) {
+                                    setFormBaseURL(vertexHostForLocation(trimmedLoc))
+                                  }
+                                }}
                                 className="w-full h-7 px-2.5 rounded-lg border border-slate-200/90 bg-slate-50/50 focus:bg-panel font-mono text-[11.5px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors animate-in fade-in duration-150"
                               />
                             ) : (
@@ -5617,6 +6004,32 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       </>
                     )}
 
+                    {/* Cloudflare Workers AI Account ID Row (inline edit) */}
+                    {isInlineEditing && !activeIsVertex && isCloudflareWorkersAIURL(formBaseURL) && (
+                      <div className="flex items-center gap-3 px-3.5 min-h-[40px] py-1.5">
+                        <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500 inline-flex items-center gap-1">
+                          <span>
+                            {t('providers.cf_account_id_label')}
+                            <span className="text-label-rose-500 ml-0.5">*</span>
+                          </span>
+                          <VertexFieldHelpTip
+                            text={t('providers.cf_account_id_how_to_find')}
+                            url={CLOUDFLARE_AI_GUIDE_URL}
+                          />
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <input
+                            id="inline-provider-cf-account-id"
+                            type="text"
+                            placeholder={t('providers.cf_account_id_placeholder')}
+                            value={extractCloudflareAccountID(formBaseURL)}
+                            onChange={(e) => setFormBaseURL(cloudflareWorkersAIBaseURL(e.target.value))}
+                            className="w-full h-7 px-2.5 rounded-lg border border-slate-200/90 bg-slate-50/50 focus:bg-panel font-mono text-[11.5px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors animate-in fade-in duration-150"
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     {/* Row 3: API Endpoint (read-only derived host for Vertex Service Account) */}
                     <div className="flex items-center gap-3 px-3.5 min-h-[40px] py-1.5">
                       <span className="w-24 sm:w-28 shrink-0 text-[11.5px] font-medium text-label-slate-500">
@@ -5626,7 +6039,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                         {isInlineEditing && !activeIsVertexCreds ? (
                           <input
                             type="text"
-                            placeholder="https://api.deepseek.com/v1"
+                            placeholder={inlineBaseURLPlaceholder}
                             value={formBaseURL}
                             onChange={(e) => setFormBaseURL(e.target.value)}
                             className="w-full h-7 px-2.5 rounded-lg border border-slate-200/90 bg-slate-50/50 focus:bg-panel font-mono text-[11.5px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors animate-in fade-in duration-150"
@@ -5655,7 +6068,11 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                           isInlineEditing && activeIsVertexCreds ? 'pt-1' : ''
                         }`}
                       >
-                        {activeIsVertexCreds ? t('providers.credentials_json_label') : t('providers.lbl_auth_method')}
+                        {activeIsVertexCreds
+                          ? t('providers.credentials_json_label')
+                          : isInlineEditing
+                            ? t('providers.auth_type_api_key')
+                            : t('providers.lbl_auth_method')}
                       </span>
                       <div className="flex-1 min-w-0">
                         {isInlineEditing ? (
@@ -5761,7 +6178,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                                   ref={inlineApiKeyInputRef}
                                   type={showKey ? 'text' : 'password'}
                                   data-tour="form-auth"
-                                  placeholder={formBaseURL.toLowerCase().includes('opencode.ai') ? 'oc_sk_...' : 'sk-...'}
+                                  placeholder={inlineApiKeyPlaceholder}
                                   value={formApiKey}
                                   onChange={(e) => setFormApiKey(e.target.value)}
                                   className="w-full h-7 pl-2.5 pr-14 rounded-lg border border-slate-200/90 bg-slate-50/50 focus:bg-panel font-mono text-[11.5px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors"
@@ -5913,7 +6330,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
                     {/* Slim Delete Row when Edit mode is active and no Provider Guide row exists */}
                     {isInlineEditing && !selectedProvider.providerGuideUrl && (
-                      <div className="flex items-center justify-end px-3.5 py-1.5 bg-slate-50/60 animate-in fade-in duration-150">
+                      <div className={`flex items-center justify-end px-3.5 py-1.5 bg-slate-50/60 animate-in fade-in duration-150 ${saveAuthFailure ? '' : 'rounded-b-[11px]'}`}>
                         <button
                           type="button"
                           onClick={() => handleDeleteProvider(selectedProvider.id)}
@@ -5930,7 +6347,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                     {isInlineEditing && saveAuthFailure && (
                       <div
                         role="alert"
-                        className={`px-3.5 py-2.5 flex items-start justify-between gap-2.5 text-xs ${
+                        className={`px-3.5 py-2.5 rounded-b-[11px] flex items-start justify-between gap-2.5 text-xs ${
                           saveAuthFailure.kind === 'auth'
                             ? 'bg-rose-50/95 text-label-rose-800'
                             : 'bg-amber-50/95 text-label-amber-900'
@@ -6204,6 +6621,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           { id: 'aistudio', label: 'AI Studio', icon: <AiStudioIcon className="w-3.5 h-3.5 shrink-0" /> },
           { id: 'vertex', label: 'Vertex AI', icon: <GcpIcon className="w-3.5 h-3.5 shrink-0" /> },
           { id: 'nvidia', label: 'NVIDIA NIM', icon: <NvidiaIcon className="w-3.5 h-3.5 shrink-0" /> },
+          { id: 'cloudflare', label: 'Cloudflare AI', icon: <CloudflareIcon className="w-3.5 h-3.5 shrink-0" /> },
         ]
         const customPresetEntry = {
           id: 'custom' as ProviderPresetId,
@@ -6212,6 +6630,25 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         }
         const activePresetItem = presetEntries.find((item) => item.id === selectedPreset) || null
         const isPresetSummaryCompact = !showEndpointConfig && Boolean(activePresetItem)
+        const addBaseURLPlaceholder = resolveDefaultBaseURL({
+          type: formType,
+          location: formLocation,
+          preset: selectedPreset,
+        })
+        const addEffectiveSummaryBaseURL =
+          isVertexProviderType(formType) && formAuthType === 'credentials_json'
+            ? vertexHostForLocation(formLocation)
+            : formBaseURL.trim() || addBaseURLPlaceholder
+        const addApiKeyPlaceholder = resolveApiKeyPlaceholder({
+          type: formType,
+          baseURL: formBaseURL,
+          preset: selectedPreset,
+        })
+        const addModelsPlaceholder = resolveModelsPlaceholder({
+          type: formType,
+          baseURL: formBaseURL,
+          preset: selectedPreset,
+        })
         const shortProtocolBadge =
           formType === 'openai_chat'
             ? 'OpenAI Chat'
@@ -6370,16 +6807,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                         </div>
                         <div
                           data-tour="form-base-url"
-                          title={
-                            isVertexProviderType(formType) && formAuthType === 'credentials_json'
-                              ? vertexHostForLocation(formLocation)
-                              : formBaseURL
-                          }
+                          title={addEffectiveSummaryBaseURL}
                           className="text-[10.5px] font-mono text-label-slate-400 truncate mt-0.5"
                         >
-                          {isVertexProviderType(formType) && formAuthType === 'credentials_json'
-                            ? vertexHostForLocation(formLocation)
-                            : formBaseURL}
+                          {addEffectiveSummaryBaseURL}
                         </div>
                       </div>
                     </div>
@@ -6456,17 +6887,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       ]}
                       onChange={(next) => {
                         setFormType(next)
-                        if (next === 'google_ai_studio' && (!formBaseURL || formBaseURL.includes('deepseek') || formBaseURL.includes('openai.com') || formBaseURL.includes('anthropic.com'))) {
-                          setFormBaseURL('https://generativelanguage.googleapis.com')
-                        } else if (next === 'gcp_vertex_ai') {
-                          setFormBaseURL('https://aiplatform.googleapis.com')
-                        } else if (next === 'anthropic' && formBaseURL.includes('opencode.ai/inference/go/openai/v1')) {
-                          setFormBaseURL('https://opencode.ai/inference/go/anthropic/v1')
-                        } else if ((next === 'openai_chat' || next === 'openai_responses' || next === 'openai_compatible') && formBaseURL.includes('opencode.ai/inference/go/anthropic/v1')) {
-                          setFormBaseURL('https://opencode.ai/inference/go/openai/v1')
-                        } else if (next === 'anthropic' && (!formBaseURL || formBaseURL.includes('deepseek') || formBaseURL.includes('openai.com') || formBaseURL.includes('googleapis.com'))) {
-                          setFormBaseURL('https://api.anthropic.com')
-                        }
+                        setFormBaseURL((prev) => resolveBaseURLOnProtocolChange(next, prev, formLocation))
                       }}
                     />
                   </div>
@@ -6536,10 +6957,13 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label htmlFor="provider-project-id" className="block font-semibold text-label-slate-700 mb-1">
-                        {t('providers.project_id_label')}
-                        {formAuthType === 'credentials_json' && <span className="text-label-rose-500 ml-0.5">*</span>}
-                      </label>
+                      <div className="flex items-center gap-1 mb-1">
+                        <label htmlFor="provider-project-id" className="font-semibold text-label-slate-700">
+                          {t('providers.project_id_label')}
+                          {formAuthType === 'credentials_json' && <span className="text-label-rose-500 ml-0.5">*</span>}
+                        </label>
+                        <VertexFieldHelpTip text={t('providers.project_id_how_to_find')} />
+                      </div>
                       <input
                         id="provider-project-id"
                         type="text"
@@ -6557,15 +6981,25 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                     </div>
 
                     <div>
-                      <label htmlFor="provider-location" className="block font-semibold text-label-slate-700 mb-1">
-                        {t('providers.location_label')}
-                      </label>
+                      <div className="flex items-center gap-1 mb-1">
+                        <label htmlFor="provider-location" className="font-semibold text-label-slate-700">
+                          {t('providers.location_label')}
+                        </label>
+                        <VertexFieldHelpTip text={t('providers.location_how_to_choose')} align="right" />
+                      </div>
                       <input
                         id="provider-location"
                         type="text"
                         placeholder={t('providers.location_placeholder')}
                         value={formLocation}
-                        onChange={(e) => setFormLocation(e.target.value)}
+                        onChange={(e) => {
+                          const nextLoc = e.target.value
+                          setFormLocation(nextLoc)
+                          const trimmedLoc = nextLoc.trim().toLowerCase()
+                          if (isOfficialVertexHostURL(formBaseURL) && (!trimmedLoc || isValidVertexLocation(trimmedLoc))) {
+                            setFormBaseURL(vertexHostForLocation(trimmedLoc))
+                          }
+                        }}
                         aria-describedby="provider-location-help"
                         className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-label-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 font-mono text-xs transition-all"
                       />
@@ -6681,12 +7115,43 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       {t('providers.credentials_json_saved_hint')}
                     </p>
                   )}
-                  <p className="text-[10px] text-label-slate-400">
-                    {t('providers.credentials_json_base_url_hint')}
-                  </p>
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-label-slate-400">
+                    <span>{t('providers.credentials_json_base_url_hint')}</span>
+                    <button
+                      type="button"
+                      onClick={() => void api.openExternal(VERTEX_AI_GUIDE_URL)}
+                      className="inline-flex items-center gap-0.5 text-[11px] font-medium text-label-violet-600 hover:text-label-violet-800 hover:underline shrink-0 cursor-pointer"
+                    >
+                      <span>{t('providers.btn_get_api_key_short')}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <>
+                  {(selectedPreset === 'cloudflare' || isCloudflareWorkersAIURL(formBaseURL)) && !isVertexProviderType(formType) && (
+                    <div>
+                      <div className="flex items-center gap-1 mb-1">
+                        <label htmlFor="provider-cf-account-id" className="font-semibold text-label-slate-700">
+                          {t('providers.cf_account_id_label')}{' '}
+                          <span className="text-label-rose-500">*</span>
+                        </label>
+                        <VertexFieldHelpTip
+                          text={t('providers.cf_account_id_how_to_find')}
+                          url={CLOUDFLARE_AI_GUIDE_URL}
+                        />
+                      </div>
+                      <input
+                        id="provider-cf-account-id"
+                        type="text"
+                        placeholder={t('providers.cf_account_id_placeholder')}
+                        value={extractCloudflareAccountID(formBaseURL)}
+                        onChange={(e) => setFormBaseURL(cloudflareWorkersAIBaseURL(e.target.value))}
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-label-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 font-mono text-xs transition-all"
+                      />
+                    </div>
+                  )}
+
                   {!isPresetSummaryCompact && (
                     <div>
                       <label className="block font-semibold text-label-slate-700 mb-1 flex items-center justify-between">
@@ -6696,7 +7161,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       <input
                         type="text"
                         data-tour="form-base-url"
-                        placeholder="https://api.deepseek.com/v1"
+                        placeholder={addBaseURLPlaceholder}
                         value={formBaseURL}
                         onChange={(e) => setFormBaseURL(e.target.value)}
                         className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-label-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 font-mono text-xs transition-all"
@@ -6705,12 +7170,12 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                   )}
 
                   <div>
-                    <label className="block font-semibold text-label-slate-700 mb-1 flex items-center justify-between">
+                    <div className="mb-1 flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 flex-wrap">
-                        <span>
+                        <label htmlFor="provider-api-key" className="font-semibold text-label-slate-700">
                           {t('providers.modal_api_key_label')}{' '}
                           <span className="text-label-rose-500">*</span>
-                        </span>
+                        </label>
                         {isCurrentAuthVerified && (
                           <span
                             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium ${
@@ -6733,19 +7198,17 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                         )}
                       </span>
                       {(() => {
-                        const modalKeyUrl = resolveFreeLLMProviderUrl(
-                          {
-                            name: formName,
-                            baseUrl: formBaseURL,
-                            type: formType,
-                          },
-                          'get_key'
-                        )
+                        const modalKeyUrl = resolveProviderKeyGuideUrl({
+                          name: formName,
+                          baseUrl: formBaseURL,
+                          type: formType,
+                          preset: selectedPreset,
+                        })
                         return modalKeyUrl ? (
                           <button
                             type="button"
                             onClick={() => void api.openExternal(modalKeyUrl)}
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-label-violet-600 hover:text-label-violet-800 cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-label-violet-600 hover:text-label-violet-800 cursor-pointer shrink-0"
                           >
                             <span>{t('providers.btn_get_api_key')}</span>
                             <ExternalLink className="w-3 h-3" />
@@ -6754,13 +7217,14 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                           <KeyRound className="w-3.5 h-3.5 text-label-slate-400" />
                         )
                       })()}
-                    </label>
+                    </div>
                     <div className="relative">
                       <input
+                        id="provider-api-key"
                         type={showKey ? 'text' : 'password'}
                         data-tour="form-auth"
                         data-initial-focus=""
-                        placeholder={formBaseURL.toLowerCase().includes('opencode.ai') ? 'oc_sk_...' : 'sk-...'}
+                        placeholder={addApiKeyPlaceholder}
                         value={formApiKey}
                         onChange={(e) => setFormApiKey(e.target.value)}
                         className="w-full px-3 py-1.5 pr-16 rounded-xl border border-slate-200 text-label-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 font-mono text-xs transition-all"
@@ -6828,7 +7292,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       <input
                         type="text"
                         data-tour="form-models"
-                        placeholder="deepseek-chat, deepseek-reasoner"
+                        placeholder={addModelsPlaceholder}
                         value={formModels}
                         onChange={(e) => {
                           setFormModels(e.target.value)

@@ -35,6 +35,8 @@ Agent 的界面和用法不变；OpenLapwing 会安全地改写它们的连接�
 
 **零成本起步：** 申请一个免费的 Google AI Studio Key；或添加一个 OpenAI 兼容服务商，指向 OpenRouter 的免费模型（ID 以 `:free` 结尾）或 NVIDIA 的免费模型 API。Google AI Pro / Ultra 订阅用户还可领取每月开发者额度，同时用于 Vertex AI 和 AI Studio 两个渠道——领取方法见 README 的[服务商一节](../README_ZH.md#supported-providers)。
 
+**Google Cloud Vertex AI 提示：** **Project ID** 可在 Google Cloud Console 顶部项目下拉框的 ID 列查看（或运行 `gcloud config get-value project`）；API 密钥快速模式（Express Mode）下可留空，导入 Service Account / ADC JSON 时会自动提取。**Location** 留空默认使用 `global`（新版 Gemini 优先托管于此），仅模型或合规要求时才改填 `us`、`eu` 或具体区域（如 `us-central1`）。完整步骤见 [GCP / Vertex AI 接入指南](https://openlapwing.org/guides/claude-code-vertex-ai/)。
+
 API Key 只存储在本机 SQLite 数据库（`~/.lapwing/gateway.db`，文件权限 `0600`），绝不明文写入配置文件。
 
 ## 第 2 步 — 测试服务商并加载模型
