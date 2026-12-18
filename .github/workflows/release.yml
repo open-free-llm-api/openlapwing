@@ -98,11 +98,14 @@ jobs:
           shasum -a 256 openlapwing-* > checksums.sha256
 
       - name: Sign Checksums (Ed25519, optional)
-        if: ${{ secrets.LAPWING_UPDATE_SIGNING_KEY != '' }}
         env:
           LAPWING_UPDATE_SIGNING_KEY: ${{ secrets.LAPWING_UPDATE_SIGNING_KEY }}
           VERSION: ${{ steps.get_version.outputs.version }}
         run: |
+          if [ -z "${LAPWING_UPDATE_SIGNING_KEY}" ]; then
+            echo "Skipping checksum signing (LAPWING_UPDATE_SIGNING_KEY not configured)."
+            exit 0
+          fi
           go run ./scripts/sign_checksums.go sign \
             --version "${VERSION}" \
             --in dist/release/checksums.sha256 \
