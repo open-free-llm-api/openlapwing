@@ -205,6 +205,14 @@ export interface ModelHealth {
   updated_at?: number
 }
 
+export interface QuotaSpec {
+  quota_type?: string
+  scope?: string
+  pool_key?: string
+  rpm?: number
+  rpd?: number
+}
+
 export interface ProviderConfig {
   name: string
   label?: string
@@ -219,6 +227,9 @@ export interface ProviderConfig {
   credentials_json?: string
   models: string[]
   model_status?: Record<string, ModelHealth>
+  models_fetched_at?: number
+  quota_spec?: QuotaSpec
+  model_quotas?: Record<string, QuotaSpec>
 }
 
 export interface SyncedRunningAgent {
@@ -636,7 +647,10 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
           // keep original rawText
         }
       }
-      const error = new Error(errMsg || i18n.t('common.err_request_failed', { status: res.status })) as CloudImportError
+      const error = new Error(errMsg || i18n.t('common.err_request_failed', { status: res.status })) as CloudImportError & {
+        status?: number
+      }
+      error.status = res.status
       if (errCode) {
         error.code = errCode
       }
@@ -806,7 +820,17 @@ export const api = {
       body: JSON.stringify(settings),
     }),
   testProvider: (provider: string) =>
-    request<{ provider?: string; model?: string; status: string; latency_ms: number; error?: string; updated_at?: number; provider_disabled?: boolean }>('/api/providers/test', {
+    request<{
+      provider?: string
+      model?: string
+      status: string
+      latency_ms: number
+      error?: string
+      updated_at?: number
+      provider_disabled?: boolean
+      models_refreshed?: boolean
+      added_models_count?: number
+    }>('/api/providers/test', {
       method: 'POST',
       body: JSON.stringify({ provider }),
     }),
@@ -845,13 +869,13 @@ export const api = {
     },
     options?: { signal?: AbortSignal }
   ) =>
-    request<{ model: string; status: 'healthy' | 'error' | 'skipped'; latency_ms: number; error?: string; updated_at?: number; provider_disabled?: boolean }>('/api/models/test', {
+    request<{ model: string; status: 'healthy' | 'error' | 'skipped'; latency_ms: number; error?: string; retry_after_ms?: number; updated_at?: number; provider_disabled?: boolean }>('/api/models/test', {
       method: 'POST',
       body: JSON.stringify(params),
       signal: options?.signal,
     }),
   fetchProviderModels: (params: { name?: string; type: string; base_url?: string; api_key?: string }) =>
-    request<{ models: string[]; count: number }>('/api/providers/fetch-models', {
+    request<{ models: string[]; count: number; fetched_at?: number }>('/api/providers/fetch-models', {
       method: 'POST',
       body: JSON.stringify(params),
     }),
@@ -859,6 +883,7 @@ export const api = {
     provider: string
     models?: string[]
     model_status: Record<string, ModelHealth>
+    models_fetched_at?: number
   }) =>
     request<{ success: boolean; message: string; provider_disabled?: boolean }>('/api/providers/models/status', {
       method: 'POST',

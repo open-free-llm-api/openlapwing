@@ -30,6 +30,7 @@ type providerSettingsPayload struct {
 	CredentialsJSON string                 `json:"credentials_json,omitempty"`
 	Models          []string               `json:"models"`
 	ModelStatus     map[string]ModelHealth `json:"model_status,omitempty"`
+	ModelsFetchedAt int64                  `json:"models_fetched_at,omitempty"`
 	QuotaSpec       *QuotaSpec             `json:"quota_spec,omitempty"`
 	ModelQuotas     map[string]QuotaSpec   `json:"model_quotas,omitempty"`
 }
@@ -197,6 +198,7 @@ func SaveSecretsAndProvidersToDB(db *sql.DB, dbPath string, cfg *Config, createB
 			CredentialsJSON: p.CredentialsJSON,
 			Models:          p.Models,
 			ModelStatus:     p.ModelStatus,
+			ModelsFetchedAt: p.ModelsFetchedAt,
 			QuotaSpec:       p.QuotaSpec,
 			ModelQuotas:     p.ModelQuotas,
 		}
@@ -285,6 +287,7 @@ func LoadSecretsAndProvidersFromDB(db *sql.DB, cfg *Config) error {
 			CredentialsJSON: payload.CredentialsJSON,
 			Models:          payload.Models,
 			ModelStatus:     payload.ModelStatus,
+			ModelsFetchedAt: payload.ModelsFetchedAt,
 			QuotaSpec:       payload.QuotaSpec,
 			ModelQuotas:     payload.ModelQuotas,
 		}

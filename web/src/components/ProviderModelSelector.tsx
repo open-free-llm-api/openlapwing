@@ -21,7 +21,7 @@ import { Checkbox } from './Checkbox'
 import { copyToClipboard } from '../utils/clipboard'
 
 export interface ModelCategoryInfo {
-  type: 'chat' | 'tts' | 'transcribe' | 'image' | 'music' | 'robotics' | 'computer_use' | 'omni' | 'other'
+  type: 'chat' | 'tts' | 'transcribe' | 'image' | 'video' | 'music' | 'robotics' | 'computer_use' | 'omni' | 'other'
   label: string
   badge: string
   isChat: boolean
@@ -31,7 +31,7 @@ export interface ModelCategoryInfo {
 
 export function getModelCategoryInfo(name: string): ModelCategoryInfo {
   const nl = name.toLowerCase()
-  if (nl.includes('transcribe')) {
+  if (nl.includes('transcribe') || nl.includes('whisper') || nl.includes('voxtral')) {
     return {
       type: 'transcribe',
       label: i18n.t('providers.cat_transcribe_label'),
@@ -81,6 +81,16 @@ export function getModelCategoryInfo(name: string): ModelCategoryInfo {
       badgeStyle: 'bg-amber-50 text-label-amber-700 border-amber-200/80',
     }
   }
+  if (nl.includes('-video') || nl.includes('video-') || nl.includes('/video')) {
+    return {
+      type: 'video',
+      label: i18n.t('providers.cat_video_label'),
+      badge: i18n.t('providers.cat_video_badge'),
+      isChat: false,
+      desc: i18n.t('providers.cat_video_desc'),
+      badgeStyle: 'bg-rose-50 text-label-rose-700 border-rose-200/80',
+    }
+  }
   if (nl.includes('image') || nl.includes('banana') || nl.includes('imagen')) {
     return {
       type: 'image',
@@ -111,13 +121,14 @@ export function getModelCategoryInfo(name: string): ModelCategoryInfo {
       badgeStyle: 'bg-indigo-50 text-label-indigo-700 border-indigo-200/80',
     }
   }
-  if (nl.includes('embedding')) {
+  if (nl.includes('embedding') || nl.includes('nv-embed') || nl.includes('nvclip') || nl.includes('rerank')) {
+    const isRerank = nl.includes('rerank')
     return {
       type: 'other',
-      label: i18n.t('providers.cat_embedding_label'),
-      badge: 'Embedding',
+      label: isRerank ? 'Rerank' : i18n.t('providers.cat_embedding_label'),
+      badge: isRerank ? 'Rerank' : 'Embedding',
       isChat: false,
-      desc: i18n.t('providers.cat_embedding_desc'),
+      desc: isRerank ? i18n.t('providers.cat_rerank_desc') : i18n.t('providers.cat_embedding_desc'),
       badgeStyle: 'bg-slate-100 text-label-slate-700 border-slate-200/80',
     }
   }
@@ -199,6 +210,8 @@ export interface ModelBatchProgress {
   completed: number
   available: number
   unavailable: number
+  rateLimitedSlowdown?: boolean
+  coolingDownSec?: number
 }
 
 export type ModelBatchToggleMode =
@@ -228,15 +241,15 @@ export interface ProviderModelSelectorProps {
   fetchLabel: string
   fetchTitle?: string
   fetchTourId?: string
-  compactFetchInHeader?: boolean
 
-  onBatchProbe: (targetModelNames: string[]) => void
+  onBatchProbe: (targetModelNames: string[], opts?: { isFilteredSubset?: boolean }) => void
   onStopBatchProbe?: () => void
   batchProbing: boolean
   batchProbeDisabled?: boolean
   batchProbeEmphasized?: boolean
   batchProbeLabel?: string
   batchProbeTourId?: string
+  canAutoFetchWhenEmpty?: boolean
   batchProgress: ModelBatchProgress | null
   onTestSingle: (modelName: string) => void
 
@@ -276,7 +289,6 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   fetchLabel,
   fetchTitle,
   fetchTourId,
-  compactFetchInHeader = false,
   onBatchProbe,
   onStopBatchProbe,
   batchProbing,
@@ -284,6 +296,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   batchProbeEmphasized = true,
   batchProbeLabel,
   batchProbeTourId,
+  canAutoFetchWhenEmpty = false,
   batchProgress,
   onTestSingle,
   onSave,
@@ -352,9 +365,15 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
     const selected = items.filter((item) => item.enabled)
     const unselected = items.filter((item) => !item.enabled)
 
-    const probedHealthyCount = items.filter((item) => item.status === 'success').length
-    const probedErrorCount = items.filter((item) => item.status === 'error').length
-    const enabledFailedCount = items.filter((item) => item.status === 'error' && item.enabled).length
+    const probedHealthyCount = items.filter(
+      (item) => getModelCategoryInfo(item.name).isChat && item.status === 'success'
+    ).length
+    const probedErrorCount = items.filter(
+      (item) => getModelCategoryInfo(item.name).isChat && item.status === 'error'
+    ).length
+    const enabledFailedCount = items.filter(
+      (item) => getModelCategoryInfo(item.name).isChat && item.status === 'error' && item.enabled
+    ).length
 
     const effectiveFilter: 'all' | 'selected' | 'unselected' | 'free' | 'paid' | 'special' =
       (viewFilter === 'free' || viewFilter === 'paid') && !hasBothTiers
@@ -378,6 +397,8 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
 
     if (healthSort !== 'default') {
       const rank = (item: ModelSelectorItem) => {
+        const isChat = getModelCategoryInfo(item.name).isChat
+        if (!isChat) return 1
         if (healthSort === 'avail_first') {
           return item.status === 'success' ? 0 : item.status === 'error' ? 2 : 1
         }
@@ -526,19 +547,6 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
           <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-label-slate-600 font-mono text-[10px] font-semibold">
             {derived.selected.length < items.length ? `${derived.selected.length}/${items.length}` : items.length}
           </span>
-          {compactFetchInHeader && !textMode && items.length > 0 && (
-            <button
-              type="button"
-              data-tour={fetchTourId}
-              onClick={onFetch}
-              disabled={fetching || fetchDisabled}
-              aria-label={fetchLabel}
-              title={fetchTitle || fetchLabel}
-              className="p-1 rounded-lg text-label-slate-400 hover:text-label-violet-600 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${fetching ? 'animate-spin text-label-violet-600' : ''}`} />
-            </button>
-          )}
           {hasProbedSummary && (
             <div className="inline-flex items-center gap-2 pl-1 text-[11px] font-mono">
               {derived.probedHealthyCount > 0 && (
@@ -585,8 +593,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
         textModeContent
       ) : (
         <>
-          {/* Row 1: Search + Primary Actions (hidden in compact empty state so empty CTA stays the sole focus) */}
-          {(!compactFetchInHeader || items.length > 0) && (
+          {/* Row 1: Search + Primary Actions (unified across add, edit, and drawer views) */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[130px] max-w-[220px]">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-label-slate-400 pointer-events-none" />
@@ -616,25 +623,33 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-              {!compactFetchInHeader && (
-                <button
-                  type="button"
-                  data-tour={fetchTourId}
-                  onClick={onFetch}
-                  disabled={fetching || fetchDisabled}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-panel text-label-slate-700 hover:bg-slate-50 text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
-                  title={fetchTitle}
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${fetching ? 'animate-spin text-label-violet-600' : 'text-label-slate-500'}`} />
-                  <span>{fetching ? t('providers.modal_fetching') : fetchLabel}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                data-tour={fetchTourId}
+                onClick={onFetch}
+                disabled={fetching || fetchDisabled}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-panel text-label-slate-700 hover:bg-slate-50 text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
+                title={fetchTitle}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${fetching ? 'animate-spin text-label-violet-600' : 'text-label-slate-500'}`} />
+                <span>{fetching ? t('providers.modal_fetching') : fetchLabel}</span>
+              </button>
 
               <button
                 type="button"
                 data-tour={batchProbeTourId}
-                onClick={() => onBatchProbe(derived.batchTargets.map((item) => item.name))}
-                disabled={batchProbing || batchProbeDisabled || derived.batchTargetChatCount === 0}
+                onClick={() =>
+                  onBatchProbe(
+                    items.length === 0 ? [] : derived.batchTargets.map((item) => item.name),
+                    { isFilteredSubset: searchKeyword.trim() !== '' || derived.effectiveFilter !== 'all' }
+                  )
+                }
+                disabled={
+                  batchProbing ||
+                  fetching ||
+                  batchProbeDisabled ||
+                  (items.length === 0 ? !canAutoFetchWhenEmpty : derived.batchTargetChatCount === 0)
+                }
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50 ${
                   batchProbeEmphasized
                     ? 'bg-violet-50 hover:bg-violet-100 text-label-violet-700 border border-violet-200/80'
@@ -706,7 +721,6 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
               )}
             </div>
           </div>
-          )}
 
           {/* Row 2: Single Mutually-Exclusive View Filter (Neutral) + Minimal Quick Select */}
           {items.length > 0 && (
@@ -841,38 +855,54 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
 
           {/* Live Progress Strip (only visible while batch probing is active) */}
           {batchProbing && batchProgress && (
-            <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-50/90 border border-slate-200/80 text-[11px] font-mono animate-in fade-in duration-150">
-              <div className="flex-1 h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-violet-500 via-indigo-500 to-emerald-500 transition-all duration-200 rounded-full"
-                  style={{
-                    width: `${
-                      batchProgress.total > 0
-                        ? Math.min(100, Math.round((batchProgress.completed / batchProgress.total) * 100))
-                        : 0
-                    }%`,
-                  }}
-                />
+            <div className="space-y-1 animate-in fade-in duration-150">
+              <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-50/90 border border-slate-200/80 text-[11px] font-mono">
+                <div className="flex-1 h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-200 rounded-full ${
+                      batchProgress.rateLimitedSlowdown
+                        ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-violet-500'
+                        : 'bg-gradient-to-r from-violet-500 via-indigo-500 to-emerald-500'
+                    }`}
+                    style={{
+                      width: `${
+                        batchProgress.total > 0
+                          ? Math.min(100, Math.round((batchProgress.completed / batchProgress.total) * 100))
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+                <span className="font-bold text-label-violet-700 shrink-0">
+                  {batchProgress.total > 0
+                    ? `${Math.round((batchProgress.completed / batchProgress.total) * 100)}%`
+                    : '0%'}
+                </span>
+                <span className="text-label-slate-500 shrink-0">
+                  {batchProgress.completed}/{batchProgress.total}
+                </span>
+                <span className="text-label-emerald-600 font-semibold shrink-0">✓{batchProgress.available}</span>
+                <span className="text-label-rose-600 font-semibold shrink-0">✗{batchProgress.unavailable}</span>
+                {onStopBatchProbe && (
+                  <button
+                    type="button"
+                    onClick={onStopBatchProbe}
+                    className="ml-1 px-2 py-0.5 rounded-md border border-slate-200 bg-panel hover:bg-rose-50 hover:text-label-rose-600 hover:border-rose-200 text-[10.5px] font-sans font-medium text-label-slate-600 transition-colors cursor-pointer shrink-0"
+                  >
+                    {t('providers.btn_stop_probe')}
+                  </button>
+                )}
               </div>
-              <span className="font-bold text-label-violet-700 shrink-0">
-                {batchProgress.total > 0
-                  ? `${Math.round((batchProgress.completed / batchProgress.total) * 100)}%`
-                  : '0%'}
-              </span>
-              <span className="text-label-slate-500 shrink-0">
-                {batchProgress.completed}/{batchProgress.total}
-              </span>
-              <span className="text-label-emerald-600 font-semibold shrink-0">✓{batchProgress.available}</span>
-              <span className="text-label-rose-600 font-semibold shrink-0">✗{batchProgress.unavailable}</span>
-              {onStopBatchProbe && (
-                <button
-                  type="button"
-                  onClick={onStopBatchProbe}
-                  className="ml-1 px-2 py-0.5 rounded-md border border-slate-200 bg-panel hover:bg-rose-50 hover:text-label-rose-600 hover:border-rose-200 text-[10.5px] font-sans font-medium text-label-slate-600 transition-colors cursor-pointer shrink-0"
-                >
-                  {t('providers.btn_stop_probe')}
-                </button>
-              )}
+              {(batchProgress.coolingDownSec ?? 0) > 0 ? (
+                <p className="px-2.5 text-[11px] text-label-amber-700 leading-snug flex items-center gap-1.5 animate-pulse">
+                  <span>⏳</span>
+                  <span>{t('providers.batch_ratelimit_cooling_down', { sec: batchProgress.coolingDownSec })}</span>
+                </p>
+              ) : batchProgress.rateLimitedSlowdown ? (
+                <p className="px-2.5 text-[11px] text-label-amber-700 leading-snug">
+                  {t('providers.batch_ratelimit_slowdown_hint')}
+                </p>
+              ) : null}
             </div>
           )}
 
@@ -882,23 +912,6 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
               {items.length === 0 ? (
                 <>
                   <p>{emptyHint || t('providers.modal_models_empty')}</p>
-                  {!fetchDisabled && (
-                    <div>
-                      <button
-                        type="button"
-                        disabled={fetching || batchProbing}
-                        onClick={onFetch}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-50"
-                      >
-                        {fetching ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <RefreshCw className="w-3.5 h-3.5" />
-                        )}
-                        <span>{fetching ? t('providers.modal_fetching') : fetchLabel}</span>
-                      </button>
-                    </div>
-                  )}
                   <div className="inline-flex items-center gap-1.5">
                     <input
                       type="text"
@@ -963,7 +976,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                         />
                       </th>
                       <th className="py-2 pr-3 text-left font-medium">{t('providers.col_model_id')}</th>
-                      <th className="w-44 sm:w-52 px-2 py-2 text-left font-medium whitespace-nowrap">
+                      <th className="w-36 sm:w-40 px-2 py-2 text-left font-medium whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() =>
@@ -991,7 +1004,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                           <ArrowUpDown className="w-3 h-3 opacity-70" />
                         </button>
                       </th>
-                      <th className="w-20 px-3 py-2 text-right font-medium whitespace-nowrap">
+                      <th className="w-16 px-3 py-2 text-right font-medium whitespace-nowrap">
                         {t('providers.col_model_probe')}
                       </th>
                     </tr>
@@ -1001,7 +1014,9 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                       const mName = item.name
                       const cat = getModelCategoryInfo(mName)
                       const isFree = derived.hasBothTiers && isFreeModelId(mName)
-                      const hasErrorDetail = item.status === 'error' && Boolean(item.error?.trim())
+                      // Hide stale historical chat-probe errors on models now recognized as non-chat/special.
+                      const effectiveStatus = !cat.isChat && item.status === 'error' ? 'idle' : item.status
+                      const hasErrorDetail = effectiveStatus === 'error' && Boolean(item.error?.trim())
                       const isErrorExpanded = hasErrorDetail && expandedErrorModel === mName
                       return (
                         <React.Fragment key={mName}>
@@ -1012,7 +1027,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                             }}
                             className={`group/row transition-colors cursor-pointer ${
                               item.enabled
-                                ? item.status === 'error'
+                                ? effectiveStatus === 'error'
                                   ? 'bg-rose-50/20 hover:bg-rose-50/40'
                                   : 'bg-panel hover:bg-slate-50/90'
                                 : 'bg-slate-50/35 hover:bg-slate-100/60'
@@ -1084,7 +1099,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                                     <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
                                     <span className="truncate">{item.error || t('providers.status_special_skip')}</span>
                                   </span>
-                                ) : item.status === 'error' ? (
+                                ) : effectiveStatus === 'error' ? (
                                   hasErrorDetail ? (
                                     (() => {
                                       const errDisplay = parseProbeErrorDisplay(item.error)
@@ -1126,7 +1141,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                                   <span className="inline-flex items-center gap-1.5 text-label-slate-400 truncate">
                                     <span className="w-1.5 h-1.5 rounded-full bg-slate-300 shrink-0" />
                                     <span className="truncate">
-                                      {!cat.isChat ? cat.label : t('providers.status_untested')}
+                                      {!cat.isChat ? t('providers.status_special_skip') : t('providers.status_untested')}
                                     </span>
                                   </span>
                                 )}
@@ -1259,15 +1274,32 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                       total: items.length,
                     })}
                   </span>
-                  <span
-                    className={`font-medium ${
-                      derived.selected.length > 0 ? 'text-label-violet-700' : 'text-label-amber-700'
-                    }`}
-                  >
-                    {t('providers.table_models_selected_footer', {
-                      selected: derived.selected.length,
-                    })}
-                  </span>
+                  {(() => {
+                    const marker = '__LAPWING_SELECTED__'
+                    const [before, after] = t('providers.table_models_selected_footer', {
+                      selected: marker,
+                    }).split(marker)
+                    const hasSelected = derived.selected.length > 0
+                    return (
+                      <span
+                        className={`inline-flex items-center gap-1 font-medium ${
+                          hasSelected ? 'text-label-violet-700' : 'text-label-amber-700'
+                        }`}
+                      >
+                        {before && <span>{before.trim()}</span>}
+                        <span
+                          className={`inline-flex items-center justify-center min-w-[1.5rem] px-1.5 py-0.5 rounded-md text-sm font-bold font-mono tabular-nums leading-none ${
+                            hasSelected
+                              ? 'bg-violet-100 text-label-violet-800 border border-violet-200/90'
+                              : 'bg-amber-100 text-label-amber-800 border border-amber-200/90'
+                          }`}
+                        >
+                          {derived.selected.length}
+                        </span>
+                        {after && <span>{after.trim()}</span>}
+                      </span>
+                    )
+                  })()}
                   {autoSaveStatus === 'saving' && (
                     <span className="inline-flex items-center gap-1 text-label-slate-400">
                       <Loader2 className="w-3 h-3 animate-spin" />

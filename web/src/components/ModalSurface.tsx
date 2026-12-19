@@ -19,7 +19,7 @@ export function ModalSurface({ label, onDismiss, placement = 'center', maxWidthC
   }, [])
   return (
     <dialog ref={ref} aria-label={label}
-      className={`bg-transparent text-inherit backdrop:bg-slate-900/40 dark:backdrop:bg-black/60 ${placement === 'end'
+      className={`p-0 border-0 outline-none bg-transparent text-inherit backdrop:bg-slate-900/40 dark:backdrop:bg-black/60 ${placement === 'end'
         ? `fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full ${maxWidthClass}`
         : 'm-auto w-fit max-w-[calc(100%-2rem)] max-h-[95vh] overflow-visible'}`}
       onCancel={event => { event.preventDefault(); onDismiss() }}

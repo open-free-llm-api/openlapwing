@@ -40,16 +40,16 @@ func resolveCloudflareWorkersAIModelsURL(rawBaseURL string) (searchBaseURL strin
 	return fmt.Sprintf("https://%s/client/v4/accounts/%s/ai/models/search", u.Host, accountID), true, ""
 }
 
-func (s *Server) handleAPIFetchCloudflareModels(w http.ResponseWriter, r *http.Request, searchBaseURL, apiKey string) {
+func (s *Server) fetchCloudflareWorkersAIModels(ctx context.Context, searchBaseURL, apiKey string) ([]string, int, string) {
 	httpClient := s.client
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 12 * time.Second}
 	}
 
 	fetchOnce := func(targetURL string) ([]string, int, string, error) {
-		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 		defer cancel()
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
 		if err != nil {
 			return nil, 0, "", trace.Redact(err, apiKey)
 		}
@@ -90,16 +90,13 @@ func (s *Server) handleAPIFetchCloudflareModels(w http.ResponseWriter, r *http.R
 
 	models, status, errBody, err := fetchOnce(searchBaseURL + "?task=Text+Generation&per_page=100")
 	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, "Failed to request Cloudflare Workers AI: "+err.Error())
-		return
+		return nil, http.StatusBadGateway, "Failed to request Cloudflare Workers AI: " + err.Error()
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("API key authentication failed (HTTP %d): %s", status, errBody))
-		return
+		return nil, http.StatusBadRequest, fmt.Sprintf("API key authentication failed (HTTP %d): %s", status, errBody)
 	}
 	if status != http.StatusOK {
-		writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("Cloudflare Workers AI returned HTTP %d: %s", status, errBody))
-		return
+		return nil, http.StatusBadGateway, fmt.Sprintf("Cloudflare Workers AI returned HTTP %d: %s", status, errBody)
 	}
 	if len(models) == 0 {
 		fallbackModels, fbStatus, _, fbErr := fetchOnce(searchBaseURL + "?per_page=100")
@@ -108,12 +105,7 @@ func (s *Server) handleAPIFetchCloudflareModels(w http.ResponseWriter, r *http.R
 		}
 	}
 	if len(models) == 0 {
-		writeJSONError(w, http.StatusBadGateway, "Upstream succeeded but returned no usable model IDs")
-		return
+		return nil, http.StatusBadGateway, "Upstream succeeded but returned no usable model IDs"
 	}
-	models = sortModelsSmart(models)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"models": models,
-		"count":  len(models),
-	})
+	return sortModelsSmart(models), http.StatusOK, ""
 }

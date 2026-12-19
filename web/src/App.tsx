@@ -356,14 +356,26 @@ export const App: React.FC = () => {
                 })
                 .catch(() => null)
               if (fetched?.models?.length) {
-                await api
-                  .saveProviderModelsStatus({
-                    provider: prov.name,
-                    models: fetched.models,
-                    model_status: prov.model_status || {},
-                  })
-                  .catch(() => null)
-                hasModels = true
+                const dedupedModels = Array.from(new Set(fetched.models.map((m) => m.trim()).filter(Boolean)))
+                if (dedupedModels.length > 0) {
+                  const allowedSet = new Set(dedupedModels)
+                  const keptStatus: NonNullable<typeof prov.model_status> = {}
+                  if (prov.model_status) {
+                    Object.entries(prov.model_status).forEach(([m, st]) => {
+                      if (allowedSet.has(m)) keptStatus[m] = st
+                    })
+                  }
+                  const fetchedAt = fetched.fetched_at && fetched.fetched_at > 0 ? fetched.fetched_at : undefined
+                  await api
+                    .saveProviderModelsStatus({
+                      provider: prov.name,
+                      models: dedupedModels,
+                      model_status: keptStatus,
+                      ...(fetchedAt ? { models_fetched_at: fetchedAt } : {}),
+                    })
+                    .catch(() => null)
+                  hasModels = true
+                }
               }
             }
             if (hasModels) {

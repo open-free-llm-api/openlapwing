@@ -2453,6 +2453,13 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 					if newCfg.Providers[i].ModelQuotas == nil && oldP.ModelQuotas != nil {
 						newCfg.Providers[i].ModelQuotas = oldP.ModelQuotas
 					}
+					endpointChanged := strings.TrimSpace(newCfg.Providers[i].BaseURL) != strings.TrimSpace(oldP.BaseURL) ||
+						!strings.EqualFold(strings.TrimSpace(newCfg.Providers[i].Type), strings.TrimSpace(oldP.Type))
+					if endpointChanged && newCfg.Providers[i].ModelsFetchedAt == oldP.ModelsFetchedAt {
+						newCfg.Providers[i].ModelsFetchedAt = 0
+					} else if newCfg.Providers[i].ModelsFetchedAt == 0 && oldP.ModelsFetchedAt > 0 && !endpointChanged {
+						newCfg.Providers[i].ModelsFetchedAt = oldP.ModelsFetchedAt
+					}
 					if newCfg.Providers[i].APIKey != oldP.APIKey ||
 						newCfg.Providers[i].CredentialsJSON != oldP.CredentialsJSON ||
 						strings.TrimSpace(newCfg.Providers[i].BaseURL) != strings.TrimSpace(oldP.BaseURL) {
@@ -2858,7 +2865,6 @@ func pickProviderTestCandidates(prov *config.ProviderConfig, limit int) []string
 
 	var verifiedChat []string
 	var untestedChat []string
-	var otherAvailable []string
 
 	for _, m := range prov.Models {
 		var st config.ModelHealth
@@ -2871,7 +2877,6 @@ func pickProviderTestCandidates(prov *config.ProviderConfig, limit int) []string
 		}
 		isChat, _, _ := classifyModel(m)
 		if !isChat {
-			otherAvailable = append(otherAvailable, m)
 			continue
 		}
 		if hasStatus && (st.UpdatedAt > 0 || st.LatencyMs > 0) {
@@ -2881,13 +2886,9 @@ func pickProviderTestCandidates(prov *config.ProviderConfig, limit int) []string
 		}
 	}
 
-	ordered := make([]string, 0, len(verifiedChat)+len(untestedChat)+len(otherAvailable))
+	ordered := make([]string, 0, len(verifiedChat)+len(untestedChat))
 	ordered = append(ordered, verifiedChat...)
 	ordered = append(ordered, untestedChat...)
-	ordered = append(ordered, otherAvailable...)
-	if len(ordered) == 0 {
-		ordered = append(ordered, prov.Models[0])
-	}
 	if len(ordered) > limit {
 		return ordered[:limit]
 	}
@@ -2902,6 +2903,14 @@ func pickProviderTestModel(prov *config.ProviderConfig) string {
 	return candidates[0]
 }
 
+const (
+	providerTestProbeTimeout   = 15 * time.Second
+	modelTestProbeTimeout      = 10 * time.Second
+	providerTestNotFoundLimit  = 5
+	providerTestTimeoutLimit   = 2
+	providerTestRefreshedLimit = 2
+)
+
 func isModelNotFoundProbeError(err error) bool {
 	if err == nil {
 		return false
@@ -2911,6 +2920,32 @@ func isModelNotFoundProbeError(err error) bool {
 		strings.Contains(msg, "http 410") ||
 		strings.Contains(msg, "not_found") ||
 		strings.Contains(msg, "model_not_found")
+}
+
+func isTimeoutProbeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "context deadline exceeded") ||
+		strings.Contains(msg, "client.timeout exceeded")
+}
+
+func formatProbeError(err error, timeout time.Duration) string {
+	if err == nil {
+		return ""
+	}
+	if isTimeoutProbeError(err) {
+		return fmt.Sprintf("Request timed out after %s (model may be slow or cold-starting)", timeout.Round(time.Second))
+	}
+	return err.Error()
 }
 
 // providerHasNoAvailableModels reports whether every enabled testable model on
@@ -2976,6 +3011,17 @@ func providerHasAnyVerifiedHealthyModel(p config.ProviderConfig) bool {
 	return false
 }
 
+var rateLimit429Re = regexp.MustCompile(`(?:^|[^0-9a-zA-Z_])429(?:[^0-9a-zA-Z_]|$)`)
+
+func isRateLimit429ProbeError(msg string) bool {
+	s := strings.ToLower(msg)
+	return rateLimit429Re.MatchString(s) ||
+		strings.Contains(s, "rate_limit") ||
+		strings.Contains(s, "rate limit") ||
+		strings.Contains(s, "resource_exhausted") ||
+		strings.Contains(s, "too many requests")
+}
+
 func (s *Server) recordProviderModelProbe(providerName, modelName string, available bool, latencyMs int64, errMsg string, allowAutoDisable bool) (int64, bool) {
 	if s == nil || strings.TrimSpace(providerName) == "" || strings.TrimSpace(modelName) == "" {
 		return 0, false
@@ -2995,6 +3041,12 @@ func (s *Server) recordProviderModelProbe(providerName, modelName string, availa
 			}
 			prev, hadPrev := nextCfg.Providers[i].ModelStatus[modelName]
 			wasDisabled = prev.Disabled
+			// Preserve an already-healthy model on transient 429 rate limits so
+			// rate-limiting during manual/batch probes never drops working models from auto.
+			if hadPrev && prev.Available && !prev.Disabled && !available && isRateLimit429ProbeError(errMsg) {
+				s.configWriteMu.Unlock()
+				return prev.UpdatedAt, false
+			}
 			prevEffectiveAvail := hadPrev && prev.IsVerifiedHealthyAndEnabled()
 			nextEffectiveAvail := available && !prev.Disabled
 			availabilityChanged = prevEffectiveAvail != nextEffectiveAvail
@@ -3041,11 +3093,12 @@ func (s *Server) recordProviderModelProbe(providerName, modelName string, availa
 
 	// Keep Overview/metrics provider health synchronized with manual probes
 	// on models that remain selected for serving (probing a user-disabled
-	// model should not flip provider-level health).
+	// model, or failing a single model while other chat models remain untested
+	// or mid-batch, should not prematurely flip provider-level health).
 	if s.metrics != nil && !wasDisabled {
 		if available {
 			s.metrics.RecordProbeStatus(targetProv.Name, time.Duration(latencyMs)*time.Millisecond, nil)
-		} else if !providerHasAnyVerifiedHealthyModel(targetProv) {
+		} else if !providerHasAnyVerifiedHealthyModel(targetProv) && allowAutoDisable && providerHasNoAvailableModels(targetProv) {
 			probeErr := fmt.Errorf("%s", errMsg)
 			if strings.TrimSpace(errMsg) == "" {
 				probeErr = fmt.Errorf("model %s probe failed", modelName)
@@ -3100,6 +3153,121 @@ func (s *Server) disableProviderIfNoAvailableModels(providerName string) bool {
 	return true
 }
 
+func isVertexStaticModelProvider(provType string) bool {
+	pt := strings.ToLower(strings.TrimSpace(provType))
+	return pt == "gcp_vertex_ai" || pt == "vertex_ai" || pt == "gcp"
+}
+
+// replaceProviderModels replaces providerName's model list with the deduplicated
+// non-empty upstream list, keeps ModelStatus entries only for surviving models,
+// and records fetchedAt. Empty input is a no-op so failed/empty fetches never wipe state.
+func (s *Server) replaceProviderModels(providerName string, fetched []string, fetchedAt int64) (int, *config.ProviderConfig) {
+	if s == nil || strings.TrimSpace(providerName) == "" || len(fetched) == 0 {
+		return 0, nil
+	}
+	nextModels := make([]string, 0, len(fetched))
+	nextSet := make(map[string]bool, len(fetched))
+	for _, raw := range fetched {
+		m := strings.TrimSpace(raw)
+		if m == "" || nextSet[m] {
+			continue
+		}
+		nextSet[m] = true
+		nextModels = append(nextModels, m)
+	}
+	if len(nextModels) == 0 {
+		return 0, nil
+	}
+
+	s.configWriteMu.Lock()
+	nextCfg := s.GetConfig()
+	targetIdx := -1
+	addedCount := 0
+	for i := range nextCfg.Providers {
+		if !strings.EqualFold(nextCfg.Providers[i].Name, providerName) {
+			continue
+		}
+		targetIdx = i
+		oldSet := make(map[string]bool, len(nextCfg.Providers[i].Models))
+		for _, m := range nextCfg.Providers[i].Models {
+			trimmed := strings.TrimSpace(m)
+			if trimmed != "" {
+				oldSet[trimmed] = true
+			}
+		}
+		for _, m := range nextModels {
+			if !oldSet[m] {
+				addedCount++
+			}
+		}
+		nextCfg.Providers[i].Models = nextModels
+		if nextCfg.Providers[i].ModelStatus != nil {
+			kept := make(map[string]config.ModelHealth, len(nextCfg.Providers[i].ModelStatus))
+			for m, st := range nextCfg.Providers[i].ModelStatus {
+				if nextSet[m] {
+					kept[m] = st
+				}
+			}
+			nextCfg.Providers[i].ModelStatus = kept
+		}
+		if fetchedAt > 0 {
+			nextCfg.Providers[i].ModelsFetchedAt = fetchedAt
+		}
+		break
+	}
+	if targetIdx < 0 {
+		s.configWriteMu.Unlock()
+		return 0, nil
+	}
+	if s.metrics != nil && s.metrics.DB() != nil {
+		if err := config.SaveSecretsAndProvidersToDB(s.metrics.DB(), nextCfg.DBPath, nextCfg, false); err != nil {
+			log.Printf("[Server] failed to persist refreshed models for %s: %v", providerName, err)
+			s.configWriteMu.Unlock()
+			return 0, nil
+		}
+	}
+	s.mu.Lock()
+	s.cfg = nextCfg.Clone()
+	if s.router != nil {
+		s.router.UpdateConfig(s.cfg)
+	}
+	s.mu.Unlock()
+	updated := nextCfg.Providers[targetIdx]
+	s.configWriteMu.Unlock()
+
+	if s.metrics != nil {
+		s.metrics.SyncProviderHealthFromModelStatus(updated)
+	}
+	return addedCount, &updated
+}
+
+func pickRefreshedChatCandidates(prov *config.ProviderConfig, fetched []string, tried map[string]bool, limit int) []string {
+	if limit <= 0 || len(fetched) == 0 {
+		return nil
+	}
+	ordered := sortModelsSmart(append([]string(nil), fetched...))
+	var out []string
+	for _, m := range ordered {
+		m = strings.TrimSpace(m)
+		if m == "" || tried[m] {
+			continue
+		}
+		if prov != nil && prov.ModelStatus != nil {
+			if st, ok := prov.ModelStatus[m]; ok && st.Disabled {
+				continue
+			}
+		}
+		if isChat, _, _ := classifyModel(m); !isChat {
+			continue
+		}
+		out = append(out, m)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
 func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method != http.MethodPost {
@@ -3130,18 +3298,22 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 	if !exists {
 		adp = &adapter.OpenAICompatibleAdapter{}
 	}
-	candidates := pickProviderTestCandidates(targetProv, 3)
+
 	var testModel string
 	var dur time.Duration
 	status := "error"
 	errMsg := ""
 	var updatedAt int64
 	providerDisabled := false
+	modelsRefreshed := false
+	addedModelsCount := 0
 	prevCfg := cfg.Clone()
+	tried := make(map[string]bool)
 
-	for idx, cand := range candidates {
+	probeCandidate := func(cand string) (ok bool, isNotFound bool, isTimeout bool) {
 		testModel = cand
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		tried[cand] = true
+		ctx, cancel := context.WithTimeout(r.Context(), providerTestProbeTimeout)
 		start := time.Now()
 		_, err := adp.Execute(ctx, s.client, *targetProv, testModel, model.CodexRequest{
 			Model:      testModel,
@@ -3159,22 +3331,106 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 			if s.router != nil {
 				s.router.UnfreezeProvider(provName)
 			}
-			break
+			return true, false, false
 		}
 		redacted := redactProviderSecrets(err, targetProv)
 		status = "error"
-		errMsg = redacted.Error()
+		errMsg = formatProbeError(redacted, providerTestProbeTimeout)
 		updatedAt, _ = s.recordProviderModelProbe(provName, testModel, false, dur.Milliseconds(), errMsg, false)
-		// Only continue to the next candidate on model-level 404/410; stop immediately on auth/network/rate-limit errors.
-		if !isModelNotFoundProbeError(redacted) || idx == len(candidates)-1 {
+		return false, isModelNotFoundProbeError(redacted), isTimeoutProbeError(redacted)
+	}
+
+	canAutoFetch := !isVertexStaticModelProvider(targetProv.Type) &&
+		(strings.TrimSpace(targetProv.APIKey) != "" || config.IsLocalNoAuthEndpoint(targetProv.BaseURL))
+	var candidates []string
+	if len(targetProv.Models) == 0 && canAutoFetch {
+		fetched, _, fetchErr := s.fetchUpstreamModels(r.Context(), targetProv.Type, targetProv.BaseURL, targetProv.APIKey)
+		if fetchErr != "" {
+			errMsg = fetchErr
+		} else if len(fetched) > 0 {
+			modelsRefreshed = true
+			added, updated := s.replaceProviderModels(provName, fetched, time.Now().Unix())
+			addedModelsCount = added
+			if updated != nil {
+				targetProv = updated
+			}
+			candidates = pickProviderTestCandidates(targetProv, providerTestNotFoundLimit)
+			if len(candidates) == 0 {
+				errMsg = "Upstream returned no chat-capable models to test"
+			}
+		} else {
+			errMsg = "Upstream succeeded but returned no usable model IDs"
+		}
+	} else {
+		candidates = pickProviderTestCandidates(targetProv, providerTestNotFoundLimit)
+		if len(candidates) == 0 && errMsg == "" {
+			errMsg = "No chat-capable models available to test"
+		}
+	}
+
+	allNotFound := len(candidates) > 0
+	timeoutCount := 0
+	for idx, cand := range candidates {
+		ok, isNF, isTO := probeCandidate(cand)
+		if ok {
+			allNotFound = false
+			break
+		}
+		if !isNF {
+			allNotFound = false
+		}
+		if isTO {
+			timeoutCount++
+		}
+		// Continue to the next candidate on model-level 404/410 (up to limit) or
+		// single-model timeout (up to providerTestTimeoutLimit); stop immediately on
+		// client cancellation, auth, rate-limit, or hard network errors.
+		if r.Context().Err() != nil || !(isNF || (isTO && timeoutCount < providerTestTimeoutLimit)) || idx == len(candidates)-1 {
 			break
 		}
 	}
+
+	// If every locally cached candidate returned 404/410, refresh the upstream
+	// model list once and probe up to 2 newly discovered chat models before failing.
+	if status != "healthy" && allNotFound && !modelsRefreshed && canAutoFetch && r.Context().Err() == nil {
+		fetched, _, fetchErr := s.fetchUpstreamModels(r.Context(), targetProv.Type, targetProv.BaseURL, targetProv.APIKey)
+		if fetchErr == "" && len(fetched) > 0 {
+			modelsRefreshed = true
+			added, updated := s.replaceProviderModels(provName, fetched, time.Now().Unix())
+			addedModelsCount = added
+			if updated != nil {
+				targetProv = updated
+			}
+			refreshedCands := pickRefreshedChatCandidates(targetProv, fetched, tried, providerTestRefreshedLimit)
+			refreshedTimeouts := 0
+			for idx, cand := range refreshedCands {
+				ok, isNF, isTO := probeCandidate(cand)
+				if ok {
+					break
+				}
+				if isTO {
+					refreshedTimeouts++
+				}
+				if r.Context().Err() != nil || !(isNF || (isTO && refreshedTimeouts < providerTestTimeoutLimit)) || idx == len(refreshedCands)-1 {
+					break
+				}
+			}
+		}
+	}
+
 	var syncedRunning []SyncedRunningAgent
 	if status == "healthy" {
 		syncedRunning = s.syncConfiguredAgentsWithPrev(prevCfg, s.GetConfig())
 	} else {
-		if s.metrics != nil {
+		latestProv := *targetProv
+		for _, p := range s.GetConfig().Providers {
+			if strings.EqualFold(p.Name, provName) {
+				latestProv = p
+				break
+			}
+		}
+		preserveHealthyProviderOn429 := isRateLimit429ProbeError(errMsg) && providerHasAnyVerifiedHealthyModel(latestProv)
+		if s.metrics != nil && !preserveHealthyProviderOn429 {
 			probeErr := fmt.Errorf("%s", errMsg)
 			if strings.TrimSpace(errMsg) == "" {
 				probeErr = fmt.Errorf("provider %s probe failed", provName)
@@ -3192,6 +3448,10 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 		"updated_at":        updatedAt,
 		"provider_disabled": providerDisabled,
 	}
+	if modelsRefreshed {
+		resp["models_refreshed"] = true
+		resp["added_models_count"] = addedModelsCount
+	}
 	if len(syncedRunning) > 0 {
 		resp["synced_running_agents"] = syncedRunning
 	}
@@ -3201,7 +3461,7 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 // classifyModel identifies non-chat models so text health probes skip audio, image, and embedding endpoints.
 func classifyModel(name string) (isChat bool, category string, note string) {
 	nl := strings.ToLower(name)
-	if strings.Contains(nl, "transcribe") {
+	if strings.Contains(nl, "transcribe") || strings.Contains(nl, "whisper") || strings.Contains(nl, "voxtral") {
 		return false, "audio_transcribe", "Audio transcription model (requires audio input)"
 	}
 	if strings.Contains(nl, "-tts") || strings.Contains(nl, "tts-preview") {
@@ -3216,11 +3476,17 @@ func classifyModel(name string) (isChat bool, category string, note string) {
 	if strings.Contains(nl, "computer-use") {
 		return false, "computer_use", "Computer-use control model"
 	}
+	if strings.Contains(nl, "-video") || strings.Contains(nl, "video-") || strings.Contains(nl, "/video") {
+		return false, "video_gen", "Video generation model"
+	}
 	if strings.Contains(nl, "image") || strings.Contains(nl, "banana") || strings.Contains(nl, "imagen") {
 		return false, "image_gen", "Image generation model"
 	}
-	if strings.Contains(nl, "embedding") {
-		return false, "embedding", "Embedding model"
+	if strings.Contains(nl, "embedding") || strings.Contains(nl, "nv-embed") || strings.Contains(nl, "nvclip") {
+		return false, "embedding", "Embedding/vision-encoder model"
+	}
+	if strings.Contains(nl, "rerank") {
+		return false, "rerank", "Reranking model"
 	}
 	return true, "chat", "General chat/multimodal reasoning model"
 }
@@ -3396,7 +3662,7 @@ func (s *Server) handleAPIModelTest(w http.ResponseWriter, r *http.Request) {
 	probeConfig.ActiveProviders = []string{provCfg.Name}
 	probeRouter := router.NewRouter(&probeConfig, s.client, nil, s.adapters)
 
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), modelTestProbeTimeout)
 	defer cancel()
 
 	start := time.Now()
@@ -3415,10 +3681,17 @@ func (s *Server) handleAPIModelTest(w http.ResponseWriter, r *http.Request) {
 
 	status := "healthy"
 	errMsg := ""
+	var retryAfterMs int64
 	if err != nil {
+		var ra interface{ RetryAfterDuration() time.Duration }
+		if errors.As(err, &ra) && ra != nil {
+			if d := ra.RetryAfterDuration(); d > 0 {
+				retryAfterMs = d.Milliseconds()
+			}
+		}
 		err = redactProviderSecrets(err, &provCfg)
 		status = "error"
-		errMsg = err.Error()
+		errMsg = formatProbeError(err, modelTestProbeTimeout)
 	} else if res == nil || (strings.TrimSpace(res.Text) == "" && strings.TrimSpace(res.ReasoningText) == "" && len(res.ToolCalls) == 0) {
 		status = "error"
 		errMsg = "Upstream returned empty response (HTTP 200 with no content)"
@@ -3438,6 +3711,7 @@ func (s *Server) handleAPIModelTest(w http.ResponseWriter, r *http.Request) {
 		"status":            status,
 		"latency_ms":        dur.Milliseconds(),
 		"error":             errMsg,
+		"retry_after_ms":    retryAfterMs,
 		"updated_at":        updatedAt,
 		"provider_disabled": providerDisabled,
 	})
@@ -3451,9 +3725,10 @@ func (s *Server) handleAPIProviderModelsStatus(w http.ResponseWriter, r *http.Re
 	}
 
 	var req struct {
-		Provider    string                        `json:"provider"`
-		Models      []string                      `json:"models"`
-		ModelStatus map[string]config.ModelHealth `json:"model_status"`
+		Provider        string                        `json:"provider"`
+		Models          []string                      `json:"models"`
+		ModelStatus     map[string]config.ModelHealth `json:"model_status"`
+		ModelsFetchedAt int64                         `json:"models_fetched_at,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
@@ -3489,6 +3764,9 @@ func (s *Server) handleAPIProviderModelsStatus(w http.ResponseWriter, r *http.Re
 				for m, st := range req.ModelStatus {
 					nextCfg.Providers[i].ModelStatus[m] = st
 				}
+			}
+			if req.ModelsFetchedAt > 0 {
+				nextCfg.Providers[i].ModelsFetchedAt = req.ModelsFetchedAt
 			}
 			break
 		}
@@ -3540,6 +3818,255 @@ func (s *Server) handleAPIProviderModelsStatus(w http.ResponseWriter, r *http.Re
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseURL, apiKey string) ([]string, int, string) {
+	provType = strings.ToLower(strings.TrimSpace(provType))
+	baseURL = strings.TrimSpace(baseURL)
+	apiKey = strings.TrimSpace(apiKey)
+
+	if provType == "google_ai_studio" || provType == "ai_studio" {
+		if apiKey == "" {
+			return nil, http.StatusBadRequest, "API key is required to fetch AI Studio models"
+		}
+		studioBase := strings.TrimRight(baseURL, "/")
+		if studioBase == "" {
+			studioBase = "https://generativelanguage.googleapis.com"
+		}
+		escapedKey := url.QueryEscape(apiKey)
+		var targetURL string
+		if strings.Contains(studioBase, "/models") {
+			targetURL = fmt.Sprintf("%s?key=%s", studioBase, escapedKey)
+		} else if strings.HasSuffix(studioBase, "/v1beta") || strings.HasSuffix(studioBase, "/v1") {
+			targetURL = fmt.Sprintf("%s/models?key=%s", studioBase, escapedKey)
+		} else {
+			targetURL = fmt.Sprintf("%s/v1beta/models?key=%s", studioBase, escapedKey)
+		}
+		ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
+		defer cancel()
+		httpReq, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
+		if err != nil {
+			redacted := trace.Redact(err, apiKey, escapedKey)
+			return nil, http.StatusInternalServerError, redacted.Error()
+		}
+		httpClient := s.client
+		if httpClient == nil {
+			httpClient = &http.Client{Timeout: 12 * time.Second}
+		}
+		resp, err := httpClient.Do(httpReq)
+		if err != nil {
+			redacted := trace.Redact(err, apiKey, escapedKey)
+			return nil, http.StatusBadGateway, "Failed to request Google AI Studio: " + redacted.Error()
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		if resp.StatusCode != http.StatusOK {
+			errMsg := trace.Redact(fmt.Errorf("Google AI Studio returned HTTP %d: %s", resp.StatusCode, string(body)), apiKey, escapedKey).Error()
+			return nil, http.StatusBadGateway, errMsg
+		}
+
+		var studioResp struct {
+			Models []struct {
+				Name                       string   `json:"name"`
+				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+			} `json:"models"`
+		}
+		if err := json.Unmarshal(body, &studioResp); err != nil {
+			return nil, http.StatusInternalServerError, "Failed to parse model list response: " + err.Error()
+		}
+
+		var models []string
+		for _, m := range studioResp.Models {
+			name := strings.TrimPrefix(m.Name, "models/")
+			supportsGenerate := false
+			if len(m.SupportedGenerationMethods) == 0 {
+				supportsGenerate = true
+			} else {
+				for _, method := range m.SupportedGenerationMethods {
+					if method == "generateContent" {
+						supportsGenerate = true
+						break
+					}
+				}
+			}
+			if supportsGenerate {
+				models = append(models, name)
+			}
+		}
+		return sortModelsSmart(models), http.StatusOK, ""
+	}
+
+	if provType == "anthropic" || provType == "anthropic_messages" || provType == "anthropic_compatible" {
+		if baseURL == "" {
+			baseURL = "https://api.anthropic.com"
+		}
+		if apiKey == "" && !config.IsLocalNoAuthEndpoint(baseURL) {
+			return nil, http.StatusBadRequest, "API key is required to fetch models"
+		}
+		baseURL = strings.TrimRight(baseURL, "/")
+		baseURL = strings.TrimSuffix(baseURL, "/v1/messages")
+		baseURL = strings.TrimSuffix(baseURL, "/messages")
+		baseURL = strings.TrimRight(baseURL, "/")
+		targetURL := baseURL + "/v1/models"
+		if strings.HasSuffix(baseURL, "/v1") {
+			targetURL = baseURL + "/models"
+		}
+
+		ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
+		defer cancel()
+		httpReq, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
+		if err != nil {
+			return nil, http.StatusInternalServerError, trace.Redact(err, apiKey).Error()
+		}
+		if apiKey != "" {
+			httpReq.Header.Set("x-api-key", apiKey)
+		}
+		httpReq.Header.Set("anthropic-version", "2023-06-01")
+		adapter.ApplyOpenCodeGoHeaders(ctx, httpReq)
+		httpClient := s.client
+		if httpClient == nil {
+			httpClient = &http.Client{Timeout: 12 * time.Second}
+		}
+		resp, doErr := httpClient.Do(httpReq)
+		if doErr != nil {
+			return nil, http.StatusBadGateway, "Failed to connect to Anthropic endpoint: " + trace.Redact(doErr, apiKey).Error()
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return nil, http.StatusBadRequest, fmt.Sprintf("API key authentication failed (HTTP %d): %s", resp.StatusCode, string(body))
+		}
+		if resp.StatusCode == http.StatusBadRequest {
+			return nil, http.StatusBadRequest, fmt.Sprintf("Anthropic endpoint rejected request (HTTP %d): %s", resp.StatusCode, string(body))
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, http.StatusBadGateway, fmt.Sprintf("Anthropic endpoint returned HTTP %d: %s", resp.StatusCode, string(body))
+		}
+		var parsed struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			return nil, http.StatusBadGateway, "Failed to parse Anthropic model list: " + err.Error()
+		}
+		seen := make(map[string]bool)
+		var models []string
+		for _, item := range parsed.Data {
+			if item.ID != "" && !seen[item.ID] {
+				seen[item.ID] = true
+				models = append(models, item.ID)
+			}
+		}
+		if len(models) == 0 {
+			return nil, http.StatusBadGateway, "Upstream succeeded but returned no usable model IDs"
+		}
+		return models, http.StatusOK, ""
+	}
+
+	if baseURL == "" {
+		if provType == "openrouter" {
+			baseURL = "https://openrouter.ai/api/v1"
+		} else if provType == "nvidia" {
+			baseURL = "https://integrate.api.nvidia.com/v1"
+		} else {
+			baseURL = "https://api.openai.com/v1"
+		}
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	baseURL = strings.TrimSuffix(baseURL, "/chat/completions")
+	baseURL = strings.TrimSuffix(baseURL, "/responses")
+	baseURL = strings.TrimRight(baseURL, "/")
+
+	if cfSearchURL, isCF, cfErr := resolveCloudflareWorkersAIModelsURL(baseURL); isCF {
+		if cfErr != "" {
+			return nil, http.StatusBadRequest, cfErr
+		}
+		if apiKey == "" {
+			return nil, http.StatusBadRequest, "API key is required to fetch models"
+		}
+		return s.fetchCloudflareWorkersAIModels(parentCtx, cfSearchURL, apiKey)
+	}
+
+	targetURL := baseURL + "/models"
+
+	if apiKey == "" && !config.IsLocalNoAuthEndpoint(baseURL) {
+		return nil, http.StatusBadRequest, "API key is required to fetch models"
+	}
+
+	ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
+	defer cancel()
+	httpReq, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
+	if err != nil {
+		return nil, http.StatusInternalServerError, trace.Redact(err, apiKey).Error()
+	}
+	if apiKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	adapter.ApplyOpenCodeGoHeaders(ctx, httpReq)
+	httpClient := s.client
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 12 * time.Second}
+	}
+	resp, err := httpClient.Do(httpReq)
+	if err != nil {
+		return nil, http.StatusBadGateway, "Upstream request failed: " + trace.Redact(err, apiKey).Error()
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, http.StatusBadRequest, fmt.Sprintf("API key authentication failed (HTTP %d): %s", resp.StatusCode, string(body))
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, http.StatusBadGateway, fmt.Sprintf("Upstream returned HTTP %d: %s", resp.StatusCode, string(body))
+	}
+
+	var parsed struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		Models []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+	var stringList []string
+
+	var modelIDs []string
+	if err := json.Unmarshal(body, &parsed); err == nil && (len(parsed.Data) > 0 || len(parsed.Models) > 0) {
+		for _, item := range parsed.Data {
+			if item.ID != "" {
+				modelIDs = append(modelIDs, item.ID)
+			}
+		}
+		for _, item := range parsed.Models {
+			id := item.ID
+			if id == "" {
+				id = item.Name
+			}
+			if id != "" {
+				modelIDs = append(modelIDs, id)
+			}
+		}
+	} else if err := json.Unmarshal(body, &stringList); err == nil && len(stringList) > 0 {
+		modelIDs = stringList
+	}
+
+	seen := make(map[string]bool)
+	var finalModels []string
+	for _, id := range modelIDs {
+		if !seen[id] {
+			seen[id] = true
+			finalModels = append(finalModels, id)
+		}
+	}
+
+	if len(finalModels) == 0 {
+		return nil, http.StatusBadGateway, "Upstream succeeded but returned no usable model IDs"
+	}
+
+	return finalModels, http.StatusOK, ""
+}
+
 func (s *Server) handleAPIFetchModels(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method != http.MethodPost {
@@ -3583,88 +4110,7 @@ func (s *Server) handleAPIFetchModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if provType == "google_ai_studio" || provType == "ai_studio" {
-		if apiKey == "" {
-			writeJSONError(w, http.StatusBadRequest, "API key is required to fetch AI Studio models")
-			return
-		}
-		studioBase := strings.TrimRight(baseURL, "/")
-		if studioBase == "" {
-			studioBase = "https://generativelanguage.googleapis.com"
-		}
-		escapedKey := url.QueryEscape(apiKey)
-		var targetURL string
-		if strings.Contains(studioBase, "/models") {
-			targetURL = fmt.Sprintf("%s?key=%s", studioBase, escapedKey)
-		} else if strings.HasSuffix(studioBase, "/v1beta") || strings.HasSuffix(studioBase, "/v1") {
-			targetURL = fmt.Sprintf("%s/models?key=%s", studioBase, escapedKey)
-		} else {
-			targetURL = fmt.Sprintf("%s/v1beta/models?key=%s", studioBase, escapedKey)
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		defer cancel()
-		httpReq, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
-		if err != nil {
-			redacted := trace.Redact(err, apiKey, escapedKey)
-			writeJSONError(w, http.StatusInternalServerError, redacted.Error())
-			return
-		}
-		httpClient := s.client
-		if httpClient == nil {
-			httpClient = &http.Client{Timeout: 12 * time.Second}
-		}
-		resp, err := httpClient.Do(httpReq)
-		if err != nil {
-			redacted := trace.Redact(err, apiKey, escapedKey)
-			writeJSONError(w, http.StatusBadGateway, "Failed to request Google AI Studio: "+redacted.Error())
-			return
-		}
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-		if resp.StatusCode != http.StatusOK {
-			errMsg := trace.Redact(fmt.Errorf("Google AI Studio returned HTTP %d: %s", resp.StatusCode, string(body)), apiKey, escapedKey).Error()
-			writeJSONError(w, http.StatusBadGateway, errMsg)
-			return
-		}
-
-		var studioResp struct {
-			Models []struct {
-				Name                       string   `json:"name"`
-				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
-			} `json:"models"`
-		}
-		if err := json.Unmarshal(body, &studioResp); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "Failed to parse model list response: "+err.Error())
-			return
-		}
-
-		var models []string
-		for _, m := range studioResp.Models {
-			name := strings.TrimPrefix(m.Name, "models/")
-			supportsGenerate := false
-			if len(m.SupportedGenerationMethods) == 0 {
-				supportsGenerate = true
-			} else {
-				for _, method := range m.SupportedGenerationMethods {
-					if method == "generateContent" {
-						supportsGenerate = true
-						break
-					}
-				}
-			}
-			if supportsGenerate {
-				models = append(models, name)
-			}
-		}
-		models = sortModelsSmart(models)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"models": models,
-			"count":  len(models),
-		})
-		return
-	}
-
-	if provType == "gcp_vertex_ai" || provType == "vertex_ai" || provType == "gcp" {
+	if isVertexStaticModelProvider(provType) {
 		var models []string
 		seen := make(map[string]bool)
 
@@ -3714,196 +4160,15 @@ func (s *Server) handleAPIFetchModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if provType == "anthropic" || provType == "anthropic_messages" || provType == "anthropic_compatible" {
-		if apiKey == "" {
-			writeJSONError(w, http.StatusBadRequest, "API key is required to fetch models")
-			return
-		}
-		if baseURL == "" {
-			baseURL = "https://api.anthropic.com"
-		}
-		baseURL = strings.TrimRight(baseURL, "/")
-		baseURL = strings.TrimSuffix(baseURL, "/v1/messages")
-		baseURL = strings.TrimSuffix(baseURL, "/messages")
-		baseURL = strings.TrimRight(baseURL, "/")
-		targetURL := baseURL + "/v1/models"
-		if strings.HasSuffix(baseURL, "/v1") {
-			targetURL = baseURL + "/models"
-		}
-
-		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		defer cancel()
-		httpReq, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, trace.Redact(err, apiKey).Error())
-			return
-		}
-		httpReq.Header.Set("x-api-key", apiKey)
-		httpReq.Header.Set("anthropic-version", "2023-06-01")
-		adapter.ApplyOpenCodeGoHeaders(ctx, httpReq)
-		httpClient := s.client
-		if httpClient == nil {
-			httpClient = &http.Client{Timeout: 12 * time.Second}
-		}
-		resp, doErr := httpClient.Do(httpReq)
-		if doErr != nil {
-			writeJSONError(w, http.StatusBadGateway, "Failed to connect to Anthropic endpoint: "+trace.Redact(doErr, apiKey).Error())
-			return
-		}
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("API key authentication failed (HTTP %d): %s", resp.StatusCode, string(body)))
-			return
-		}
-		if resp.StatusCode == http.StatusBadRequest {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("Anthropic endpoint rejected request (HTTP %d): %s", resp.StatusCode, string(body)))
-			return
-		}
-		if resp.StatusCode != http.StatusOK {
-			writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("Anthropic endpoint returned HTTP %d: %s", resp.StatusCode, string(body)))
-			return
-		}
-		var parsed struct {
-			Data []struct {
-				ID string `json:"id"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(body, &parsed); err != nil {
-			writeJSONError(w, http.StatusBadGateway, "Failed to parse Anthropic model list: "+err.Error())
-			return
-		}
-		seen := make(map[string]bool)
-		var models []string
-		for _, item := range parsed.Data {
-			if item.ID != "" && !seen[item.ID] {
-				seen[item.ID] = true
-				models = append(models, item.ID)
-			}
-		}
-		if len(models) == 0 {
-			writeJSONError(w, http.StatusBadGateway, "Upstream succeeded but returned no usable model IDs")
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"models": models,
-			"count":  len(models),
-		})
+	models, statusCode, errMsg := s.fetchUpstreamModels(r.Context(), provType, baseURL, apiKey)
+	if errMsg != "" {
+		writeJSONError(w, statusCode, errMsg)
 		return
 	}
-
-	if baseURL == "" {
-		if provType == "openrouter" {
-			baseURL = "https://openrouter.ai/api/v1"
-		} else if provType == "nvidia" {
-			baseURL = "https://integrate.api.nvidia.com/v1"
-		} else {
-			baseURL = "https://api.openai.com/v1"
-		}
-	}
-	baseURL = strings.TrimRight(baseURL, "/")
-	baseURL = strings.TrimSuffix(baseURL, "/chat/completions")
-	baseURL = strings.TrimSuffix(baseURL, "/responses")
-	baseURL = strings.TrimRight(baseURL, "/")
-
-	if cfSearchURL, isCF, cfErr := resolveCloudflareWorkersAIModelsURL(baseURL); isCF {
-		if cfErr != "" {
-			writeJSONError(w, http.StatusBadRequest, cfErr)
-			return
-		}
-		if apiKey == "" {
-			writeJSONError(w, http.StatusBadRequest, "API key is required to fetch models")
-			return
-		}
-		s.handleAPIFetchCloudflareModels(w, r, cfSearchURL, apiKey)
-		return
-	}
-
-	targetURL := baseURL + "/models"
-
-	if apiKey == "" {
-		writeJSONError(w, http.StatusBadRequest, "API key is required to fetch models")
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-	defer cancel()
-	httpReq, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, trace.Redact(err, apiKey).Error())
-		return
-	}
-	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
-	adapter.ApplyOpenCodeGoHeaders(ctx, httpReq)
-	httpClient := s.client
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 12 * time.Second}
-	}
-	resp, err := httpClient.Do(httpReq)
-	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, "Upstream request failed: "+trace.Redact(err, apiKey).Error())
-		return
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("API key authentication failed (HTTP %d): %s", resp.StatusCode, string(body)))
-		return
-	}
-	if resp.StatusCode != http.StatusOK {
-		writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("Upstream returned HTTP %d: %s", resp.StatusCode, string(body)))
-		return
-	}
-
-	var parsed struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-		Models []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"models"`
-	}
-	var stringList []string
-
-	var modelIDs []string
-	if err := json.Unmarshal(body, &parsed); err == nil && (len(parsed.Data) > 0 || len(parsed.Models) > 0) {
-		for _, item := range parsed.Data {
-			if item.ID != "" {
-				modelIDs = append(modelIDs, item.ID)
-			}
-		}
-		for _, item := range parsed.Models {
-			id := item.ID
-			if id == "" {
-				id = item.Name
-			}
-			if id != "" {
-				modelIDs = append(modelIDs, id)
-			}
-		}
-	} else if err := json.Unmarshal(body, &stringList); err == nil && len(stringList) > 0 {
-		modelIDs = stringList
-	}
-
-	seen := make(map[string]bool)
-	var finalModels []string
-	for _, id := range modelIDs {
-		if !seen[id] {
-			seen[id] = true
-			finalModels = append(finalModels, id)
-		}
-	}
-
-	if len(finalModels) == 0 {
-		writeJSONError(w, http.StatusBadGateway, "Upstream succeeded but returned no usable model IDs")
-		return
-	}
-
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"models": finalModels,
-		"count":  len(finalModels),
+		"models":     models,
+		"count":      len(models),
+		"fetched_at": time.Now().Unix(),
 	})
 }
 

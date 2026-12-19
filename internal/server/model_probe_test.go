@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -885,6 +886,505 @@ func TestFailedProbeOnDisabledModelDoesNotDisableProviderAndDeselectSyncsHealth(
 	for _, h := range stats.Providers {
 		if h.Name == "p1" && h.Status != "idle" {
 			t.Fatalf("expected deselecting failed model to reconcile stale degraded health to idle, got %+v", h)
+		}
+	}
+}
+
+func TestProviderTestAdvancesOnTimeoutAndFormatsErrors(t *testing.T) {
+	// 1. Non-chat NVIDIA-style models are classified and excluded from auto/chat pool.
+	for _, id := range []string{
+		"nvidia/nvclip",
+		"nvidia/llama-3.2-nv-embedqa-1b-v2",
+		"nvidia/llama-3.2-nv-rerankqa-1b-v2",
+		"agnes-video-2.5-flash",
+		"agnes-video-2.5",
+		"agnes-video-3.0-preview",
+	} {
+		if isChat, _, _ := classifyModel(id); isChat {
+			t.Fatalf("expected classifyModel(%q) to mark non-chat", id)
+		}
+		if config.IsChatCapableModelName(id) {
+			t.Fatalf("expected IsChatCapableModelName(%q) to be false", id)
+		}
+	}
+
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "gateway.db")
+	metricsMgr, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatalf("InitMetrics: %v", err)
+	}
+	defer metricsMgr.Close()
+
+	cfg := &config.Config{
+		DBPath:          dbPath,
+		ActiveProviders: []string{"nvidia-nim", "auth-fail"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:    "nvidia-nim",
+				Type:    "openai_chat",
+				BaseURL: "https://nim.example/v1",
+				APIKey:  "nvapi-test",
+				Models:  []string{"bigcode/starcoder2-15b", "minimaxai/minimax-m3.1-flash", "meta/llama-3.1-8b-instruct"},
+			},
+			{
+				Name:    "auth-fail",
+				Type:    "openai_chat",
+				BaseURL: "https://auth.example/v1",
+				APIKey:  "bad-key",
+				Models:  []string{"model-a", "model-b"},
+			},
+		},
+	}
+
+	var tried []string
+	client := &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		m, _ := body["model"].(string)
+		tried = append(tried, m)
+		if strings.Contains(r.URL.Host, "auth.example") {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"error":"invalid api key"}`)),
+			}, nil
+		}
+		switch m {
+		case "bigcode/starcoder2-15b":
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("404 page not found")),
+			}, nil
+		case "minimaxai/minimax-m3.1-flash":
+			return nil, errors.New(`Post "https://integrate.api.nvidia.com/v1/chat/completions": context deadline exceeded`)
+		default:
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"pong"}}]}`)),
+			}, nil
+		}
+	})}
+	registry := adapter.NewRegistry()
+	s := NewServer(cfg, router.NewRouter(cfg, client, metricsMgr, registry), metricsMgr, client, registry, "")
+
+	// 2. Single-model 404 while another chat model remains untested must NOT flip provider health to degraded.
+	wSingle := httptest.NewRecorder()
+	s.handleAPIModelTest(wSingle, httptest.NewRequest("POST", "/api/models/test", strings.NewReader(`{"provider":"nvidia-nim","model":"bigcode/starcoder2-15b","persist":true,"defer_auto_disable":false}`)))
+	if wSingle.Code != http.StatusOK {
+		t.Fatalf("single model test failed: %d %s", wSingle.Code, wSingle.Body.String())
+	}
+	for _, ph := range metricsMgr.GetDashboardData(s.GetConfig()).Providers {
+		if ph.Name == "nvidia-nim" && ph.Status != "idle" {
+			t.Fatalf("expected single-model failure with untested models remaining to stay idle, got %+v", ph)
+		}
+	}
+
+	// 3. Single-model timeout returns a clean, readable timeout message.
+	wTimeout := httptest.NewRecorder()
+	s.handleAPIModelTest(wTimeout, httptest.NewRequest("POST", "/api/models/test", strings.NewReader(`{"provider":"nvidia-nim","model":"minimaxai/minimax-m3.1-flash","persist":false}`)))
+	if !strings.Contains(wTimeout.Body.String(), "Request timed out after 10s") {
+		t.Fatalf("expected formatted timeout error, got: %s", wTimeout.Body.String())
+	}
+
+	// 4. Reset statuses; provider test advances past 404 and timeout to find healthy 3rd model.
+	s.mu.Lock()
+	s.cfg.Providers[0].ModelStatus = nil
+	s.mu.Unlock()
+	tried = nil
+	wProv := httptest.NewRecorder()
+	s.handleAPIProviderTest(wProv, httptest.NewRequest("POST", "/api/providers/test", strings.NewReader(`{"provider":"nvidia-nim"}`)))
+	if wProv.Code != http.StatusOK || !strings.Contains(wProv.Body.String(), `"status":"healthy"`) || !strings.Contains(wProv.Body.String(), `"model":"meta/llama-3.1-8b-instruct"`) {
+		t.Fatalf("expected provider test to advance past 404 and timeout to healthy 3rd model, got %d: %s", wProv.Code, wProv.Body.String())
+	}
+	if len(tried) != 3 || tried[0] != "bigcode/starcoder2-15b" || tried[1] != "minimaxai/minimax-m3.1-flash" || tried[2] != "meta/llama-3.1-8b-instruct" {
+		t.Fatalf("unexpected probe sequence: %v", tried)
+	}
+	if gotErr := s.GetConfig().Providers[0].ModelStatus["minimaxai/minimax-m3.1-flash"].Error; !strings.Contains(gotErr, "Request timed out after 15s") {
+		t.Fatalf("expected formatted timeout persisted for timed-out model, got %q", gotErr)
+	}
+
+	// 5. Auth error (401) still stops immediately on the first candidate and marks provider degraded.
+	tried = nil
+	wAuth := httptest.NewRecorder()
+	s.handleAPIProviderTest(wAuth, httptest.NewRequest("POST", "/api/providers/test", strings.NewReader(`{"provider":"auth-fail"}`)))
+	if len(tried) != 1 || !strings.Contains(wAuth.Body.String(), `"status":"error"`) {
+		t.Fatalf("expected 401 to stop immediately on first candidate, tried=%v body=%s", tried, wAuth.Body.String())
+	}
+	for _, ph := range metricsMgr.GetDashboardData(s.GetConfig()).Providers {
+		if ph.Name == "auth-fail" && ph.Status == "idle" {
+			t.Fatalf("expected 401 provider test to record degraded health, got %+v", ph)
+		}
+	}
+}
+
+func TestProviderTestAutoRefreshesModelsOnEmptyOrAll404(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "gateway.db")
+	metricsMgr, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatalf("InitMetrics: %v", err)
+	}
+	defer metricsMgr.Close()
+
+	cfg := &config.Config{
+		DBPath:          dbPath,
+		ActiveProviders: []string{"stale-nim", "empty-prov"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:    "stale-nim",
+				Type:    "openai_chat",
+				BaseURL: "https://stale.example/v1",
+				APIKey:  "sk-stale",
+				Models:  []string{"retired-model", "user-disabled-model"},
+				ModelStatus: map[string]config.ModelHealth{
+					"user-disabled-model": {Available: true, Disabled: true, UpdatedAt: 100},
+				},
+			},
+			{
+				Name:    "empty-prov",
+				Type:    "openai_chat",
+				BaseURL: "https://empty.example/v1",
+				APIKey:  "sk-empty",
+			},
+		},
+	}
+	if err := config.SaveSecretsAndProvidersToDB(metricsMgr.DB(), dbPath, cfg, false); err != nil {
+		t.Fatalf("seed sqlite: %v", err)
+	}
+
+	staleFetchCalls := 0
+	emptyFetchCalls := 0
+	var staleProbed []string
+	client := &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models") {
+			if strings.Contains(r.URL.Host, "stale.example") {
+				staleFetchCalls++
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"user-disabled-model"},{"id":"fresh-chat-model"}]}`)),
+				}, nil
+			}
+			emptyFetchCalls++
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"empty-fresh-model"}]}`)),
+			}, nil
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		m, _ := body["model"].(string)
+		if strings.Contains(r.URL.Host, "stale.example") {
+			staleProbed = append(staleProbed, m)
+			if m == "retired-model" {
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("404 model not found")),
+				}, nil
+			}
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"pong"}}]}`)),
+		}, nil
+	})}
+
+	registry := adapter.NewRegistry()
+	s := NewServer(cfg, router.NewRouter(cfg, client, metricsMgr, registry), metricsMgr, client, registry, "")
+
+	// 1. All cached chat candidates return 404 -> auto-refresh /models once, preserve user-disabled model, probe fresh model.
+	w1 := httptest.NewRecorder()
+	s.handleAPIProviderTest(w1, httptest.NewRequest("POST", "/api/providers/test", strings.NewReader(`{"provider":"stale-nim"}`)))
+	if w1.Code != http.StatusOK ||
+		!strings.Contains(w1.Body.String(), `"status":"healthy"`) ||
+		!strings.Contains(w1.Body.String(), `"model":"fresh-chat-model"`) ||
+		!strings.Contains(w1.Body.String(), `"models_refreshed":true`) ||
+		!strings.Contains(w1.Body.String(), `"added_models_count":1`) {
+		t.Fatalf("expected auto-refresh recovery on all-404, got %d: %s", w1.Code, w1.Body.String())
+	}
+	if staleFetchCalls != 1 {
+		t.Fatalf("expected exactly 1 /models fetch, got %d", staleFetchCalls)
+	}
+	if len(staleProbed) != 2 || staleProbed[0] != "retired-model" || staleProbed[1] != "fresh-chat-model" {
+		t.Fatalf("unexpected stale-nim probe sequence (must skip user-disabled-model): %v", staleProbed)
+	}
+	if !s.GetConfig().Providers[0].ModelStatus["user-disabled-model"].Disabled {
+		t.Fatalf("expected user-disabled-model to stay disabled after auto-refresh")
+	}
+
+	// Verify refreshed model list replaced old models (dropping retired-model),
+	// preserved user-disabled-model, and persisted ModelsFetchedAt to SQLite.
+	reloaded := &config.Config{DBPath: dbPath}
+	if err := config.LoadSecretsAndProvidersFromDB(metricsMgr.DB(), reloaded); err != nil {
+		t.Fatalf("reload sqlite: %v", err)
+	}
+	foundFresh := false
+	foundRetired := false
+	for _, m := range reloaded.Providers[0].Models {
+		if m == "fresh-chat-model" {
+			foundFresh = true
+		}
+		if m == "retired-model" {
+			foundRetired = true
+		}
+	}
+	if !foundFresh || foundRetired {
+		t.Fatalf("expected replaced models [user-disabled-model fresh-chat-model] in SQLite, got %v", reloaded.Providers[0].Models)
+	}
+	if _, hasRetiredStatus := reloaded.Providers[0].ModelStatus["retired-model"]; hasRetiredStatus {
+		t.Fatalf("expected retired-model status pruned after replace, got %+v", reloaded.Providers[0].ModelStatus)
+	}
+	if reloaded.Providers[0].ModelsFetchedAt <= 0 {
+		t.Fatalf("expected ModelsFetchedAt persisted after refresh, got %d", reloaded.Providers[0].ModelsFetchedAt)
+	}
+
+	// Empty replacement must be a no-op (never wipe existing models or timestamp).
+	savedTs := reloaded.Providers[0].ModelsFetchedAt
+	if added, updated := s.replaceProviderModels("stale-nim", []string{"", "   "}, savedTs+100); added != 0 || updated != nil {
+		t.Fatalf("expected empty replaceProviderModels to be a no-op, got added=%d updated=%+v", added, updated)
+	}
+	if s.GetConfig().Providers[0].ModelsFetchedAt != savedTs || len(s.GetConfig().Providers[0].Models) != 2 {
+		t.Fatalf("expected empty replaceProviderModels not to mutate state")
+	}
+
+	// handleAPIProviderModelsStatus should persist explicit models_fetched_at and preserve it when omitted.
+	explicitTs := int64(1700001234)
+	wStatus1 := httptest.NewRecorder()
+	s.handleAPIProviderModelsStatus(wStatus1, httptest.NewRequest("POST", "/api/providers/models/status", strings.NewReader(`{"provider":"stale-nim","models":["user-disabled-model","fresh-chat-model"],"model_status":{"user-disabled-model":{"available":true,"disabled":true,"updated_at":100}},"models_fetched_at":1700001234}`)))
+	if wStatus1.Code != http.StatusOK || s.GetConfig().Providers[0].ModelsFetchedAt != explicitTs {
+		t.Fatalf("expected models_fetched_at=%d saved, got code=%d ts=%d", explicitTs, wStatus1.Code, s.GetConfig().Providers[0].ModelsFetchedAt)
+	}
+	wStatus2 := httptest.NewRecorder()
+	s.handleAPIProviderModelsStatus(wStatus2, httptest.NewRequest("POST", "/api/providers/models/status", strings.NewReader(`{"provider":"stale-nim","models":["user-disabled-model","fresh-chat-model"],"model_status":{"user-disabled-model":{"available":true,"disabled":true,"updated_at":100}}}`)))
+	if wStatus2.Code != http.StatusOK || s.GetConfig().Providers[0].ModelsFetchedAt != explicitTs {
+		t.Fatalf("expected models_fetched_at=%d preserved when omitted, got code=%d ts=%d", explicitTs, wStatus2.Code, s.GetConfig().Providers[0].ModelsFetchedAt)
+	}
+
+	// 2. Provider with 0 cached models auto-fetches /models once and succeeds.
+	w2 := httptest.NewRecorder()
+	s.handleAPIProviderTest(w2, httptest.NewRequest("POST", "/api/providers/test", strings.NewReader(`{"provider":"empty-prov"}`)))
+	if w2.Code != http.StatusOK ||
+		!strings.Contains(w2.Body.String(), `"status":"healthy"`) ||
+		!strings.Contains(w2.Body.String(), `"model":"empty-fresh-model"`) ||
+		!strings.Contains(w2.Body.String(), `"models_refreshed":true`) {
+		t.Fatalf("expected empty provider auto-fetch to succeed, got %d: %s", w2.Code, w2.Body.String())
+	}
+	if emptyFetchCalls != 1 {
+		t.Fatalf("expected exactly 1 /models fetch for empty provider, got %d", emptyFetchCalls)
+	}
+	if s.GetConfig().Providers[1].ModelsFetchedAt <= 0 {
+		t.Fatalf("expected empty provider ModelsFetchedAt recorded after auto-fetch")
+	}
+
+	// 3. handleAPIFetchModels returns fetched_at on non-Vertex upstream success.
+	wFetch := httptest.NewRecorder()
+	s.handleAPIFetchModels(wFetch, httptest.NewRequest("POST", "/api/providers/fetch-models", strings.NewReader(`{"name":"empty-prov","type":"openai_chat"}`)))
+	if wFetch.Code != http.StatusOK || !strings.Contains(wFetch.Body.String(), `"fetched_at":`) {
+		t.Fatalf("expected handleAPIFetchModels to include fetched_at, got %d: %s", wFetch.Code, wFetch.Body.String())
+	}
+}
+
+func TestModelProbeReturnsRetryAfterMsOnRateLimit(t *testing.T) {
+	client := &http.Client{
+		Transport: responseTransport(func(req *http.Request) (*http.Response, error) {
+			hdr := make(http.Header)
+			hdr.Set("Retry-After", "12")
+			hdr.Set("Content-Type", "application/json")
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     hdr,
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"Rate limit reached"}}`)),
+			}, nil
+		}),
+	}
+
+	cfg := &config.Config{
+		Providers: []config.ProviderConfig{
+			{
+				Name:    "groq-test",
+				Type:    "openai_chat",
+				BaseURL: "https://api.groq.com/openai/v1",
+				APIKey:  "gsk-test",
+				Models:  []string{"llama-3.3-70b-versatile"},
+				ModelStatus: map[string]config.ModelHealth{
+					"llama-3.3-70b-versatile": {Available: true, LatencyMs: 95, UpdatedAt: 1700000100},
+				},
+			},
+		},
+		ActiveProviders: []string{"groq-test"},
+	}
+	registry := adapter.NewRegistry()
+	s := NewServer(cfg, router.NewRouter(cfg, client, nil, registry), nil, client, registry, "")
+
+	w := httptest.NewRecorder()
+	s.handleAPIModelTest(w, httptest.NewRequest("POST", "/api/models/test", strings.NewReader(`{"provider":"groq-test","model":"llama-3.3-70b-versatile","persist":true}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK wrapper for probe error, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"retry_after_ms":12000`) {
+		t.Fatalf("expected retry_after_ms=12000 in response, got: %s", w.Body.String())
+	}
+	st := s.GetConfig().Providers[0].ModelStatus["llama-3.3-70b-versatile"]
+	if !st.Available || st.LatencyMs != 95 {
+		t.Fatalf("expected transient 429 to preserve healthy model status, got %+v", st)
+	}
+}
+
+func TestClassifyModelVideoPrecedenceAndAudioModels(t *testing.T) {
+	cases := []struct {
+		model    string
+		wantChat bool
+		wantCat  string
+	}{
+		{"kling-v3-standard-image-to-video", false, "video_gen"},
+		{"minimax-h3-max-image-to-video", false, "video_gen"},
+		{"gpt-image-2", false, "image_gen"},
+		{"whisper-large-v3", false, "audio_transcribe"},
+		{"whisper-large-v3-turbo", false, "audio_transcribe"},
+		{"Voxtral-Mini-3B-2507", false, "audio_transcribe"},
+		{"Voxtral-Small-24B-2507", false, "audio_transcribe"},
+		{"gpt-4o-mini", true, "chat"},
+	}
+	for _, tc := range cases {
+		gotChat, gotCat, _ := classifyModel(tc.model)
+		if gotChat != tc.wantChat || gotCat != tc.wantCat {
+			t.Errorf("classifyModel(%q) = (%v, %q), want (%v, %q)", tc.model, gotChat, gotCat, tc.wantChat, tc.wantCat)
+		}
+		if config.IsChatCapableModelName(tc.model) != tc.wantChat {
+			t.Errorf("IsChatCapableModelName(%q) = %v, want %v", tc.model, config.IsChatCapableModelName(tc.model), tc.wantChat)
+		}
+	}
+}
+
+func TestLocalNoAuthAutoFetchAnd429PreservesHealthyProviderMetrics(t *testing.T) {
+	// 1. Word-bounded 429 detection avoids false positives on IDs/ports while matching compact JSON/status:429.
+	for _, msg := range []string{
+		"upstream failed: request_id=12342956",
+		"dial tcp 127.0.0.1:4290: connection refused",
+		"dial tcp 127.0.0.1:11429: connection refused",
+		"error code req_429 failed",
+	} {
+		if isRateLimit429ProbeError(msg) {
+			t.Fatalf("expected isRateLimit429ProbeError(%q) to be false", msg)
+		}
+	}
+	for _, msg := range []string{
+		"upstream returned HTTP 429: too many requests",
+		`{"error":{"code":429,"message":"Resource exhausted"}}`,
+		"status:429",
+		"status=429",
+		"error (429)",
+		"rate_limit_exceeded",
+		"RESOURCE_EXHAUSTED",
+	} {
+		if !isRateLimit429ProbeError(msg) {
+			t.Fatalf("expected isRateLimit429ProbeError(%q) to be true", msg)
+		}
+	}
+
+	// 1b. pickProviderTestCandidates skips non-chat and disabled models instead of falling back to them.
+	nonChatOnly := &config.ProviderConfig{
+		Name:   "non-chat-only",
+		Models: []string{"whisper-large-v3", "nvidia/nvclip", "disabled-chat"},
+		ModelStatus: map[string]config.ModelHealth{
+			"disabled-chat": {Available: true, Disabled: true},
+		},
+	}
+	if cands := pickProviderTestCandidates(nonChatOnly, 5); len(cands) != 0 {
+		t.Fatalf("expected no chat test candidates when only non-chat/disabled models exist, got %v", cands)
+	}
+
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "gateway.db")
+	metricsMgr, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatalf("InitMetrics: %v", err)
+	}
+	defer metricsMgr.Close()
+
+	var sawAuthHeaderOnModels bool
+	client := &http.Client{
+		Transport: responseTransport(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Host == "127.0.0.1:11434" {
+				if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/models") {
+					if req.Header.Get("Authorization") != "" {
+						sawAuthHeaderOnModels = true
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"qwen2.5-coder:7b"}]}`)),
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"pong"}}]}`)),
+				}, nil
+			}
+			// Healthy remote provider hitting transient 429.
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"Too many requests"}}`)),
+			}, nil
+		}),
+	}
+
+	cfg := &config.Config{
+		DBPath:          dbPath,
+		ActiveProviders: []string{"local-ollama", "healthy-groq"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:    "local-ollama",
+				Type:    "openai_chat",
+				BaseURL: "http://127.0.0.1:11434/v1",
+				APIKey:  "",
+				Models:  nil,
+			},
+			{
+				Name:    "healthy-groq",
+				Type:    "openai_chat",
+				BaseURL: "https://api.groq.com/openai/v1",
+				APIKey:  "gsk-test",
+				Models:  []string{"llama-3.3-70b-versatile"},
+				ModelStatus: map[string]config.ModelHealth{
+					"llama-3.3-70b-versatile": {Available: true, LatencyMs: 80, UpdatedAt: 1700000100},
+				},
+			},
+		},
+	}
+	registry := adapter.NewRegistry()
+	s := NewServer(cfg, router.NewRouter(cfg, client, metricsMgr, registry), metricsMgr, client, registry, "")
+
+	// 2. Local no-auth provider with 0 models auto-fetches /models without API key and succeeds.
+	wLocal := httptest.NewRecorder()
+	s.handleAPIProviderTest(wLocal, httptest.NewRequest("POST", "/api/providers/test", strings.NewReader(`{"provider":"local-ollama"}`)))
+	if wLocal.Code != http.StatusOK || !strings.Contains(wLocal.Body.String(), `"status":"healthy"`) || !strings.Contains(wLocal.Body.String(), `"models_refreshed":true`) {
+		t.Fatalf("expected local no-auth provider auto-fetch test to succeed, got %d: %s", wLocal.Code, wLocal.Body.String())
+	}
+	if sawAuthHeaderOnModels {
+		t.Fatalf("expected no Authorization header on local no-auth /models fetch")
+	}
+
+	// 3. Transient 429 on an already-healthy provider must not degrade provider-level metrics health.
+	metricsMgr.RecordProbeStatus("healthy-groq", 80*time.Millisecond, nil)
+	w429 := httptest.NewRecorder()
+	s.handleAPIProviderTest(w429, httptest.NewRequest("POST", "/api/providers/test", strings.NewReader(`{"provider":"healthy-groq"}`)))
+	if w429.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK wrapper on 429 provider test, got %d: %s", w429.Code, w429.Body.String())
+	}
+	for _, ph := range metricsMgr.GetDashboardData(s.GetConfig()).Providers {
+		if ph.Name == "healthy-groq" && ph.Status != "healthy" {
+			t.Fatalf("expected transient 429 on already-healthy provider to keep metrics healthy, got %+v", ph)
 		}
 	}
 }

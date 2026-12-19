@@ -207,6 +207,7 @@ type ProviderConfig struct {
 	CredentialsJSON string                 `json:"credentials_json,omitempty" toml:"credentials_json,omitempty"`
 	Models          []string               `json:"models" toml:"models"`
 	ModelStatus     map[string]ModelHealth `json:"model_status,omitempty" toml:"model_status,omitempty"`
+	ModelsFetchedAt int64                  `json:"models_fetched_at,omitempty" toml:"models_fetched_at,omitempty"`
 	QuotaSpec       *QuotaSpec             `json:"quota_spec,omitempty" toml:"quota_spec,omitempty"`
 	ModelQuotas     map[string]QuotaSpec   `json:"model_quotas,omitempty" toml:"model_quotas,omitempty"`
 }
@@ -317,7 +318,7 @@ func IsChatCapableModelName(name string) bool {
 	if nl == "" {
 		return false
 	}
-	for _, nonChat := range []string{"embedding", "transcribe", "-tts", "tts-preview", "image", "imagen", "lyria", "robotics", "banana", "computer-use"} {
+	for _, nonChat := range []string{"embedding", "nv-embed", "nvclip", "rerank", "transcribe", "whisper", "voxtral", "-tts", "tts-preview", "image", "imagen", "-video", "video-", "/video", "lyria", "robotics", "banana", "computer-use"} {
 		if strings.Contains(nl, nonChat) {
 			return false
 		}

@@ -480,10 +480,10 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
     return rawMsg
   }
 
-  const getRestartHintMessage = (agentId: string): string => {
+  const getRestartHintMessage = (agentId: string, mode?: 'gateway' | 'direct' | 'restore'): string => {
     switch (agentId) {
       case 'claude':
-        return t('agents.hint_restart_claude')
+        return mode === 'gateway' ? t('agents.hint_restart_claude') : t('agents.hint_restart_claude_basic')
       case 'codex':
         return t('agents.hint_restart_codex')
       case 'opencode':
@@ -504,14 +504,15 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
   const updateActivationHint = (
     agentId: string,
     kind: 'live' | 'restart',
-    freshAgents: AgentInfo[]
+    freshAgents: AgentInfo[],
+    mode?: 'gateway' | 'direct' | 'restore'
   ) => {
     const runningCount = freshAgents.find((a) => a.id === agentId)?.running_sessions ?? 0
     setActivationHints((prev) => ({
       ...prev,
       [agentId]: {
         kind,
-        message: kind === 'live' ? t('agents.hint_live_no_restart') : getRestartHintMessage(agentId),
+        message: kind === 'live' ? t('agents.hint_live_no_restart') : getRestartHintMessage(agentId, mode),
         runningCount,
       },
     }))
@@ -532,7 +533,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
       const res = await api.applyAgent(id, targetModel || undefined)
       const freshAgents = await loadAll()
       void onAgentStateChanged?.()
-      updateActivationHint(id, isLiveUpdate ? 'live' : 'restart', freshAgents)
+      updateActivationHint(id, isLiveUpdate ? 'live' : 'restart', freshAgents, 'gateway')
       setTestResult((prev) => {
         if (!prev[id]) return prev
         const next = { ...prev }
@@ -570,7 +571,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
       })
       const freshAgents = await loadAll()
       void onAgentStateChanged?.()
-      updateActivationHint(agentId, 'restart', freshAgents)
+      updateActivationHint(agentId, 'restart', freshAgents, 'direct')
       setTestResult((prev) => {
         if (!prev[agentId]) return prev
         const next = { ...prev }
@@ -602,7 +603,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
       const res = await api.restoreAgent(id)
       const freshAgents = await loadAll()
       void onAgentStateChanged?.()
-      updateActivationHint(id, 'restart', freshAgents)
+      updateActivationHint(id, 'restart', freshAgents, 'restore')
       setTestResult((prev) => {
         const next = { ...prev }
         delete next[id]
@@ -2198,7 +2199,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
                                     isGatewayActive,
                                   })
                                 }
-                                className="inline-flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-50/80 hover:bg-purple-50/60 border border-slate-200 hover:border-purple-300 text-xs transition-all cursor-pointer group min-w-[164px] max-w-[220px]"
+                                className="inline-flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-50/80 hover:bg-purple-50/60 border border-slate-200 hover:border-purple-300 text-xs transition-all cursor-pointer group min-w-[164px] max-w-[300px]"
                               >
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   {curGwModel === 'auto' ? (
@@ -2231,7 +2232,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
                                     providerName: selectedProvObj?.name || '',
                                   })
                                 }
-                                className="inline-flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-50/80 hover:bg-sky-50/60 border border-slate-200 hover:border-sky-300 text-xs transition-all cursor-pointer group min-w-[172px] max-w-[240px]"
+                                className="inline-flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-50/80 hover:bg-sky-50/60 border border-slate-200 hover:border-sky-300 text-xs transition-all cursor-pointer group min-w-[172px] max-w-[300px]"
                               >
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   {selectedProvObj ? (
@@ -3591,20 +3592,50 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
                   }))
                 })
               })()
-            : gatewayModels.length > 0
-            ? gatewayModels.filter((m) => !m.is_auto && m.id.toLowerCase() !== 'auto')
-            : gatewaySelectableModels
-                .filter((m) => m !== 'auto')
-                .map((m) => ({
-                  id: m,
-                  object: 'model',
-                  created: 0,
-                  owned_by: 'gateway',
-                  providers: providers
-                    .filter((p) => getAvailableModelsOfProvider(p).includes(m))
-                    .map((p) => p.name),
-                  available: true,
-                }))
+            : (() => {
+                const rawList =
+                  gatewayModels.length > 0
+                    ? gatewayModels.filter((m) => !m.is_auto && m.id.toLowerCase() !== 'auto')
+                    : gatewaySelectableModels
+                        .filter((m) => m !== 'auto')
+                        .map((m) => ({
+                          id: m,
+                          object: 'model',
+                          created: 0,
+                          owned_by: 'gateway',
+                          providers: providers
+                            .filter((p) => getAvailableModelsOfProvider(p).includes(m))
+                            .map((p) => p.name),
+                          available: true,
+                        }))
+                const curTargetModel =
+                  modelPickerState?.agentId === '__custom_prompt__'
+                    ? gwModelDraft['__custom_prompt__'] || 'auto'
+                    : (modelPickerState ? gwModelDraft[modelPickerState.agentId] : '') || gatewayDefaultModel || 'auto'
+                if (
+                  curTargetModel &&
+                  curTargetModel !== 'auto' &&
+                  !rawList.some((m) => m.id === curTargetModel || curTargetModel.endsWith(`/${m.id}`))
+                ) {
+                  const slashIdx = curTargetModel.indexOf('/')
+                  const prefix = slashIdx > 0 ? curTargetModel.slice(0, slashIdx) : ''
+                  const isPinned = Boolean(prefix && providers.some((p) => p.name === prefix))
+                  const bare = isPinned ? curTargetModel.slice(slashIdx + 1) : curTargetModel
+                  const pinnedP = isPinned ? prefix : ''
+                  return [
+                    {
+                      id: bare,
+                      object: 'model',
+                      created: 0,
+                      owned_by: pinnedP || 'gateway',
+                      providers: pinnedP ? [pinnedP] : [],
+                      available: true,
+                    },
+                    ...rawList,
+                  ]
+                }
+                return rawList
+              })()
         }
         onSetDefaultModel={async (modelId, providerName) => {
           if (!modelPickerState) return

@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { api, GatewayConfig, ProviderConfig, ProviderHealth, LogItem, FrozenProviderStatus } from '../api'
+import { api, GatewayConfig, ModelHealth, ProviderConfig, ProviderHealth, QuotaSpec, LogItem, FrozenProviderStatus } from '../api'
 import {
   Plus,
   Edit2,
@@ -32,6 +32,7 @@ import {
   Cloud,
   ChevronDown,
   Snowflake,
+  Zap,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -41,6 +42,7 @@ import {
   splitModelNamesInput,
   type ModelCategoryInfo,
   type ModelSelectorItem,
+  type ModelBatchProgress,
   type ModelBatchToggleMode,
 } from '../components/ProviderModelSelector'
 export { getModelCategoryInfo, type ModelCategoryInfo }
@@ -152,6 +154,144 @@ const isQuotaOrRateLimitProbeError = (raw?: string): boolean => {
     msg.includes('insufficient balance') ||
     msg.includes('payment required')
   )
+}
+
+const isRateLimit429Error = (raw?: string): boolean => {
+  const msg = (raw || '').toLowerCase()
+  return (
+    /(?:^|[^0-9a-zA-Z_])429(?:[^0-9a-zA-Z_]|$)/.test(msg) ||
+    msg.includes('rate_limit') ||
+    msg.includes('rate limit') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('too many requests')
+  )
+}
+
+const isModelsEndpointUnsupported = (res: { status?: number; error?: string }): boolean => {
+  if (res.status === 404 || res.status === 405 || res.status === 501) return true
+  return /\breturned HTTP (404|405|501)\b/i.test(res.error || '')
+}
+
+const getFallbackSafeDelayMs = (type?: string, baseURL?: string, providerName?: string): number => {
+  if (isLocalNoAuthEndpoint(baseURL || '')) {
+    return 0
+  }
+  const normType = (type || '').toLowerCase()
+  const normUrl = (baseURL || '').toLowerCase()
+  const normName = (providerName || '').toLowerCase()
+
+  // 1. Cerebras (Free Trial 5 RPM -> ~6s safe delay)
+  if (normUrl.includes('cerebras.ai') || normName.includes('cerebras')) {
+    return 6000
+  }
+  // 2. Groq (Free tier 10-15 RPM -> ~5s safe delay)
+  if (normUrl.includes('groq.com') || normName.includes('groq')) {
+    return 5000
+  }
+  // 3. Google AI Studio (Free tier 5-15 RPM -> 4.5s safe delay)
+  if (
+    isAiStudioProviderType(normType) ||
+    normUrl.includes('generativelanguage.googleapis.com') ||
+    normName.includes('aistudio') ||
+    normName.includes('google-gemini')
+  ) {
+    return 4500
+  }
+  // 4. OpenRouter :free / Agnes AI (~20 RPM -> 3.2s safe delay)
+  if (normUrl.includes('openrouter.ai') || normName.includes('openrouter')) {
+    return 3200
+  }
+  if (normUrl.includes('agnes') || normName.includes('agnes')) {
+    return 3200
+  }
+  // 5. NVIDIA NIM (shared endpoints ~40 RPM -> 1.8s safe delay)
+  if (normUrl.includes('nvidia.com') || normName.includes('nvidia') || /(?:^|[-_])nim(?:$|[-_])/.test(normName)) {
+    return 1800
+  }
+  // 6. GCP Vertex AI (project tier dynamic -> 1.5s safe delay)
+  if (isVertexProviderType(normType) || normUrl.includes('aiplatform.googleapis.com') || normName.includes('vertex')) {
+    return 1500
+  }
+  // 7. ModelScope / Z.ai / Zhipu (dynamic concurrency & quota -> 1.5s safe delay)
+  if (normUrl.includes('modelscope') || normName.includes('modelscope')) {
+    return 1500
+  }
+  if (
+    normUrl.includes('bigmodel.cn') ||
+    normUrl.includes('z.ai') ||
+    normName.includes('zhipu') ||
+    normName.includes('z-ai')
+  ) {
+    return 1500
+  }
+  // 8. Mistral AI (strict 1 RPS organization limit -> 1.2s to leave jitter headroom)
+  if (normUrl.includes('mistral.ai') || normName.includes('mistral')) {
+    return 1200
+  }
+  // 9. Conservative default floor for other commercial upstream APIs (75 RPM equivalent, replacing aggressive 500ms/120 RPM)
+  return 800
+}
+
+const getProbeDelayMs = (
+  params: {
+    type?: string
+    baseURL?: string
+    name?: string
+    quotaSpec?: QuotaSpec
+    modelQuotas?: Record<string, QuotaSpec>
+  },
+  modelName: string
+): number => {
+  if (isLocalNoAuthEndpoint(params.baseURL || '')) {
+    return 0
+  }
+  const modelRpm = params.modelQuotas?.[modelName]?.rpm || 0
+  const provRpm = params.quotaSpec?.rpm || 0
+  const effectiveRpm = modelRpm > 0 ? modelRpm : provRpm
+  if (effectiveRpm > 0) {
+    // Spread probes across the sliding minute window with 15% headroom,
+    // bounded to [400ms, 6000ms] so high-RPM APIs stay gentle and low-RPM APIs don't stall the UI.
+    return Math.min(6000, Math.max(400, Math.ceil((60_000 / effectiveRpm) * 1.15)))
+  }
+  return getFallbackSafeDelayMs(params.type, params.baseURL, params.name)
+}
+
+const parseRetryCooldownMs = (res?: { retry_after_ms?: number; error?: string }, streak = 1): number => {
+  if (res?.retry_after_ms && res.retry_after_ms > 0) {
+    return Math.min(45000, Math.max(2000, res.retry_after_ms))
+  }
+  const text = res?.error || ''
+  const secMatch =
+    text.match(/try again in ([\d\.]+)s/i) ||
+    text.match(/retry after ([\d\.]+)s?/i) ||
+    text.match(/wait ([\d\.]+)s/i) ||
+    text.match(/reset in ([\d\.]+)s/i)
+  if (secMatch && secMatch[1]) {
+    const s = parseFloat(secMatch[1])
+    if (!isNaN(s) && s > 0) {
+      return Math.min(45000, Math.max(2000, Math.ceil(s * 1000)))
+    }
+  }
+  return Math.min(25000, 6000 + (streak - 1) * 4000)
+}
+
+const countdownWithSignal = async (
+  cooldownMs: number,
+  signal: AbortSignal,
+  onTick: (remSec: number) => void
+): Promise<void> => {
+  let remMs = cooldownMs
+  while (remMs > 0) {
+    if (signal.aborted) return
+    const remSec = Math.ceil(remMs / 1000)
+    onTick(remSec)
+    const step = Math.min(remMs, 1000)
+    await sleepWithSignal(step, signal)
+    remMs -= step
+  }
+  if (!signal.aborted) {
+    onTick(0)
+  }
 }
 
 const toFreeLLMPathSlug = (raw: string) =>
@@ -1013,7 +1153,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
 
   const isPillSelected = (p: ModelPill): boolean => p.selected !== false
 
+  const MODELS_REFETCH_TTL_SEC = 7 * 24 * 60 * 60
+
   const [modelPills, setModelPills] = useState<ModelPill[]>([])
+  const [formModelsFetchedAt, setFormModelsFetchedAt] = useState<number | undefined>(undefined)
   const [modalSelectorResetNonce, setModalSelectorResetNonce] = useState(0)
   const [modelViewMode, setModelViewMode] = useState<'pills' | 'text'>('pills')
   const [isBatchTesting, setIsBatchTesting] = useState(false)
@@ -1141,7 +1284,9 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     >
   >({})
   const [sourceFilter, setSourceFilter] = useState<'all' | 'local' | 'cloud'>('all')
-  const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'available' | 'unavailable'>('available')
+  const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'available' | 'unavailable' | 'needs_retry'>('available')
+  const pendingCardBatchRef = useRef<string>('')
+  const [pendingBatchStart, setPendingBatchStart] = useState<{ provider: string; models: string[] } | null>(null)
   const [checkedProviderIds, setCheckedProviderIds] = useState<string[]>([])
   const [bulkTesting, setBulkTesting] = useState(false)
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number; ok: number; fail: number } | null>(null)
@@ -1185,18 +1330,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     setCardHasUnsavedChanges(false)
   }, [])
   batchBusyRef.current = cardBatchTesting || bulkTesting || isBatchTesting || isVerifyingAuth
-  const [cardBatchProgress, setCardBatchProgress] = useState<{
-    total: number
-    completed: number
-    available: number
-    unavailable: number
-  } | null>(null)
-  const [modalBatchProgress, setModalBatchProgress] = useState<{
-    total: number
-    completed: number
-    available: number
-    unavailable: number
-  } | null>(null)
+  const [cardBatchProgress, setCardBatchProgress] = useState<ModelBatchProgress | null>(null)
+  const [modalBatchProgress, setModalBatchProgress] = useState<ModelBatchProgress | null>(null)
 
   const cardSelectorItems: ModelSelectorItem[] = useMemo(
     () =>
@@ -1291,7 +1426,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
             ? dirtyOverrides[m]
             : saved !== undefined
               ? !saved.disabled && !isLegacyDisabled && !isCloudDeprecated
-              : true
+              : getModelCategoryInfo(m).isChat
           next[m] = {
             status: restoredStatus,
             latency: saved?.latency_ms,
@@ -1301,6 +1436,10 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         })
         return next
       })
+      if (pendingCardBatchRef.current === prov.name && mergedList.length > 0) {
+        pendingCardBatchRef.current = ''
+        setPendingBatchStart({ provider: prov.name, models: mergedList })
+      }
     } else {
       cardHydratedProviderRef.current = ''
       setCardModelStatus({})
@@ -1432,7 +1571,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         [modelName]: {
           status: 'skipped',
           error: cat.desc,
-          enabled: prev[modelName]?.enabled ?? true,
+          enabled: false,
         },
       }))
       showToast(t('providers.toast_skip_non_chat', { model: modelName, label: cat.label, desc: cat.desc }), 'info')
@@ -1564,16 +1703,52 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     return statusMap
   }
 
-  const handleCardBatchTestAll = async (targetModels: string[]) => {
+  const handleCardBatchTestAll = async (targetModels: string[], opts?: { isFilteredSubset?: boolean }) => {
     const prov = rawConfig?.providers?.find((p) => p.name === selectedId) || rawConfig?.providers?.[0]
-    if (!prov) return
-    const allModels = Object.keys(cardModelStatus)
-    if (targetModels.length === 0) return
+    if (!prov || cardBatchTesting || cardFetching) return
+    let effectiveProv = prov
+    let effectiveCardStatus = cardModelStatus
+    let allModels = Object.keys(cardModelStatus)
+    let effectiveTargetModels = targetModels
+
+    const nowSec = Math.floor(Date.now() / 1000)
+    const isStale = !prov.models_fetched_at || nowSec - prov.models_fetched_at >= MODELS_REFETCH_TTL_SEC
+    const canAutoFetch =
+      !isVertexProviderType(prov.type) &&
+      !hasUnfilledCloudflareAccountID(prov.base_url || '') &&
+      (isLocalNoAuthEndpoint(prov.base_url || '') || Boolean((prov.api_key || '').trim()))
+
+    const wasEmptyBeforeRefresh = allModels.length === 0
+    if ((wasEmptyBeforeRefresh || (!opts?.isFilteredSubset && isStale)) && canAutoFetch) {
+      const fetchRes = await handleCardFetchModels(prov, {
+        skipAutoTest: true,
+        silentNonAuthError: !wasEmptyBeforeRefresh,
+      })
+      if (!fetchRes.ok) {
+        const allowFallback =
+          !wasEmptyBeforeRefresh &&
+          (isModelsEndpointUnsupported(fetchRes) || !isAuthProbeError(fetchRes.error))
+        if (!allowFallback) {
+          return
+        }
+      } else {
+        effectiveProv = fetchRes.updatedProv || prov
+        effectiveCardStatus = fetchRes.cardStatus || cardModelStatus
+        allModels = fetchRes.models
+        // After refreshing a non-empty list, skip models the user already unchecked (e.g. disabled or non-chat).
+        const enabledAfterRefresh = fetchRes.models.filter((m) => effectiveCardStatus[m]?.enabled !== false)
+        const hasEnabledChatAfterRefresh = enabledAfterRefresh.some((m) => getModelCategoryInfo(m).isChat)
+        effectiveTargetModels =
+          !wasEmptyBeforeRefresh && hasEnabledChatAfterRefresh ? enabledAfterRefresh : fetchRes.models
+      }
+    }
+
+    if (effectiveTargetModels.length === 0) return
 
     const chatModels: string[] = []
     const specialModels: string[] = []
 
-    targetModels.forEach((m) => {
+    effectiveTargetModels.forEach((m) => {
       const cat = getModelCategoryInfo(m)
       if (cat.isChat) {
         chatModels.push(m)
@@ -1584,11 +1759,11 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     if (chatModels.length === 0) return
 
     const enabledChatSet = new Set(
-      allModels.filter((m) => getModelCategoryInfo(m).isChat && cardModelStatus[m]?.enabled !== false)
+      allModels.filter((m) => getModelCategoryInfo(m).isChat && effectiveCardStatus[m]?.enabled !== false)
     )
     const initialEnabledMap: Record<string, boolean> = {}
     allModels.forEach((m) => {
-      initialEnabledMap[m] = cardModelStatus[m]?.enabled !== false
+      initialEnabledMap[m] = effectiveCardStatus[m]?.enabled !== false
     })
     const probedEnabledChatCount = chatModels.filter((m) => enabledChatSet.has(m)).length
     const isPartialProbe = enabledChatSet.size === 0 || probedEnabledChatCount < enabledChatSet.size
@@ -1607,22 +1782,21 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       unavailable: 0,
     })
 
-    setCardModelStatus((prev) => {
-      const next = { ...prev }
-      chatModels.forEach((m) => {
-        next[m] = { ...(next[m] || { enabled: true }), status: 'testing', error: undefined }
+    if (specialModels.length > 0) {
+      setCardModelStatus((prev) => {
+        const next = { ...prev }
+        specialModels.forEach((m) => {
+          const cat = getModelCategoryInfo(m)
+          next[m] = {
+            ...(next[m] || { enabled: false }),
+            status: 'skipped',
+            error: cat.desc,
+            enabled: false,
+          }
+        })
+        return next
       })
-      specialModels.forEach((m) => {
-        const cat = getModelCategoryInfo(m)
-        next[m] = {
-          ...(next[m] || { enabled: true }),
-          status: 'skipped',
-          error: cat.desc,
-          enabled: prev[m]?.enabled ?? true,
-        }
-      })
-      return next
-    })
+    }
 
     let completedCount = 0
     let testedCount = 0
@@ -1633,23 +1807,49 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     let lastEnabledError = ''
     const batchUpdates: Record<string, { available: boolean; latencyMs?: number; error?: string; updatedAt?: number }> = {}
     const probedOutcomes: Record<string, 'healthy' | 'error'> = {}
+    let rateLimitStreak = 0
+    let rateLimitedSlowdown = false
+    let rateLimitPaused = false
+    let skippedRemaining = 0
+    let preservedHealthy429Count = 0
 
-    const isVertex = isVertexProviderType(prov.type)
     for (let i = 0; i < chatModels.length; i++) {
       if (runId !== cardBatchRunRef.current || controller.signal.aborted) {
         applyLocalModelProbeStatuses(prov.name, batchUpdates)
         return
       }
-      if (isVertex && i > 0) {
-        await sleepWithSignal(1000, controller.signal)
-        if (runId !== cardBatchRunRef.current || controller.signal.aborted) {
-          applyLocalModelProbeStatuses(prov.name, batchUpdates)
-          return
+      const m = chatModels[i]
+      if (i > 0) {
+        const baseDelayMs = getProbeDelayMs(
+          {
+            type: effectiveProv.type,
+            baseURL: effectiveProv.base_url,
+            name: effectiveProv.name,
+            quotaSpec: effectiveProv.quota_spec,
+            modelQuotas: effectiveProv.model_quotas,
+          },
+          m
+        )
+        const waitMs = rateLimitedSlowdown
+          ? Math.min(8000, Math.max(baseDelayMs * 2, 3000))
+          : baseDelayMs
+        if (waitMs > 0) {
+          await sleepWithSignal(waitMs, controller.signal)
+          if (runId !== cardBatchRunRef.current || controller.signal.aborted) {
+            applyLocalModelProbeStatuses(prov.name, batchUpdates)
+            return
+          }
         }
       }
-      const m = chatModels[i]
       const isEnabledModel = enabledChatSet.has(m)
+      const prevHealthy = effectiveCardStatus[m]?.status === 'success'
+      setCardModelStatus((prev) => ({
+        ...prev,
+        [m]: { ...(prev[m] || { enabled: true }), status: 'testing', error: undefined },
+      }))
       let probeOutcome: 'healthy' | 'error' | 'skipped' = 'error'
+      let lastErrorText = ''
+      let lastRetryAfterMs = 0
       try {
         const res = await api.testModel(
           {
@@ -1668,11 +1868,15 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           { signal: controller.signal }
         )
         if (res.status !== 'skipped') {
-          batchUpdates[m] = {
-            available: res.status === 'healthy',
-            latencyMs: res.latency_ms,
-            error: res.error,
-            updatedAt: res.updated_at,
+          const preserveHealthyOn429 =
+            prevHealthy && res.status === 'error' && isRateLimit429Error(res.error)
+          if (!preserveHealthyOn429) {
+            batchUpdates[m] = {
+              available: res.status === 'healthy',
+              latencyMs: res.latency_ms,
+              error: res.error,
+              updatedAt: res.updated_at,
+            }
           }
         }
         if (runId !== cardBatchRunRef.current || controller.signal.aborted) {
@@ -1680,23 +1884,37 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           return
         }
         probeOutcome = res.status
+        lastErrorText = res.error || ''
+        lastRetryAfterMs = res.retry_after_ms || 0
+        const preserveHealthyOn429 =
+          prevHealthy && probeOutcome === 'error' && isRateLimit429Error(lastErrorText)
         if (probeOutcome === 'healthy' && isEnabledModel) {
           enabledAvailableCount++
           if (res.latency_ms && (enabledAvailableMinLatency === 0 || res.latency_ms < enabledAvailableMinLatency)) {
             enabledAvailableMinLatency = res.latency_ms
           }
-        } else if (probeOutcome === 'error' && isEnabledModel && res.error) {
+        } else if (probeOutcome === 'error' && isEnabledModel && res.error && !preserveHealthyOn429) {
           lastEnabledError = res.error
         }
-        setCardModelStatus((prev) => ({
-          ...prev,
-          [m]: {
-            status: res.status === 'healthy' ? 'success' : res.status === 'skipped' ? 'skipped' : 'error',
-            latency: res.latency_ms,
-            error: res.error,
-            enabled: prev[m]?.enabled ?? true,
-          },
-        }))
+        if (preserveHealthyOn429) {
+          setCardModelStatus((prev) => ({
+            ...prev,
+            [m]: effectiveCardStatus[m] || {
+              status: 'success',
+              enabled: prev[m]?.enabled ?? true,
+            },
+          }))
+        } else {
+          setCardModelStatus((prev) => ({
+            ...prev,
+            [m]: {
+              status: res.status === 'healthy' ? 'success' : res.status === 'skipped' ? 'skipped' : 'error',
+              latency: res.latency_ms,
+              error: res.error,
+              enabled: prev[m]?.enabled ?? true,
+            },
+          }))
+        }
       } catch (err: any) {
         if (runId !== cardBatchRunRef.current || controller.signal.aborted || err?.name === 'AbortError') {
           applyLocalModelProbeStatuses(prov.name, batchUpdates)
@@ -1704,6 +1922,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         }
         probeOutcome = 'error'
         const errMsg = err.message || String(err)
+        lastErrorText = errMsg
         if (isEnabledModel) {
           lastEnabledError = errMsg
         }
@@ -1720,22 +1939,129 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         applyLocalModelProbeStatuses(prov.name, batchUpdates)
         return
       }
+      let is429 = probeOutcome === 'error' && isRateLimit429Error(lastErrorText)
+      if (is429) {
+        rateLimitedSlowdown = true
+        const cooldownMs = parseRetryCooldownMs({ retry_after_ms: lastRetryAfterMs, error: lastErrorText }, rateLimitStreak + 1)
+        await countdownWithSignal(cooldownMs, controller.signal, (remSec) => {
+          if (runId !== cardBatchRunRef.current || controller.signal.aborted) return
+          setCardBatchProgress((prev) =>
+            prev ? { ...prev, coolingDownSec: remSec, rateLimitedSlowdown: true } : prev
+          )
+        })
+        if (runId !== cardBatchRunRef.current || controller.signal.aborted) {
+          applyLocalModelProbeStatuses(prov.name, batchUpdates)
+          return
+        }
+        setCardBatchProgress((prev) => (prev ? { ...prev, coolingDownSec: undefined } : prev))
+        try {
+          const retryRes = await api.testModel(
+            {
+              project_id: prov.project_id,
+              location: prov.location,
+              provider: prov.name,
+              type: prov.type,
+              auth_type: prov.auth_type,
+              base_url: prov.base_url,
+              api_key: prov.api_key,
+              credentials_json: prov.credentials_json,
+              model: m,
+              persist: true,
+              defer_auto_disable: true,
+            },
+            { signal: controller.signal }
+          )
+          const retryPreserveHealthy =
+            prevHealthy && retryRes.status === 'error' && isRateLimit429Error(retryRes.error)
+          if (retryRes.status !== 'skipped' && !retryPreserveHealthy) {
+            batchUpdates[m] = {
+              available: retryRes.status === 'healthy',
+              latencyMs: retryRes.latency_ms,
+              error: retryRes.error,
+              updatedAt: retryRes.updated_at,
+            }
+          }
+          if (runId !== cardBatchRunRef.current || controller.signal.aborted) {
+            applyLocalModelProbeStatuses(prov.name, batchUpdates)
+            return
+          }
+          probeOutcome = retryRes.status
+          lastErrorText = retryRes.error || ''
+          is429 = probeOutcome === 'error' && isRateLimit429Error(lastErrorText)
+          if (probeOutcome === 'healthy' && isEnabledModel) {
+            lastEnabledError = ''
+            enabledAvailableCount++
+            if (retryRes.latency_ms && (enabledAvailableMinLatency === 0 || retryRes.latency_ms < enabledAvailableMinLatency)) {
+              enabledAvailableMinLatency = retryRes.latency_ms
+            }
+          } else if (probeOutcome === 'error' && isEnabledModel && retryRes.error && !retryPreserveHealthy) {
+            lastEnabledError = retryRes.error
+          }
+          setCardModelStatus((prev) => ({
+            ...prev,
+            [m]: retryPreserveHealthy
+              ? effectiveCardStatus[m]
+              : {
+                  status: retryRes.status === 'healthy' ? 'success' : retryRes.status === 'skipped' ? 'skipped' : 'error',
+                  latency: retryRes.latency_ms,
+                  error: retryRes.error,
+                  enabled: prev[m]?.enabled ?? true,
+                },
+          }))
+        } catch (err: any) {
+          if (runId !== cardBatchRunRef.current || controller.signal.aborted || err?.name === 'AbortError') {
+            applyLocalModelProbeStatuses(prov.name, batchUpdates)
+            return
+          }
+          if (prevHealthy && effectiveCardStatus[m]) {
+            setCardModelStatus((prev) => ({
+              ...prev,
+              [m]: effectiveCardStatus[m],
+            }))
+          }
+        }
+      }
+      if (runId !== cardBatchRunRef.current || controller.signal.aborted) {
+        applyLocalModelProbeStatuses(prov.name, batchUpdates)
+        return
+      }
       completedCount++
       if (probeOutcome === 'healthy') {
+        rateLimitStreak = 0
         testedCount++
         availableCount++
         probedOutcomes[m] = 'healthy'
       } else if (probeOutcome === 'error') {
         testedCount++
-        unavailableCount++
-        probedOutcomes[m] = 'error'
+        if (is429) {
+          rateLimitStreak++
+          rateLimitedSlowdown = true
+          if (prevHealthy) {
+            preservedHealthy429Count++
+          } else {
+            unavailableCount++
+          }
+          // Do not write 429 models into probedOutcomes so existing selections stay intact.
+        } else {
+          unavailableCount++
+          rateLimitStreak = 0
+          probedOutcomes[m] = 'error'
+        }
+      } else {
+        rateLimitStreak = 0
       }
       setCardBatchProgress({
         total: chatModels.length,
         completed: completedCount,
         available: availableCount,
         unavailable: unavailableCount,
+        ...(rateLimitedSlowdown ? { rateLimitedSlowdown: true } : {}),
       })
+      if (rateLimitStreak >= 2 && i < chatModels.length - 1) {
+        rateLimitPaused = true
+        skippedRemaining = chatModels.length - 1 - i
+        break
+      }
     }
     if (runId !== cardBatchRunRef.current || controller.signal.aborted) {
       applyLocalModelProbeStatuses(prov.name, batchUpdates)
@@ -1747,35 +2073,44 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     let selectionSaveFailed = false
     let selectionSaveError = ''
     const probedEntries = Object.entries(probedOutcomes)
-    if (availableCount > 0 && probedEntries.length > 0) {
+    const disabledSpecialModels = specialModels.filter((m) => initialEnabledMap[m] !== false)
+    const shouldApplyChatSelection = availableCount > 0 && probedEntries.length > 0
+    if (shouldApplyChatSelection || disabledSpecialModels.length > 0) {
       if (cardDirtyEnabledRef.current.provider !== prov.name) {
         cardDirtyEnabledRef.current = { provider: prov.name, overrides: {} }
       }
-      probedEntries.forEach(([mName, outcome]) => {
-        const nextEnabled = outcome === 'healthy'
-        if (initialEnabledMap[mName] !== nextEnabled) {
-          selectionChanged = true
-          cardDirtyEnabledRef.current.overrides[mName] = nextEnabled
-        }
-      })
-      if (selectionChanged) {
-        setCardModelStatus((prev) => {
-          const next = { ...prev }
-          probedEntries.forEach(([mName, outcome]) => {
-            const cur = next[mName]
-            if (!cur) return
-            const nextEnabled = outcome === 'healthy'
-            if (cur.enabled !== nextEnabled) {
-              next[mName] = { ...cur, enabled: nextEnabled }
-            }
-          })
-          return next
+      if (shouldApplyChatSelection) {
+        probedEntries.forEach(([mName, outcome]) => {
+          const nextEnabled = outcome === 'healthy'
+          if (initialEnabledMap[mName] !== nextEnabled) {
+            selectionChanged = true
+            cardDirtyEnabledRef.current.overrides[mName] = nextEnabled
+          }
         })
+      }
+      disabledSpecialModels.forEach((mName) => {
+        cardDirtyEnabledRef.current.overrides[mName] = false
+      })
+      if (selectionChanged || disabledSpecialModels.length > 0) {
+        if (selectionChanged) {
+          setCardModelStatus((prev) => {
+            const next = { ...prev }
+            probedEntries.forEach(([mName, outcome]) => {
+              const cur = next[mName]
+              if (!cur) return
+              const nextEnabled = outcome === 'healthy'
+              if (cur.enabled !== nextEnabled) {
+                next[mName] = { ...cur, enabled: nextEnabled }
+              }
+            })
+            return next
+          })
+        }
         if (selectedIdRef.current === prov.name) {
           setCardAutoSaveStatus('saving')
         }
         try {
-          const nextSnapshot: typeof cardModelStatus = { ...cardModelStatus }
+          const nextSnapshot: typeof cardModelStatus = { ...effectiveCardStatus }
           Object.entries(batchUpdates).forEach(([mName, upd]) => {
             const prevItem = nextSnapshot[mName] || {
               status: 'idle' as const,
@@ -1788,12 +2123,19 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
               error: upd.error,
             }
           })
-          probedEntries.forEach(([mName, outcome]) => {
-            const cur = nextSnapshot[mName]
-            if (!cur) return
-            nextSnapshot[mName] = { ...cur, enabled: outcome === 'healthy' }
+          disabledSpecialModels.forEach((mName) => {
+            const cat = getModelCategoryInfo(mName)
+            const cur = nextSnapshot[mName] || { status: 'skipped' as const, enabled: false }
+            nextSnapshot[mName] = { ...cur, status: 'skipped', error: cat.desc, enabled: false }
           })
-          const statusMap = buildCardStatusMap(prov, allModels, nextSnapshot, batchUpdates)
+          if (shouldApplyChatSelection) {
+            probedEntries.forEach(([mName, outcome]) => {
+              const cur = nextSnapshot[mName]
+              if (!cur) return
+              nextSnapshot[mName] = { ...cur, enabled: outcome === 'healthy' }
+            })
+          }
+          const statusMap = buildCardStatusMap(effectiveProv, allModels, nextSnapshot, batchUpdates)
           await api.saveProviderModelsStatus({
             provider: prov.name,
             models: allModels,
@@ -1842,7 +2184,13 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         },
       }))
       clearRowTestResult(prov.name)
-    } else if (availableCount === 0 && probedEnabledChatCount > 0 && !isPartialProbe) {
+    } else if (
+      availableCount === 0 &&
+      preservedHealthy429Count === 0 &&
+      probedEnabledChatCount > 0 &&
+      !isPartialProbe &&
+      !rateLimitPaused
+    ) {
       setLiveProviderHealth((prev) => ({
         ...prev,
         [prov.name]: {
@@ -1864,6 +2212,15 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       )
     } else if (selectionSaveFailed) {
       showToast(t('providers.toast_save_failed', { error: selectionSaveError }), 'error')
+    } else if (rateLimitPaused) {
+      showToast(
+        t('providers.toast_batch_paused_ratelimit', {
+          remaining: skippedRemaining,
+          done: testedCount,
+          avail: availableCount,
+        }),
+        'info'
+      )
     } else if (selectionChanged) {
       showToast(
         unavailableCount > 0
@@ -1888,9 +2245,20 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     }
   }
 
-  const handleCardFetchModels = async (overrideProv?: ProviderConfig) => {
+  const handleCardFetchModels = async (
+    overrideProv?: ProviderConfig,
+    opts?: { skipAutoTest?: boolean; silentNonAuthError?: boolean }
+  ): Promise<{
+    ok: boolean
+    models: string[]
+    fetchedAt?: number
+    status?: number
+    cardStatus?: typeof cardModelStatus
+    updatedProv?: ProviderConfig
+    error?: string
+  }> => {
     const prov = overrideProv || rawConfig?.providers?.find((p) => p.name === selectedId) || rawConfig?.providers?.[0]
-    if (!prov) return
+    if (!prov) return { ok: false, models: [] }
     const sequence = ++cardFetchSequence.current
     setCardFetching(true)
     try {
@@ -1900,60 +2268,112 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         base_url: prov.base_url,
         api_key: prov.api_key,
       })
-      if (sequence !== cardFetchSequence.current || selectedIdRef.current !== prov.name) return
-      if (res && res.models && res.models.length > 0) {
-        const existingExtras =
-          cardFetchedExtraModelsRef.current.provider === prov.name
-            ? cardFetchedExtraModelsRef.current.models
-            : []
-        const mergedModels = Array.from(new Set([...prov.models, ...existingExtras, ...res.models]))
-        cardFetchedExtraModelsRef.current = { provider: prov.name, models: mergedModels }
-        if (cardRemovedModelsRef.current.provider === prov.name) {
-          res.models.forEach((m) => cardRemovedModelsRef.current.models.delete(m))
-        }
+      if (sequence !== cardFetchSequence.current || selectedIdRef.current !== prov.name) {
+        return { ok: false, models: [] }
+      }
+      const nextModels = res?.models
+        ? Array.from(new Set(res.models.map((m) => m.trim()).filter(Boolean)))
+        : []
+      if (nextModels.length > 0) {
         const wasEmpty = prov.models.length === 0
-        if (mergedModels.length > prov.models.length && !wasEmpty) {
-          markCardDirty()
-        }
-        setCardModelStatus((prev) => {
-          const next = { ...prev }
-          mergedModels.forEach((m) => {
-            if (!next[m]) {
-              next[m] = { status: 'idle', enabled: true }
-            }
-          })
-          return next
-        })
-        if (wasEmpty && mergedModels.length > 0) {
-          try {
-            await api.saveProviderModelsStatus({
-              provider: prov.name,
-              models: mergedModels,
-              model_status: prov.model_status || {},
-            })
-            resetCardDirty()
-            await loadConfigData(true)
-            showToast(t('providers.toast_fetch_card_ok', { count: res.count }), 'success')
-            const isProvEnabled =
-              overrideProv != null ||
-              rawConfig?.active_providers == null ||
-              rawConfig.active_providers.some((n) => n.toLowerCase() === prov.name.toLowerCase())
-            if (isProvEnabled) {
-              void handleTestConnection(prov.name)
-            }
-          } catch {
-            markCardDirty()
-            showToast(t('providers.toast_fetch_card_ok', { count: res.count }), 'success')
+        const isHydratedCurrent =
+          cardHydratedProviderRef.current === prov.name && selectedIdRef.current === prov.name
+        const nextCardStatus: typeof cardModelStatus = {}
+        nextModels.forEach((m) => {
+          const prevItem = isHydratedCurrent ? cardModelStatus[m] : undefined
+          if (prevItem) {
+            nextCardStatus[m] = prevItem
+            return
           }
-        } else {
-          showToast(t('providers.toast_fetch_card_ok', { count: res.count }), 'success')
+          const saved = prov.model_status?.[m]
+          if (saved) {
+            const isLegacyDisabled = !saved.available && !saved.error && !saved.disabled
+            const isCloudDeprecated = !saved.available && Boolean(saved.error?.startsWith('cloud_deprecated:'))
+            const restoredStatus: 'idle' | 'success' | 'error' = saved.available
+              ? (saved.latency_ms && saved.latency_ms > 0) || (saved.updated_at && saved.updated_at > 0)
+                ? 'success'
+                : 'idle'
+              : saved.error
+                ? 'error'
+                : 'idle'
+            nextCardStatus[m] = {
+              status: restoredStatus,
+              latency: saved.latency_ms,
+              error: saved.error,
+              enabled: !saved.disabled && !isLegacyDisabled && !isCloudDeprecated,
+            }
+            return
+          }
+          nextCardStatus[m] = { status: 'idle', enabled: getModelCategoryInfo(m).isChat }
+        })
+        const nextStatusMap = buildCardStatusMap(prov, nextModels, nextCardStatus)
+        const fetchedAt =
+          res.fetched_at && res.fetched_at > 0
+            ? res.fetched_at
+            : isVertexProviderType(prov.type)
+              ? undefined
+              : Math.floor(Date.now() / 1000)
+        try {
+          await api.saveProviderModelsStatus({
+            provider: prov.name,
+            models: nextModels,
+            model_status: nextStatusMap,
+            ...(fetchedAt ? { models_fetched_at: fetchedAt } : {}),
+          })
+        } catch (saveErr: any) {
+          showToast(
+            t('providers.toast_save_failed', { error: saveErr?.message || t('providers.gateway_error_hint') }),
+            'error'
+          )
+          return {
+            ok: false,
+            models: [],
+            error: saveErr?.message || String(saveErr),
+          }
         }
-      } else {
+        if (sequence !== cardFetchSequence.current || selectedIdRef.current !== prov.name) {
+          return { ok: false, models: [] }
+        }
+        cardFetchedExtraModelsRef.current = { provider: '', models: [] }
+        cardRemovedModelsRef.current = { provider: prov.name, models: new Set() }
+        cardDirtyEnabledRef.current = { provider: prov.name, overrides: {} }
+        setCardModelStatus(nextCardStatus)
+        resetCardDirty()
+        await loadConfigData(true)
+        showToast(t('providers.toast_fetch_card_ok', { count: nextModels.length }), 'success')
+        if (wasEmpty && !opts?.skipAutoTest) {
+          const isProvEnabled =
+            overrideProv != null ||
+            rawConfig?.active_providers == null ||
+            rawConfig.active_providers.some((n) => n.toLowerCase() === prov.name.toLowerCase())
+          if (isProvEnabled) {
+            void handleTestConnection(prov.name)
+          }
+        }
+        return {
+          ok: true,
+          models: nextModels,
+          fetchedAt,
+          cardStatus: nextCardStatus,
+          updatedProv: {
+            ...prov,
+            models: nextModels,
+            model_status: nextStatusMap,
+            ...(fetchedAt ? { models_fetched_at: fetchedAt } : {}),
+          },
+        }
+      }
+      if (!opts?.silentNonAuthError) {
         showToast(t('providers.toast_fetch_empty'), 'error')
       }
+      return { ok: false, models: [], error: 'empty' }
     } catch (err: any) {
-      if (sequence !== cardFetchSequence.current) return
-      showToast(t('providers.toast_fetch_err', { err: err.message || err }), 'error')
+      if (sequence !== cardFetchSequence.current) return { ok: false, models: [] }
+      const errMsg = err?.message || String(err)
+      if (!opts?.silentNonAuthError || isAuthProbeError(errMsg)) {
+        showToast(t('providers.toast_fetch_err', { err: errMsg }), 'error')
+      }
+      return { ok: false, models: [], status: err?.status, error: errMsg }
     } finally {
       if (sequence === cardFetchSequence.current) setCardFetching(false)
     }
@@ -2019,6 +2439,33 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       return next
     })
     markCardDirty()
+  }
+
+  useEffect(() => {
+    if (!pendingBatchStart) return
+    if (selectedId !== pendingBatchStart.provider) {
+      setPendingBatchStart(null)
+      return
+    }
+    if (cardHydratedProviderRef.current !== pendingBatchStart.provider) return
+    if (Object.keys(cardModelStatus).length === 0) return
+    if (cardBatchTesting) return
+    const targetModels = pendingBatchStart.models
+    setPendingBatchStart(null)
+    void handleCardBatchTestAll(targetModels)
+  }, [pendingBatchStart, selectedId, cardModelStatus, cardBatchTesting])
+
+  const handleOpenAndTestAllModels = (providerId: string) => {
+    if (providerId === selectedId && cardHydratedProviderRef.current === providerId) {
+      const models = Object.keys(cardModelStatus)
+      if (models.length > 0 && !cardBatchTesting) {
+        void handleCardBatchTestAll(models)
+      }
+      return
+    }
+    pendingCardBatchRef.current = providerId
+    if (providerId !== selectedId) setTestResult('')
+    setSelectedId(providerId)
   }
 
   const handleCardSaveStatus = async (opts?: { silent?: boolean }) => {
@@ -2434,6 +2881,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     setFormEnabled(true)
     setModelViewMode('pills')
     setModelPills([])
+    setFormModelsFetchedAt(undefined)
     setFocusApiKeyOnEdit(false)
     setSaveAuthFailure(null)
     setVerifiedAuth(null)
@@ -2501,6 +2949,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     setFormEnabled(true)
     setModelViewMode('pills')
     setModelPills([])
+    setFormModelsFetchedAt(undefined)
     setFocusApiKeyOnEdit(false)
     setSaveAuthFailure(null)
     setVerifiedAuth(null)
@@ -2512,13 +2961,13 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   const handleTestSingleModel = async (modelName: string) => {
     const cat = getModelCategoryInfo(modelName)
     if (!cat.isChat) {
-      setModelPills((prev) =>
-        prev.map((p) =>
-          p.name === modelName
-            ? { ...p, status: 'skipped', error: cat.desc }
-            : p
-        )
+      const nextPills = modelPills.map((p) =>
+        p.name === modelName
+          ? { ...p, status: 'skipped' as const, error: cat.desc, selected: false }
+          : p
       )
+      setModelPills(nextPills)
+      setFormModels(nextPills.filter(isPillSelected).map((p) => p.name).join(', '))
       showToast(t('providers.toast_skip_non_chat', { model: modelName, label: cat.label, desc: cat.desc }), 'info')
       return
     }
@@ -2574,16 +3023,47 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     }
   }
 
-  const handleBatchTestAll = async (targetModelNames: string[]) => {
-    if (targetModelNames.length === 0) return
+  const handleBatchTestAll = async (targetModelNames: string[], opts?: { isFilteredSubset?: boolean }) => {
+    if (isBatchTesting || isFetchingModels) return
+    let effectivePills = modelPills
+    let effectiveTargetNames = targetModelNames
 
-    const targetNameSet = new Set(targetModelNames)
-    const chatModelNames = targetModelNames.filter((m) => getModelCategoryInfo(m).isChat)
+    const nowSec = Math.floor(Date.now() / 1000)
+    const isStale = Boolean(formModelsFetchedAt && nowSec - formModelsFetchedAt >= MODELS_REFETCH_TTL_SEC)
+    const canAutoFetch =
+      !isVertexProviderType(formType) && !hasUnfilledCloudflareAccountID(formBaseURL)
+
+    const wasEmptyBeforeRefresh = modelPills.length === 0
+    if ((wasEmptyBeforeRefresh || (!opts?.isFilteredSubset && isStale)) && canAutoFetch) {
+      const fetchRes = await handleFetchModels({ silentNonAuthError: !wasEmptyBeforeRefresh })
+      if (!fetchRes.ok) {
+        const allowFallback =
+          !wasEmptyBeforeRefresh &&
+          (isModelsEndpointUnsupported(fetchRes) || !isAuthProbeError(fetchRes.error))
+        if (!allowFallback) {
+          return
+        }
+      } else {
+        effectivePills = fetchRes.pills || modelPills
+        const enabledAfterRefresh = effectivePills
+          .filter((p) => isPillSelected(p))
+          .map((p) => p.name)
+        const hasEnabledChatAfterRefresh = enabledAfterRefresh.some((m) => getModelCategoryInfo(m).isChat)
+        effectiveTargetNames =
+          !wasEmptyBeforeRefresh && hasEnabledChatAfterRefresh ? enabledAfterRefresh : fetchRes.models
+      }
+    }
+
+    if (effectiveTargetNames.length === 0) return
+
+    const targetNameSet = new Set(effectiveTargetNames)
+    const chatModelNames = effectiveTargetNames.filter((m) => getModelCategoryInfo(m).isChat)
+    const specialModelSet = new Set(effectiveTargetNames.filter((m) => !getModelCategoryInfo(m).isChat))
     if (chatModelNames.length === 0) return
 
-    const initialPillOrder = modelPills.map((p) => p.name)
+    const initialPillOrder = effectivePills.map((p) => p.name)
     const initialPillSelectedMap: Record<string, boolean> = {}
-    modelPills.forEach((p) => {
+    effectivePills.forEach((p) => {
       initialPillSelectedMap[p.name] = isPillSelected(p)
     })
 
@@ -2602,36 +3082,51 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       unavailable: 0,
     })
 
-    setModelPills((prev) =>
-      prev.map((p) => {
-        if (!targetNameSet.has(p.name)) return p
+    if (specialModelSet.size > 0) {
+      const initialBatchPills = effectivePills.map((p) => {
+        if (!specialModelSet.has(p.name)) return p
         const cat = getModelCategoryInfo(p.name)
-        if (cat.isChat) {
-          return { ...p, status: 'testing', error: undefined }
-        }
-        return { ...p, status: 'skipped', error: cat.desc }
+        return { ...p, status: 'skipped' as const, error: cat.desc, selected: false }
       })
-    )
+      setModelPills(initialBatchPills)
+      setFormModels(initialBatchPills.filter(isPillSelected).map((p) => p.name).join(', '))
+    }
 
     let completedCount = 0
     let testedCount = 0
     let availableCount = 0
     let unavailableCount = 0
     const probedOutcomes: Record<string, 'healthy' | 'error'> = {}
+    let rateLimitStreak = 0
+    let rateLimitedSlowdown = false
+    let rateLimitPaused = false
+    let skippedRemaining = 0
 
-    const isVertex = isVertexProviderType(formType)
     for (let i = 0; i < chatModelNames.length; i++) {
       if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
-      if (isVertex && i > 0) {
-        await sleepWithSignal(1000, controller.signal)
-        if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
-      }
       const modelName = chatModelNames[i]
+      if (i > 0) {
+        const baseDelayMs = getProbeDelayMs({ type: formType, baseURL: formBaseURL, name: formName }, modelName)
+        const waitMs = rateLimitedSlowdown
+          ? Math.min(8000, Math.max(baseDelayMs * 2, 3000))
+          : baseDelayMs
+        if (waitMs > 0) {
+          await sleepWithSignal(waitMs, controller.signal)
+          if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
+        }
+      }
+      setModelPills((prev) =>
+        prev.map((p) => (p.name === modelName ? { ...p, status: 'testing' as const, error: undefined } : p))
+      )
       let probeOutcome: 'healthy' | 'error' | 'skipped' = 'error'
+      let lastErrorText = ''
+      let lastRetryAfterMs = 0
       try {
         const res = await api.testModel(buildModalTestParams(modelName), { signal: controller.signal })
         if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
         probeOutcome = res.status
+        lastErrorText = res.error || ''
+        lastRetryAfterMs = res.retry_after_ms || 0
         if (res.status === 'healthy') {
           markAuthVerified(probeFingerprint, 'healthy')
         } else if (res.status === 'error') {
@@ -2661,6 +3156,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         if (runId !== modalBatchRunRef.current || controller.signal.aborted || err?.name === 'AbortError') return
         probeOutcome = 'error'
         const errMsg = err.message || String(err)
+        lastErrorText = errMsg
         if (isAuthProbeError(errMsg)) {
           setVerifiedAuth((prev) =>
             prev?.fingerprint === probeFingerprint && prev.kind !== 'healthy' ? null : prev
@@ -2677,22 +3173,89 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         )
       }
       if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
+      let is429 = probeOutcome === 'error' && isRateLimit429Error(lastErrorText)
+      if (is429) {
+        rateLimitedSlowdown = true
+        const cooldownMs = parseRetryCooldownMs({ retry_after_ms: lastRetryAfterMs, error: lastErrorText }, rateLimitStreak + 1)
+        await countdownWithSignal(cooldownMs, controller.signal, (remSec) => {
+          if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
+          setModalBatchProgress((prev) =>
+            prev ? { ...prev, coolingDownSec: remSec, rateLimitedSlowdown: true } : prev
+          )
+        })
+        if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
+        setModalBatchProgress((prev) => (prev ? { ...prev, coolingDownSec: undefined } : prev))
+        try {
+          const retryRes = await api.testModel(buildModalTestParams(modelName), { signal: controller.signal })
+          if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
+          if (retryRes.status === 'healthy') {
+            markAuthVerified(probeFingerprint, 'healthy')
+          } else if (retryRes.status === 'error') {
+            if (isAuthProbeError(retryRes.error)) {
+              setVerifiedAuth((prev) =>
+                prev?.fingerprint === probeFingerprint && prev.kind !== 'healthy' ? null : prev
+              )
+            } else if (isQuotaOrRateLimitProbeError(retryRes.error)) {
+              markAuthVerified(probeFingerprint, 'quota_limited')
+            }
+          }
+          probeOutcome = retryRes.status
+          lastErrorText = retryRes.error || ''
+          is429 = probeOutcome === 'error' && isRateLimit429Error(lastErrorText)
+          setModelPills((prev) =>
+            prev.map((p) =>
+              p.name === modelName
+                ? {
+                  ...p,
+                  status: retryRes.status === 'healthy' ? 'success' : retryRes.status === 'skipped' ? 'skipped' : 'error',
+                  latency: retryRes.latency_ms,
+                  error: retryRes.error,
+                  probedInSession: retryRes.status !== 'skipped',
+                  probedAuthFingerprint: retryRes.status !== 'skipped' ? probeFingerprint : p.probedAuthFingerprint,
+                }
+                : p
+            )
+          )
+        } catch (err: any) {
+          if (runId !== modalBatchRunRef.current || controller.signal.aborted || err?.name === 'AbortError') {
+            return
+          }
+          // keep prior 429 outcome
+        }
+      }
+      if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
       completedCount++
       if (probeOutcome === 'healthy') {
+        rateLimitStreak = 0
         testedCount++
         availableCount++
         probedOutcomes[modelName] = 'healthy'
       } else if (probeOutcome === 'error') {
         testedCount++
         unavailableCount++
-        probedOutcomes[modelName] = 'error'
+        if (is429) {
+          rateLimitStreak++
+          rateLimitedSlowdown = true
+          // Do not write 429 models into probedOutcomes so existing selections stay intact.
+        } else {
+          rateLimitStreak = 0
+          probedOutcomes[modelName] = 'error'
+        }
+      } else {
+        rateLimitStreak = 0
       }
       setModalBatchProgress({
         total: chatModelNames.length,
         completed: completedCount,
         available: availableCount,
         unavailable: unavailableCount,
+        ...(rateLimitedSlowdown ? { rateLimitedSlowdown: true } : {}),
       })
+      if (rateLimitStreak >= 2 && i < chatModelNames.length - 1) {
+        rateLimitPaused = true
+        skippedRemaining = chatModelNames.length - 1 - i
+        break
+      }
     }
     if (runId !== modalBatchRunRef.current || controller.signal.aborted) return
     modalBatchAbortRef.current = null
@@ -2704,7 +3267,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       initialPillOrder.forEach((name) => {
         const outcome = probedOutcomes[name]
         const prevSel = initialPillSelectedMap[name] !== false
-        const nextSel = outcome ? outcome === 'healthy' : prevSel
+        const nextSel = specialModelSet.has(name) ? false : outcome ? outcome === 'healthy' : prevSel
         if (nextSel !== prevSel) {
           selectionChanged = true
         }
@@ -2715,6 +3278,9 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       if (selectionChanged) {
         setModelPills((prev) =>
           prev.map((p) => {
+            if (specialModelSet.has(p.name)) {
+              return isPillSelected(p) ? { ...p, selected: false } : p
+            }
             const outcome = probedOutcomes[p.name]
             if (!outcome) return p
             const nextSel = outcome === 'healthy'
@@ -2724,7 +3290,16 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         setFormModels(nextSelectedNames.join(', '))
       }
     }
-    if (selectionChanged) {
+    if (rateLimitPaused) {
+      showToast(
+        t('providers.toast_batch_paused_ratelimit', {
+          remaining: skippedRemaining,
+          done: testedCount,
+          avail: availableCount,
+        }),
+        'info'
+      )
+    } else if (selectionChanged) {
       showToast(
         unavailableCount > 0
           ? t('providers.toast_batch_done_auto_select', {
@@ -2766,15 +3341,29 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     setNewModelInput('')
   }
 
-  const handleFetchModels = async () => {
+  const handleFetchModels = async (opts?: {
+    silentNonAuthError?: boolean
+  }): Promise<{
+    ok: boolean
+    models: string[]
+    pills?: ModelPill[]
+    fetchedAt?: number
+    status?: number
+    error?: string
+  }> => {
     if (hasUnfilledCloudflareAccountID(formBaseURL)) {
       showToast(t('providers.toast_cf_account_id_required'), 'error')
-      return
+      return { ok: false, models: [], error: 'cf_account_id_required' }
     }
     const isMaskedOrEmpty = !formApiKey || formApiKey.includes('•') || formApiKey.includes('*')
-    if (modalMode === 'add' && isMaskedOrEmpty && !isVertexProviderType(formType)) {
+    if (
+      modalMode === 'add' &&
+      isMaskedOrEmpty &&
+      !isVertexProviderType(formType) &&
+      !isLocalNoAuthEndpoint(formBaseURL)
+    ) {
       showToast(t('providers.toast_enter_key_before_fetch'), 'error')
-      return
+      return { ok: false, models: [], error: 'missing_key' }
     }
     const apiKeyToSend = isMaskedOrEmpty ? '' : formApiKey.trim()
     setIsFetchingModels(true)
@@ -2785,27 +3374,42 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         base_url: formBaseURL,
         api_key: apiKeyToSend,
       })
-      if (res && res.models && res.models.length > 0) {
+      const nextNames = res?.models
+        ? Array.from(new Set(res.models.map((m) => m.trim()).filter(Boolean)))
+        : []
+      if (nextNames.length > 0) {
         setModelViewMode('pills')
         setModalSelectorResetNonce((n) => n + 1)
         setModalBatchProgress(null)
         const existingMap = new Map(modelPills.map((p) => [p.name, p]))
-        const mergedNames = Array.from(new Set([...res.models, ...modelPills.map((p) => p.name)]))
-        const nextPills: ModelPill[] = mergedNames.map((m) => {
+        const nextPills: ModelPill[] = nextNames.map((m) => {
           const existing = existingMap.get(m)
-          return existing ? existing : { name: m, status: 'idle', selected: true }
+          return existing ? existing : { name: m, status: 'idle', selected: getModelCategoryInfo(m).isChat }
         })
+        const fetchedAt =
+          res.fetched_at && res.fetched_at > 0
+            ? res.fetched_at
+            : isVertexProviderType(formType)
+              ? undefined
+              : Math.floor(Date.now() / 1000)
+        setFormModelsFetchedAt(fetchedAt)
         updateModalSelection(nextPills)
-        showToast(t('providers.toast_fetch_pills_ok', { count: res.count }), 'success')
-      } else {
+        showToast(t('providers.toast_fetch_pills_ok', { count: nextNames.length }), 'success')
+        return { ok: true, models: nextNames, pills: nextPills, fetchedAt }
+      }
+      if (!opts?.silentNonAuthError) {
         showToast(t('providers.toast_fetch_empty'), 'error')
       }
+      return { ok: false, models: [], error: 'empty' }
     } catch (err: any) {
       let msg = err.message || String(err)
       if (msg.includes('401') || msg.includes('Authentication Fails')) {
         msg = t('providers.err_auth_401')
       }
-      showToast(t('providers.toast_fetch_err', { err: msg }), 'error')
+      if (!opts?.silentNonAuthError || isAuthProbeError(msg)) {
+        showToast(t('providers.toast_fetch_err', { err: msg }), 'error')
+      }
+      return { ok: false, models: [], status: err?.status, error: msg }
     } finally {
       setIsFetchingModels(false)
     }
@@ -2882,6 +3486,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       setIsRevealingCreds(false)
       setFormModels('')
       setModelPills([])
+      setFormModelsFetchedAt(undefined)
       api
         .getProviderSecret(p.name)
         .then((res) => {
@@ -2913,6 +3518,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       setIsRevealingCreds(false)
       setFormModels('')
       setModelPills([])
+      setFormModelsFetchedAt(undefined)
     }
     setIsInlineEditing(true)
   }
@@ -3189,11 +3795,21 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         typeLabel = 'Responses API'
       }
 
-      const totalModelsCount = p.models?.filter((m) => !p.model_status?.[m]?.disabled).length || 0
+      const isModelServingDisabled = (st?: ModelHealth) => {
+        if (!st) return false
+        const isLegacyDisabled = !st.available && !st.error && !st.disabled
+        const isCloudDeprecated = !st.available && Boolean(st.error?.startsWith('cloud_deprecated:'))
+        return Boolean(st.disabled || isLegacyDisabled || isCloudDeprecated)
+      }
+      const totalModelsCount = p.models?.filter((m) => {
+        if (!getModelCategoryInfo(m).isChat) return false
+        return !isModelServingDisabled(p.model_status?.[m])
+      }).length || 0
       const availableModelsCount = p.models?.filter((m) => {
+        if (!getModelCategoryInfo(m).isChat) return false
         const st = p.model_status?.[m]
         if (st !== undefined) {
-          return st.available && !st.disabled
+          return st.available && !isModelServingDisabled(st)
         }
         return true
       }).length || 0
@@ -3262,6 +3878,9 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         (st) => !st.disabled && !(st.available === false && st.error?.startsWith('cloud_deprecated:'))
       )
       const runtimeHealth = liveProviderHealth[p.name]
+      const hasUntestedChat = (p.models || []).some(
+        (m) => getModelCategoryInfo(m).isChat && !p.model_status?.[m]
+      )
       let derivedStatus: 'normal' | 'error' | 'untested' = 'untested'
       if (isGcp && !hasCredentials) {
         derivedStatus = 'error'
@@ -3269,8 +3888,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         derivedStatus = 'error'
       } else if (nonDeprecatedStatusEntries.length > 0) {
         const anyAvail = nonDeprecatedStatusEntries.some((st) => st.available !== false)
-        derivedStatus = anyAvail ? 'normal' : 'error'
-      } else if (statusEntries.length > 0 && availableModelsCount === 0 && (p.models?.length ?? 0) > 0) {
+        derivedStatus = anyAvail ? 'normal' : hasUntestedChat ? 'untested' : 'error'
+      } else if (statusEntries.length > 0 && availableModelsCount === 0 && (p.models?.length ?? 0) > 0 && !hasUntestedChat) {
         derivedStatus = 'error'
       } else if (runtimeHealth?.status === 'healthy') {
         derivedStatus = 'normal'
@@ -3380,15 +3999,32 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         api_key: prov.api_key,
       })
       if (res?.models && res.models.length > 0) {
-        await api.saveProviderModelsStatus({
-          provider: prov.name,
-          models: res.models,
-          model_status: prov.model_status || {},
-        })
-        await loadConfigData(true)
-        showToast(t('providers.toast_fetch_card_ok', { count: res.models.length }), 'success')
-        await handleTestConnection(targetId)
-        return
+        const nextModels = Array.from(new Set(res.models.map((m) => m.trim()).filter(Boolean)))
+        if (nextModels.length > 0) {
+          const allowedSet = new Set(nextModels)
+          const keptStatus: Record<string, ModelHealth> = {}
+          if (prov.model_status) {
+            Object.entries(prov.model_status).forEach(([m, st]) => {
+              if (allowedSet.has(m)) keptStatus[m] = st
+            })
+          }
+          const fetchedAt =
+            res.fetched_at && res.fetched_at > 0
+              ? res.fetched_at
+              : isVertexProviderType(prov.type)
+                ? undefined
+                : Math.floor(Date.now() / 1000)
+          await api.saveProviderModelsStatus({
+            provider: prov.name,
+            models: nextModels,
+            model_status: keptStatus,
+            ...(fetchedAt ? { models_fetched_at: fetchedAt } : {}),
+          })
+          await loadConfigData(true)
+          showToast(t('providers.toast_fetch_card_ok', { count: nextModels.length }), 'success')
+          await handleTestConnection(targetId)
+          return
+        }
       }
       setRowTestResults((prev) => {
         const next = { ...prev }
@@ -3470,9 +4106,9 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         setFrozenProviders((prev) => prev.filter((fp) => fp.provider.toLowerCase() !== target.toLowerCase()))
       }
       void onConfigSaved?.()
-      if (!ok) {
-        // Refresh full config if server marked intermediate 404 candidates unavailable before final result.
-        void loadConfigData()
+      if (!ok || res.models_refreshed) {
+        // Refresh full config if server marked intermediate 404 candidates unavailable or auto-refreshed models.
+        void loadConfigData(true)
       }
     } catch (err: any) {
       failErr = err.message || 'Timeout'
@@ -3572,6 +4208,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     setFormModels('')
     setFormEnabled(true)
     setModelPills([])
+    setFormModelsFetchedAt(undefined)
     switch (preset) {
       case 'deepseek':
         setFormName(nextUniqueProviderName('deepseek'))
@@ -4193,6 +4830,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           ...(isCredsMode ? { credentials_json: credsTrimmed } : {}),
           models: finalAddModels,
           model_status: mergedAddStatus,
+          ...(formModelsFetchedAt ? { models_fetched_at: formModelsFetchedAt } : {}),
         }
 
         const updatedProviders = [...(current.providers || []), newProvider]
@@ -4235,6 +4873,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       setFormLocation('')
       setFormModels('')
       setModelPills([])
+      setFormModelsFetchedAt(undefined)
       setModalSelectorResetNonce((n) => n + 1)
     } catch (err: any) {
       showToast(t('providers.toast_save_failed', { error: err.message || t('providers.gateway_error_hint') }), 'error')
@@ -4275,14 +4914,48 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       {(() => {
         const isCloud = (p: ProviderItem) =>
           p.source === 'freellm_vault' || p.source === 'freellm_curated'
-        const isProviderAvailable = (p: ProviderItem) => {
-          if (p.hasCredentials === false || !p.enabled) return false
+        const isProviderEnabled = (p: ProviderItem) =>
+          p.hasCredentials !== false && Boolean(p.enabled)
+        const isProviderNeedsRetry = (p: ProviderItem) => {
+          if (!isProviderEnabled(p)) return false
           const live = rowTestResults[p.id]
-          if (live?.status === 'fail') return false
-          if (live?.status === 'ok') return true
-          if (frozenProviders.some((f) => f.provider.toLowerCase() === p.id.toLowerCase())) return true
-          return p.status !== 'error'
+          if (live?.status === 'fail') return true
+          if (live?.status === 'ok') return false
+          return p.verifiedModelsCount === 0 && p.totalModelsCount > 0 && (p.status === 'error' || Boolean(p.lastError))
         }
+        const classifyRowFailure = (errMsg?: string): 'timeout' | 'rate_limit' | 'auth' | 'other' => {
+          const s = (errMsg || '').toLowerCase()
+          if (
+            s.includes('timed out') ||
+            s.includes('timeout') ||
+            s.includes('deadline exceeded') ||
+            s.includes('connection reset') ||
+            s.includes('eof') ||
+            s.includes('network') ||
+            s.includes('dial tcp') ||
+            s.includes('tls handshake')
+          ) {
+            return 'timeout'
+          }
+          if (s.includes('429') || s.includes('rate limit') || s.includes('too many requests')) {
+            return 'rate_limit'
+          }
+          if (
+            s.includes('401') ||
+            s.includes('402') ||
+            s.includes('403') ||
+            s.includes('unauthorized') ||
+            s.includes('forbidden') ||
+            s.includes('invalid api key') ||
+            s.includes('payment required') ||
+            s.includes('insufficient')
+          ) {
+            return 'auth'
+          }
+          return 'other'
+        }
+        const hasTimestamp = (ts?: string) =>
+          Boolean(ts && ts !== '—' && ts !== '-' && ts !== t('providers.status_untested'))
         const cloudCount = providers.filter(isCloud).length
         const localCount = providers.length - cloudCount
         const sourceProviders = providers.filter((p) => {
@@ -4290,18 +4963,29 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
           if (sourceFilter === 'local') return !isCloud(p)
           return true
         })
-        const availableCount = sourceProviders.filter(isProviderAvailable).length
+        const availableCount = sourceProviders.filter(isProviderEnabled).length
         const unavailableCount = sourceProviders.length - availableCount
+        const needsRetryIds = sourceProviders.filter(isProviderNeedsRetry).map((p) => p.id)
+        const effectiveAvailabilityFilter =
+          availabilityFilter === 'needs_retry' && needsRetryIds.length === 0
+            ? 'available'
+            : availabilityFilter
         const unavailableTestableIds = sourceProviders
-          .filter((p) => !isProviderAvailable(p) && p.hasCredentials !== false)
+          .filter((p) => !isProviderEnabled(p) && p.hasCredentials !== false)
           .map((p) => p.id)
         const visibleProviders = sourceProviders
           .filter((p) => {
-            if (availabilityFilter === 'available') return isProviderAvailable(p)
-            if (availabilityFilter === 'unavailable') return !isProviderAvailable(p)
+            if (effectiveAvailabilityFilter === 'available') return isProviderEnabled(p)
+            if (effectiveAvailabilityFilter === 'unavailable') return !isProviderEnabled(p)
+            if (effectiveAvailabilityFilter === 'needs_retry') return isProviderNeedsRetry(p)
             return true
           })
           .sort((a, b) => {
+            if (effectiveAvailabilityFilter === 'available') {
+              const aRetry = isProviderNeedsRetry(a) ? 0 : 1
+              const bRetry = isProviderNeedsRetry(b) ? 0 : 1
+              if (aRetry !== bRetry) return aRetry - bRetry
+            }
             const nameCmp = (a.name || a.id).localeCompare(b.name || b.id, undefined, {
               sensitivity: 'base',
               numeric: true,
@@ -4325,14 +5009,14 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
             key: 'unavailable',
             label: t('providers.tab_inactive'),
             count: unavailableCount,
-            dotClass: 'bg-rose-400',
+            dotClass: 'bg-slate-400',
           },
         ]
         const untestedEnabledIds = sourceProviders
           .filter((p) => {
             if (!p.enabled || p.hasCredentials === false) return false
             if (p.modelsCount <= 0 || p.verifiedModelsCount > 0) return false
-            if (p.status === 'error') return false
+            if (p.status === 'error' || Boolean(p.lastError)) return false
             const live = rowTestResults[p.id]
             if (live?.status === 'testing' || live?.status === 'ok' || live?.status === 'fail') return false
             if (autoVerifyingSet.has(p.id.toLowerCase())) return false
@@ -4537,57 +5221,97 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
             <div className="bg-panel rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
               {providers.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-100 bg-slate-50/60">
-                  <div
-                    role="tablist"
-                    aria-label={t('providers.filter_availability_label')}
-                    className="inline-flex items-center gap-1"
-                  >
-                    {availabilityTabs.map((tab) => {
-                      const active = availabilityFilter === tab.key
-                      return (
-                        <button
-                          key={tab.key}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setAvailabilityFilter(tab.key)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
-                            active
-                              ? 'bg-panel text-label-slate-900 border-slate-200/90 shadow-2xs font-semibold'
-                              : 'border-transparent text-label-slate-500 hover:text-label-slate-800 hover:bg-panel/60'
-                          }`}
-                        >
-                          {tab.dotClass && <span className={`w-1.5 h-1.5 rounded-full ${tab.dotClass}`} />}
-                          <span>{tab.label}</span>
-                          <span
-                            className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md ${
-                              active ? 'bg-slate-100 text-label-slate-700' : 'text-label-slate-400'
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      role="tablist"
+                      aria-label={t('providers.filter_availability_label')}
+                      className="inline-flex items-center gap-1"
+                    >
+                      {availabilityTabs.map((tab) => {
+                        const active = effectiveAvailabilityFilter === tab.key
+                        return (
+                          <button
+                            key={tab.key}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setAvailabilityFilter(tab.key)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
+                              active
+                                ? 'bg-panel text-label-slate-900 border-slate-200/90 shadow-2xs font-semibold'
+                                : 'border-transparent text-label-slate-500 hover:text-label-slate-800 hover:bg-panel/60'
                             }`}
                           >
-                            {tab.count}
+                            {tab.dotClass && <span className={`w-1.5 h-1.5 rounded-full ${tab.dotClass}`} />}
+                            <span>{tab.label}</span>
+                            <span
+                              className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md ${
+                                active ? 'bg-slate-100 text-label-slate-700' : 'text-label-slate-400'
+                              }`}
+                            >
+                              {tab.count}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {needsRetryIds.length > 0 && (
+                      <>
+                        <span className="h-3.5 w-px bg-slate-200" aria-hidden="true" />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAvailabilityFilter(
+                              effectiveAvailabilityFilter === 'needs_retry' ? 'available' : 'needs_retry'
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                            effectiveAvailabilityFilter === 'needs_retry'
+                              ? 'bg-amber-100 text-label-amber-900 border-amber-300 shadow-2xs'
+                              : 'bg-amber-50 hover:bg-amber-100/80 text-label-amber-800 border-amber-200/90'
+                          }`}
+                        >
+                          <AlertCircle className="w-3 h-3 shrink-0" />
+                          <span>{t('providers.pill_needs_retry')}</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-amber-200/70 text-label-amber-900">
+                            {needsRetryIds.length}
                           </span>
                         </button>
-                      )
-                    })}
+                      </>
+                    )}
                   </div>
-                  {untestedEnabledIds.length > 0 && !bulkTesting && (
-                    <div
-                      data-testid="providers-untested-nudge"
-                      className="inline-flex flex-wrap items-center gap-2 text-[11.5px] text-label-slate-600"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
-                        <span>{t('providers.untested_bar_hint', { count: untestedEnabledIds.length })}</span>
-                      </span>
+                  {effectiveAvailabilityFilter === 'needs_retry' && needsRetryIds.length > 0 && !bulkTesting ? (
+                    <div className="inline-flex flex-wrap items-center gap-2 text-[11.5px] text-label-amber-800">
+                      <span>{t('providers.needs_retry_bar_hint', { count: needsRetryIds.length })}</span>
                       <button
                         type="button"
-                        onClick={() => void handleBulkTestProviders(untestedEnabledIds)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200/80 text-label-violet-700 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                        onClick={() => void handleBulkTestProviders(needsRetryIds)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200/80 border border-amber-300 text-label-amber-900 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <Wifi className="w-3 h-3 shrink-0" />
-                        <span>{t('providers.btn_test_untested', { count: untestedEnabledIds.length })}</span>
+                        <span>{t('providers.btn_retry_all_failed', { count: needsRetryIds.length })}</span>
                       </button>
                     </div>
+                  ) : (
+                    untestedEnabledIds.length > 0 && !bulkTesting && (
+                      <div
+                        data-testid="providers-untested-nudge"
+                        className="inline-flex flex-wrap items-center gap-2 text-[11.5px] text-label-slate-600"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                          <span>{t('providers.untested_bar_hint', { count: untestedEnabledIds.length })}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleBulkTestProviders(untestedEnabledIds)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200/80 text-label-violet-700 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Wifi className="w-3 h-3 shrink-0" />
+                          <span>{t('providers.btn_test_untested', { count: untestedEnabledIds.length })}</span>
+                        </button>
+                      </div>
+                    )
                   )}
                 </div>
               )}
@@ -4813,7 +5537,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                               lastRow.current = event.currentTarget
                               setSelectedId(p.id)
                             }}
-                            className={`cursor-pointer transition-colors outline-none focus:outline-none focus-visible:bg-violet-50/60 focus-visible:shadow-[inset_3px_0_0_0_var(--color-violet-500)] ${isSelected ? 'bg-violet-50/70 shadow-[inset_3px_0_0_0_var(--color-violet-500)]' : isChecked ? 'bg-violet-50/25 hover:bg-violet-50/40' : 'hover:bg-slate-50/70'
+                            className={`group cursor-pointer transition-colors outline-none focus:outline-none focus-visible:bg-violet-50/60 focus-visible:shadow-[inset_3px_0_0_0_var(--color-violet-500)] ${isSelected ? 'bg-violet-50/70 shadow-[inset_3px_0_0_0_var(--color-violet-500)]' : isChecked ? 'bg-violet-50/25 hover:bg-violet-50/40' : 'hover:bg-slate-50/70'
                               }`}
                           >
                             <td className="py-3.5 pl-4 pr-1 w-9" onClick={(e) => e.stopPropagation()}>
@@ -4944,45 +5668,73 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                               </div>
                             </td>
                             <td className="py-3.5 px-4 text-center font-mono whitespace-nowrap">
-                              {p.totalModelsCount === 0 ? (
-                                <span
-                                  className="text-label-slate-400 font-normal"
-                                  title={t('providers.tip_configure_models')}
-                                >
-                                  0
-                                </span>
-                              ) : p.verifiedModelsCount > 0 ? (
-                                <span
-                                  className="inline-flex items-baseline gap-0.5"
-                                  title={t('providers.tip_models_verified', {
-                                    verified: p.verifiedModelsCount,
-                                    total: p.totalModelsCount,
-                                  })}
-                                >
+                              <div className="inline-flex items-center justify-center gap-1.5">
+                                {p.totalModelsCount === 0 ? (
                                   <span
-                                    className={
-                                      p.verifiedModelsCount < p.totalModelsCount
-                                        ? 'font-semibold text-label-emerald-700'
-                                        : 'font-semibold text-label-slate-800'
-                                    }
+                                    className="text-label-slate-400 font-normal"
+                                    title={t('providers.tip_configure_models')}
                                   >
-                                    {p.verifiedModelsCount}
+                                    0
                                   </span>
-                                  {p.verifiedModelsCount < p.totalModelsCount && (
-                                    <span className="text-[11px] text-label-slate-400 font-normal">
-                                      /{p.totalModelsCount}
+                                ) : p.verifiedModelsCount > 0 ? (
+                                  <span
+                                    className="inline-flex items-baseline gap-0.5"
+                                    title={t('providers.tip_models_verified', {
+                                      verified: p.verifiedModelsCount,
+                                      total: p.totalModelsCount,
+                                    })}
+                                  >
+                                    <span
+                                      className={
+                                        p.verifiedModelsCount < p.totalModelsCount
+                                          ? 'font-semibold text-label-emerald-700'
+                                          : 'font-semibold text-label-slate-800'
+                                      }
+                                    >
+                                      {p.verifiedModelsCount}
                                     </span>
-                                  )}
-                                </span>
-                              ) : (
-                                <span
-                                  className="inline-flex items-baseline gap-0.5 text-label-slate-400"
-                                  title={t('providers.tip_models_unverified', { total: p.totalModelsCount })}
-                                >
-                                  <span className="font-medium">0</span>
-                                  <span className="text-[11px] opacity-80">/{p.totalModelsCount}</span>
-                                </span>
-                              )}
+                                    {p.verifiedModelsCount < p.totalModelsCount && (
+                                      <span className="text-[11px] text-label-slate-400 font-normal">
+                                        /{p.totalModelsCount}
+                                      </span>
+                                    )}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="inline-flex items-baseline gap-0.5 text-label-slate-400"
+                                    title={t('providers.tip_models_unverified', { total: p.totalModelsCount })}
+                                  >
+                                    <span className="font-medium">0</span>
+                                    <span className="text-[11px] opacity-80">/{p.totalModelsCount}</span>
+                                  </span>
+                                )}
+                                {p.hasCredentials !== false && p.enabled && p.totalModelsCount > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      handleOpenAndTestAllModels(p.id)
+                                    }}
+                                    title={
+                                      p.verifiedModelsCount < p.totalModelsCount
+                                        ? t('providers.tip_test_all_models_row', { count: p.totalModelsCount })
+                                        : t('providers.tip_retest_all_models_row', { count: p.totalModelsCount })
+                                    }
+                                    aria-label={
+                                      p.verifiedModelsCount < p.totalModelsCount
+                                        ? t('providers.tip_test_all_models_row', { count: p.totalModelsCount })
+                                        : t('providers.tip_retest_all_models_row', { count: p.totalModelsCount })
+                                    }
+                                    className={`inline-flex items-center justify-center w-5 h-5 rounded-md border transition-all cursor-pointer ${
+                                      p.verifiedModelsCount < p.totalModelsCount
+                                        ? 'bg-violet-50 hover:bg-violet-100 border-violet-200/80 text-label-violet-600'
+                                        : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 bg-slate-50 hover:bg-violet-50 border-slate-200/80 hover:border-violet-200/80 text-label-slate-400 hover:text-label-violet-600'
+                                    }`}
+                                  >
+                                    <Zap className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
                             </td>
                             <td className="py-3.5 px-4 text-[11px] whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                               {(() => {
@@ -5015,20 +5767,56 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                                 if (
                                   liveRes?.status === 'fail' ||
                                   (p.hasCredentials !== false &&
-                                    p.status === 'error' &&
+                                    (p.status === 'error' || Boolean(p.lastError)) &&
                                     p.verifiedModelsCount === 0 &&
                                     p.totalModelsCount > 0)
                                 ) {
+                                  const rawErr = liveRes?.error || p.lastError || ''
+                                  const kind = classifyRowFailure(rawErr)
+                                  const isAmber = kind === 'timeout' || kind === 'rate_limit'
+                                  const label =
+                                    kind === 'timeout'
+                                      ? t('providers.btn_retest_timeout')
+                                      : kind === 'rate_limit'
+                                        ? t('providers.btn_retest_ratelimit')
+                                        : kind === 'auth'
+                                          ? t('providers.btn_retest_auth')
+                                          : t('providers.btn_retest_failed')
+                                  const tooltip =
+                                    kind === 'timeout'
+                                      ? t('providers.tip_retest_timeout')
+                                      : kind === 'rate_limit'
+                                        ? t('providers.tip_retest_ratelimit')
+                                        : kind === 'auth'
+                                          ? t('providers.tip_retest_auth')
+                                          : rawErr || t('providers.tip_retest_row')
                                   return (
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleTestConnection(p.id)}
-                                      title={liveRes?.error || p.lastError || t('providers.tip_retest_row')}
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-label-rose-700 border border-rose-200/80 text-[11px] font-medium transition-colors cursor-pointer"
-                                    >
-                                      <X className="w-3 h-3 shrink-0" />
-                                      <span>{t('providers.btn_retest_failed')}</span>
-                                    </button>
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleTestConnection(p.id)}
+                                        title={rawErr ? `${tooltip}\n${rawErr}` : tooltip}
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                                          isAmber
+                                            ? 'bg-amber-50 hover:bg-amber-100 text-label-amber-800 border-amber-200/90'
+                                            : 'bg-rose-50 hover:bg-rose-100 text-label-rose-700 border-rose-200/80'
+                                        }`}
+                                      >
+                                        {kind === 'timeout' ? (
+                                          <Clock className="w-3 h-3 shrink-0" />
+                                        ) : kind === 'rate_limit' ? (
+                                          <AlertCircle className="w-3 h-3 shrink-0" />
+                                        ) : kind === 'auth' ? (
+                                          <KeyRound className="w-3 h-3 shrink-0" />
+                                        ) : (
+                                          <X className="w-3 h-3 shrink-0" />
+                                        )}
+                                        <span>{label}</span>
+                                      </button>
+                                      {hasTimestamp(p.lastTested) && (
+                                        <span className="text-[10.5px] text-label-slate-400">{p.lastTested}</span>
+                                      )}
+                                    </div>
                                   )
                                 }
                                 if (p.hasCredentials === false) {
@@ -5128,7 +5916,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                 right: menuPos.right,
               }}
               onClick={(e) => e.stopPropagation()}
-              className="w-44 bg-panel rounded-xl shadow-xl border border-slate-200/80 py-1 z-[80] text-xs text-label-slate-700 animate-in fade-in duration-100 divide-y divide-slate-100"
+              className="w-52 bg-panel rounded-xl shadow-xl border border-slate-200/80 py-1 z-[80] text-xs text-label-slate-700 animate-in fade-in duration-100 divide-y divide-slate-100"
             >
               <div className="py-1">
                 {frozenProviders.some((f) => f.provider.toLowerCase() === menuProv.id.toLowerCase()) && (
@@ -5166,6 +5954,19 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                   <Wifi className="w-3.5 h-3.5 text-label-violet-500" />
                   <span>{t('providers.btn_test_conn')}</span>
                 </button>
+                {menuProv.hasCredentials !== false && menuProv.enabled && menuProv.totalModelsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenuId(null)
+                      handleOpenAndTestAllModels(menuProv.id)
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-violet-50 hover:text-label-violet-700 font-medium transition-colors cursor-pointer"
+                  >
+                    <Zap className="w-3.5 h-3.5 text-label-violet-500" />
+                    <span>{t('providers.menu_test_all_models')}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -6459,24 +7260,32 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       }
                       onFetch={() => void handleCardFetchModels()}
                       fetching={cardFetching}
-                      compactFetchInHeader
                       fetchLabel={
                         cardSelectorItems.length === 0
                           ? t('providers.btn_fetch_models_now')
-                          : t('providers.modal_fetch_now')
+                          : t('providers.btn_refetch_models')
                       }
-                      fetchTitle={t('providers.tip_refetch_models')}
+                      fetchTitle={
+                        cardSelectorItems.length === 0
+                          ? t('providers.btn_fetch_models_now')
+                          : t('providers.btn_refetch_models')
+                      }
+                      canAutoFetchWhenEmpty={
+                        !isVertexProviderType(selectedProvider.rawType) &&
+                        selectedProvider.hasCredentials !== false &&
+                        !hasUnfilledCloudflareAccountID(selectedProvider.apiUrl || '')
+                      }
                       emptyHint={
                         selectedProvider.hasCredentials !== false
                           ? t('providers.drawer_models_empty_ready')
                           : undefined
                       }
-                      onBatchProbe={(targets) => void handleCardBatchTestAll(targets)}
+                      onBatchProbe={(targets, opts) => void handleCardBatchTestAll(targets, opts)}
                       onStopBatchProbe={cancelCardBatchProbe}
                       batchProbing={cardBatchTesting}
-                      batchProbeEmphasized={hasUnverifiedOrFailedChat}
+                      batchProbeEmphasized={chatItems.length === 0 || hasUnverifiedOrFailedChat}
                       batchProbeLabel={
-                        hasUnverifiedOrFailedChat
+                        chatItems.length === 0 || hasUnverifiedOrFailedChat
                           ? t('providers.btn_probe_models')
                           : t('providers.btn_reprobe_models')
                       }
@@ -7305,13 +8114,25 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                       </span>
                     </div>
                   }
-                  onFetch={handleFetchModels}
+                  onFetch={() => void handleFetchModels()}
                   fetching={isFetchingModels}
                   fetchDisabled={isVerifyingAuth}
-                  fetchLabel={t('providers.modal_fetch_now')}
-                  fetchTitle={t('providers.modal_fetch_now')}
+                  fetchLabel={
+                    modelPills.length === 0
+                      ? t('providers.btn_fetch_models_now')
+                      : t('providers.btn_refetch_models')
+                  }
+                  fetchTitle={
+                    modelPills.length === 0
+                      ? t('providers.btn_fetch_models_now')
+                      : t('providers.btn_refetch_models')
+                  }
                   fetchTourId="form-fetch-models"
-                  onBatchProbe={(targets) => void handleBatchTestAll(targets)}
+                  canAutoFetchWhenEmpty={
+                    !isVertexProviderType(formType) &&
+                    !hasUnfilledCloudflareAccountID(formBaseURL)
+                  }
+                  onBatchProbe={(targets, opts) => void handleBatchTestAll(targets, opts)}
                   onStopBatchProbe={cancelModalBatchProbe}
                   batchProbing={isBatchTesting}
                   batchProbeDisabled={isVerifyingAuth}

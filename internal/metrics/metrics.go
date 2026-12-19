@@ -1723,6 +1723,7 @@ func deriveProviderHealthFromModelStatus(prov config.ProviderConfig) model.Provi
 	}
 	anyHealthy := false
 	anyError := false
+	anyUntestedChat := false
 	var minHealthyLat int64
 	var latestErr string
 	var latestUpdated int64
@@ -1730,6 +1731,9 @@ func deriveProviderHealthFromModelStatus(prov config.ProviderConfig) model.Provi
 	for _, mdl := range prov.Models {
 		st, ok := prov.ModelStatus[mdl]
 		if !ok {
+			if config.IsChatCapableModelName(mdl) {
+				anyUntestedChat = true
+			}
 			continue
 		}
 		if st.Disabled || (!st.Available && strings.HasPrefix(st.Error, "cloud_deprecated:")) {
@@ -1755,7 +1759,7 @@ func deriveProviderHealthFromModelStatus(prov config.ProviderConfig) model.Provi
 		hp.Status = "healthy"
 		hp.LastLatency = minHealthyLat
 		hp.LastError = ""
-	} else if anyError {
+	} else if anyError && !anyUntestedChat {
 		hp.Status = "degraded"
 		hp.LastError = latestErr
 	}
