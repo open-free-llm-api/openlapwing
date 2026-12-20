@@ -205,14 +205,14 @@ func (m *Manager) SyncLocalSessionLogs() (model.SessionSyncResult, error) {
 	}
 
 	type syncTarget struct {
-		client     string
-		path       string
-		surface    string
-		relPath    string
-		isJSONL    bool
-		info       os.FileInfo
-		prevState  syncFileState
-		hasPrev    bool
+		client    string
+		path      string
+		surface   string
+		relPath   string
+		isJSONL   bool
+		info      os.FileInfo
+		prevState syncFileState
+		hasPrev   bool
 	}
 
 	var targets []syncTarget

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/open-free-llm-api/lapwing/internal/config"
 )
 
 const cliPathCacheTTL = 30 * time.Second
@@ -98,6 +100,9 @@ func probeUnixLoginShellPATH(shell string) []string {
 	}
 	cmd.Stdin = nil
 	cmd.Stderr = io.Discard
+	if hostEnv := config.HostCommandEnv(); hostEnv != nil {
+		cmd.Env = hostEnv
+	}
 
 	out, err := cmd.Output()
 	if err != nil {

@@ -48,12 +48,17 @@ var trayLanguages = []struct {
 }{
 	{Code: "en", Label: "English"},
 	{Code: "zh", Label: "简体中文"},
+	{Code: "zh-TW", Label: "繁體中文"},
 	{Code: "ru", Label: "Русский"},
 	{Code: "fr", Label: "Français"},
 	{Code: "pt", Label: "Português"},
 	{Code: "es", Label: "Español"},
 	{Code: "ja", Label: "日本語"},
 	{Code: "tr", Label: "Türkçe"},
+	{Code: "de", Label: "Deutsch"},
+	{Code: "nl", Label: "Nederlands"},
+	{Code: "id", Label: "Bahasa Indonesia"},
+	{Code: "fi", Label: "Suomi"},
 }
 
 var desktopLocales = loadDesktopLocales()

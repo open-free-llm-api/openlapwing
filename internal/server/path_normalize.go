@@ -20,7 +20,14 @@ func normalizeProxyPath(p string) string {
 	case "/v1/chat/completions/", "/chat/completions/",
 		"/v1/responses/", "/responses/",
 		"/v1/messages/", "/messages/",
-		"/v1/messages/count_tokens/", "/messages/count_tokens/":
+		"/v1/messages/count_tokens/", "/messages/count_tokens/",
+		"/v1/images/generations/",
+		"/v1/audio/speech/",
+		"/v1/audio/transcriptions/",
+		"/v1/audio/music/",
+		"/v1/videos/",
+		"/v1/video/generations/",
+		"/mcp/", "/mcp/lapwing/", "/mcp/hub/":
 		p = strings.TrimSuffix(p, "/")
 	}
 	return p

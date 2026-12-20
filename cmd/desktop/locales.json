@@ -25,6 +25,19 @@
     "startup_bind_failed": "网关端口 %s 绑定失败：%v",
     "startup_upgrade_failed": "无法自动关闭正在运行的旧版本 OpenLapwing（v%s）。请先从系统托盘或菜单栏手动退出旧版本后，再重新打开 v%s。"
   },
+  "zh-TW": {
+    "open_dashboard": "開啟主控台",
+    "copy_address": "複製閘道網址 (%s)",
+    "status_running": "服務狀態：執行中 (:%s)",
+    "language": "介面語言",
+    "quit": "結束 OpenLapwing",
+    "tooltip": "OpenLapwing 正在執行 (%s)",
+    "settings_menu": "設定…",
+    "startup_error_title": "OpenLapwing 啟動失敗",
+    "startup_setup_failed": "初始化閘道核心失敗：%v",
+    "startup_bind_failed": "閘道連接埠 %s 繫結失敗：%v",
+    "startup_upgrade_failed": "無法自動停止正在執行的舊版 OpenLapwing（v%s）。請先從系統匣或選單列結束舊版本，再重新開啟 OpenLapwing v%s。"
+  },
   "ru": {
     "open_dashboard": "Открыть панель",
     "copy_address": "Скопировать URL шлюза (%s)",
@@ -102,5 +115,57 @@
     "startup_setup_failed": "Ağ geçidi çekirdeği başlatılamadı: %v",
     "startup_bind_failed": "Ağ geçidi bağlantı noktası %s bağlanamadı: %v",
     "startup_upgrade_failed": "Çalışan eski OpenLapwing sürümü (v%s) durdurulamadı. Lütfen eski sürümü sistem tepsisinden veya menü çubuğundan kapatıp OpenLapwing v%s sürümünü yeniden başlatın."
+  },
+  "de": {
+    "open_dashboard": "Dashboard öffnen",
+    "copy_address": "Gateway-URL kopieren (%s)",
+    "status_running": "Status: Läuft (:%s)",
+    "language": "Sprache",
+    "quit": "OpenLapwing beenden",
+    "tooltip": "OpenLapwing läuft (%s)",
+    "settings_menu": "Einstellungen…",
+    "startup_error_title": "OpenLapwing-Start fehlgeschlagen",
+    "startup_setup_failed": "Gateway-Kern konnte nicht initialisiert werden: %v",
+    "startup_bind_failed": "Gateway-Port %s konnte nicht gebunden werden: %v",
+    "startup_upgrade_failed": "Die laufende ältere OpenLapwing-Version (v%s) konnte nicht beendet werden. Bitte beende die ältere Version über das Infofeld oder die Menüleiste und starte OpenLapwing v%s erneut."
+  },
+  "nl": {
+    "open_dashboard": "Dashboard openen",
+    "copy_address": "Gateway-URL kopiëren (%s)",
+    "status_running": "Status: Actief (:%s)",
+    "language": "Taal",
+    "quit": "OpenLapwing afsluiten",
+    "tooltip": "OpenLapwing is actief (%s)",
+    "settings_menu": "Instellingen…",
+    "startup_error_title": "Starten van OpenLapwing mislukt",
+    "startup_setup_failed": "Initialiseren van gateway-kern mislukt: %v",
+    "startup_bind_failed": "Koppelen van gateway-poort %s mislukt: %v",
+    "startup_upgrade_failed": "Kan de actieve oudere versie van OpenLapwing (v%s) niet stoppen. Sluit de oudere versie af via het systeemvak of de menubalk en start OpenLapwing v%s opnieuw."
+  },
+  "id": {
+    "open_dashboard": "Buka Dasbor",
+    "copy_address": "Salin URL Gateway (%s)",
+    "status_running": "Status: Berjalan (:%s)",
+    "language": "Bahasa",
+    "quit": "Keluar dari OpenLapwing",
+    "tooltip": "OpenLapwing sedang berjalan (%s)",
+    "settings_menu": "Pengaturan…",
+    "startup_error_title": "Gagal Memulai OpenLapwing",
+    "startup_setup_failed": "Gagal menginisialisasi inti gateway: %v",
+    "startup_bind_failed": "Gagal mengikat port gateway %s: %v",
+    "startup_upgrade_failed": "Tidak dapat menghentikan versi lama OpenLapwing (v%s) yang sedang berjalan. Tutup versi lama melalui baki sistem atau bilah menu, lalu buka kembali OpenLapwing v%s."
+  },
+  "fi": {
+    "open_dashboard": "Avaa hallintapaneeli",
+    "copy_address": "Kopioi yhdyskäytävän URL (%s)",
+    "status_running": "Tila: Käynnissä (:%s)",
+    "language": "Kieli",
+    "quit": "Lopeta OpenLapwing",
+    "tooltip": "OpenLapwing on käynnissä (%s)",
+    "settings_menu": "Asetukset…",
+    "startup_error_title": "OpenLapwingin käynnistys epäonnistui",
+    "startup_setup_failed": "Yhdyskäytävän ytimen alustus epäonnistui: %v",
+    "startup_bind_failed": "Yhdyskäytävän portin %s sitominen epäonnistui: %v",
+    "startup_upgrade_failed": "Käynnissä olevaa vanhempaa OpenLapwing-versiota (v%s) ei voitu pysäyttää. Sulje vanhempi versio ilmoitusalueelta tai valikkopalkista ja käynnistä OpenLapwing v%s uudelleen."
   }
 }

@@ -21,23 +21,23 @@ import (
 )
 
 type Gateway struct {
-	Config       *config.Config
-	ConfigPath   string
-	HttpServer   *http.Server
-	Server       *server.Server
-	MetricsMgr   *metrics.Manager
-	Addr         string
-	logFile      *os.File
+	Config           *config.Config
+	ConfigPath       string
+	HttpServer       *http.Server
+	Server           *server.Server
+	MetricsMgr       *metrics.Manager
+	Addr             string
+	logFile          *os.File
 	listening        atomic.Bool
 	shuttingDown     atomic.Bool
 	skipAgentRestore atomic.Bool
 	rewireMu         sync.Mutex
-	rewireDone   chan struct{}
-	cloudCancel     context.CancelFunc
-	cloudDone       chan struct{}
-	telemetryCancel context.CancelFunc
-	shutdownOnce    sync.Once
-	shutdownErr     error
+	rewireDone       chan struct{}
+	cloudCancel      context.CancelFunc
+	cloudDone        chan struct{}
+	telemetryCancel  context.CancelFunc
+	shutdownOnce     sync.Once
+	shutdownErr      error
 }
 
 // Options configures optional gateway runtime metadata.

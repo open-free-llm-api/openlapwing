@@ -17,7 +17,7 @@ import (
 
 func TestCacheAffinityAndAutoRouting(t *testing.T) {
 	cfg := &config.Config{
-		DefaultModel: "gemini-3.8-flash",
+		DefaultModel:    "gemini-3.8-flash",
 		ActiveProviders: []string{"gcp", "aistudio"},
 		Providers: []config.ProviderConfig{
 			{

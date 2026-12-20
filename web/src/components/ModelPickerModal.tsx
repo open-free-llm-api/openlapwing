@@ -109,7 +109,15 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
       if (allowAuto && (m.is_auto || m.id.toLowerCase() === 'auto')) return false
       if (isCurrentDefaultModel(m)) return true
       if (m.available === false) return false
-      if (!m.is_route && !getModelCategoryInfo(m.id).isChat) return false
+      if (m.is_route) {
+        if (m.modalities && m.modalities.length > 0) {
+          if (!m.modalities.includes('chat')) return false
+        } else if (m.modality && m.modality !== 'chat') {
+          return false
+        }
+      } else if (!getModelCategoryInfo(m.id).isChat) {
+        return false
+      }
       return true
     })
     if (defaultModel && defaultModel !== 'auto' && !list.some(isCurrentDefaultModel)) {

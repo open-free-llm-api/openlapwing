@@ -7,6 +7,8 @@ export interface SelectOption {
   value: string
   label: string
   subLabel?: string
+  badge?: React.ReactNode | ((searchQuery: string) => React.ReactNode)
+  searchKeywords?: string
   icon?: React.ReactNode
 }
 
@@ -18,6 +20,7 @@ export interface CustomSelectProps {
   searchPlaceholder?: string
   searchable?: boolean
   allowCustom?: boolean
+  suppressCustomTerms?: string[]
   mono?: boolean
   disabled?: boolean
   title?: string
@@ -34,6 +37,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   searchPlaceholder,
   searchable,
   allowCustom = false,
+  suppressCustomTerms,
   mono = false,
   disabled = false,
   title,
@@ -63,9 +67,14 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
     [options, value]
   )
   const trimmedSearch = search.trim()
+  const suppressedCustom = Boolean(
+    trimmedSearch &&
+    suppressCustomTerms?.some((term) => term.toLowerCase() === trimmedSearch.toLowerCase())
+  )
   const showCustomOption =
     allowCustom &&
     trimmedSearch !== '' &&
+    !suppressedCustom &&
     !options.some((o) => o.value.toLowerCase() === trimmedSearch.toLowerCase())
 
   const filteredOptions = useMemo(() => {
@@ -75,7 +84,8 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
       (o) =>
         o.label.toLowerCase().includes(q) ||
         o.value.toLowerCase().includes(q) ||
-        (o.subLabel && o.subLabel.toLowerCase().includes(q))
+        (o.subLabel && o.subLabel.toLowerCase().includes(q)) ||
+        (o.searchKeywords && o.searchKeywords.toLowerCase().includes(q))
     )
   }, [options, search, showSearch])
 
@@ -311,7 +321,10 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                             </span>
                           )}
                         </span>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-label-violet-600 shrink-0" />}
+                        <span className="inline-flex items-center gap-1.5 shrink-0">
+                          {typeof opt.badge === 'function' ? opt.badge(trimmedSearch) : opt.badge}
+                          {isSelected && <Check className="w-3.5 h-3.5 text-label-violet-600 shrink-0" />}
+                        </span>
                       </button>
                     )
                   })}

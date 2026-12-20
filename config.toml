@@ -11,4 +11,6 @@ log_retention_days = 90
 verbose_logging = false
 launch_at_login = true
 minimize_to_tray = true
+telemetry_enabled = true
+setup_completed = false
 providers = []

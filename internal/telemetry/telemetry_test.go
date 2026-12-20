@@ -3274,3 +3274,31 @@ func TestLLMAggregationSplitsByAgentAndProviderSource(t *testing.T) {
 		t.Fatalf("error props wrong: %+v", errProps)
 	}
 }
+
+func TestNormalizeLocale(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"zh-TW", "zh-TW"},
+		{"zh-HK", "zh-TW"},
+		{"zh-MO", "zh-TW"},
+		{"zh-Hant", "zh-TW"},
+		{"zh-Hant-TW", "zh-TW"},
+		{"zh_TW.UTF-8", "zh-TW"},
+		{"zh", "zh"},
+		{"zh-CN", "zh"},
+		{"zh-Hans-CN", "zh"},
+		{"de-DE", "de"},
+		{"nl_NL.UTF-8", "nl"},
+		{"id-ID", "id"},
+		{"fi-FI", "fi"},
+		{"sv-SE", "en"},
+		{"", "en"},
+	}
+	for _, tc := range cases {
+		if got := NormalizeLocale(tc.raw); got != tc.want {
+			t.Fatalf("NormalizeLocale(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}

@@ -52,10 +52,10 @@ if [ -f "dist/windows/OpenLapwing.exe" ]; then
   cp "dist/windows/OpenLapwing.exe" "dist/release/openlapwing-desktop-windows-x64.exe"
 fi
 
-# Linux desktop ships as a .deb package (built by the release workflow via
-# nfpm from dist/linux/lapwing, see packaging/nfpm.yaml) so the package
-# manager resolves the WebKitGTK dependency automatically. The bare binary
-# stays in dist/linux/ as the packaging input and is not published.
+# Linux desktop ships as .deb (via nfpm from dist/linux/lapwing, see
+# packaging/nfpm.yaml) and as a self-contained .AppImage (built on ubuntu-22.04
+# by scripts/build_appimage.sh in .github/workflows/release.yml). The bare
+# binary stays in dist/linux/ as the packaging input and is not published.
 
 if command -v shasum >/dev/null 2>&1; then
   (cd dist/release && shasum -a 256 openlapwing-* > checksums.sha256 || true)

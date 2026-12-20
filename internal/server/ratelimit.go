@@ -217,7 +217,13 @@ func isInboundInferencePost(r *http.Request) bool {
 	switch p {
 	case "/v1/chat/completions", "/chat/completions",
 		"/v1/responses", "/responses",
-		"/v1/messages", "/messages":
+		"/v1/messages", "/messages",
+		"/v1/images/generations",
+		"/v1/audio/speech",
+		"/v1/audio/transcriptions",
+		"/v1/audio/music",
+		"/v1/videos",
+		"/v1/video/generations":
 		return true
 	}
 	if strings.HasPrefix(p, "/v1beta/models/") &&

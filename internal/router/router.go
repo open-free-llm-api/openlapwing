@@ -394,7 +394,7 @@ func isModelDisabledOnProvider(prov config.ProviderConfig, candidates ...string)
 		if m == "" {
 			continue
 		}
-		if st, ok := config.LookupModelStatus(prov.ModelStatus, m); ok && st.IsServingDisabled() {
+		if st, ok := config.LookupModelStatus(prov.ModelStatus, m); ok && st.IsServingDisabledForModel(m) {
 			return true
 		}
 	}
@@ -491,7 +491,7 @@ func (r *Router) findCandidatesForModel(cfg *config.Config, targetModel, cleanMo
 	activeNames := effectiveActiveNames(cfg)
 	for _, name := range activeNames {
 		prov, exists := providerByName[name]
-		if !exists || providerMissingRequiredCredentials(prov) {
+		if !exists || providerMissingRequiredCredentials(prov) || adapter.IsMediaOnlyProviderType(prov.Type) {
 			continue
 		}
 
@@ -777,7 +777,7 @@ func (r *Router) autoPoolAllFrozenError(cfg *config.Config, activeNames []string
 	var minRem time.Duration
 	for _, name := range activeNames {
 		p, ok := providerByName[name]
-		if !ok || providerMissingRequiredCredentials(p) {
+		if !ok || providerMissingRequiredCredentials(p) || adapter.IsMediaOnlyProviderType(p.Type) {
 			continue
 		}
 		hasVerified := false
@@ -998,22 +998,25 @@ func (r *Router) getInProviderFallbackModel(cand config.ProviderConfig, currentM
 	return otherCandidate
 }
 
-// getCheapFallbackAvailableModel returns the lightest enabled model on cand, or ("", false) if all are disabled.
+// getCheapFallbackAvailableModel returns the lightest enabled chat model on cand, or ("", false) if none are available.
 func (r *Router) getCheapFallbackAvailableModel(cfg *config.Config, cand config.ProviderConfig) (string, bool) {
+	if adapter.IsMediaOnlyProviderType(cand.Type) {
+		return "", false
+	}
 	preferredTarget := ""
 	if cfg != nil {
 		preferredTarget = cfg.EffectiveFallbackModel()
 	}
 	defProv, defModel := splitExplicitProviderModel(cfg, preferredTarget)
-	if defModel != "" && (defProv == "" || cand.Name == defProv) {
+	if defModel != "" && (defProv == "" || cand.Name == defProv) && isChatCapableModelName(defModel) {
 		for _, m := range cand.Models {
-			if (m == defModel || adapter.NormalizeModel(m) == adapter.NormalizeModel(defModel)) && !isModelDisabledOnProvider(cand, m, defModel) {
+			if (m == defModel || adapter.NormalizeModel(m) == adapter.NormalizeModel(defModel)) && isChatCapableModelName(m) && !isModelDisabledOnProvider(cand, m, defModel) {
 				return m, true
 			}
 		}
 	}
 	for _, m := range cand.Models {
-		if isModelDisabledOnProvider(cand, m) {
+		if !isChatCapableModelName(m) || isModelDisabledOnProvider(cand, m) {
 			continue
 		}
 		lower := strings.ToLower(m)
@@ -1023,11 +1026,11 @@ func (r *Router) getCheapFallbackAvailableModel(cfg *config.Config, cand config.
 	}
 	for i := len(cand.Models) - 1; i >= 0; i-- {
 		m := cand.Models[i]
-		if !isModelDisabledOnProvider(cand, m) {
+		if isChatCapableModelName(m) && !isModelDisabledOnProvider(cand, m) {
 			return m, true
 		}
 	}
-	if len(cand.Models) == 0 && preferredTarget != "" && !isModelDisabledOnProvider(cand, preferredTarget) {
+	if len(cand.Models) == 0 && preferredTarget != "" && isChatCapableModelName(preferredTarget) && !isModelDisabledOnProvider(cand, preferredTarget) {
 		return preferredTarget, true
 	}
 	return "", false
@@ -1087,6 +1090,9 @@ func (r *Router) mapToSupportedModel(cfg *config.Config, cand config.ProviderCon
 // getVerifiedFallbackAvailableModel returns the preferred verified chat model on cand,
 // or ("", false) if cand has no verified available chat models.
 func (r *Router) getVerifiedFallbackAvailableModel(cfg *config.Config, cand config.ProviderConfig) (string, bool) {
+	if adapter.IsMediaOnlyProviderType(cand.Type) {
+		return "", false
+	}
 	preferredTarget := ""
 	if cfg != nil {
 		preferredTarget = cfg.EffectiveFallbackModel()

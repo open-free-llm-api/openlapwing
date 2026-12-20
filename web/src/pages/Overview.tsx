@@ -27,6 +27,7 @@ import {
   Snowflake,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { normalizeLanguage } from '../i18n'
 import {
   CodexIcon,
   ClaudeCodeIcon,
@@ -41,6 +42,7 @@ import { OverviewSetup, SetupAgentNudge } from '../components/OverviewSetup'
 import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
 import { FrozenProvidersBanner } from '../components/FrozenProvidersBanner'
 import { ConfirmModal } from '../components/ConfirmModal'
+import { getModelCategoryInfo } from '../components/ProviderModelSelector'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatProviderLabel } from '../utils/providerDisplay'
 import { formatFreezeRemaining } from '../utils/freezeFormat'
@@ -105,6 +107,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const { t, i18n } = useTranslation()
   const [stats, setStats] = useState<StatsData | null>(null)
   const [config, setConfig] = useState<GatewayConfig | null>(null)
+  const [listenPort, setListenPort] = useState<string>('')
   const [logsUnavailable, setLogsUnavailable] = useState(false)
   const [failedSections, setFailedSections] = useState<string[]>([])
   const [lastFullRefresh, setLastFullRefresh] = useState<string>('')
@@ -203,7 +206,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           onStatusChangeRef.current?.(s.paused)
         }
       }
-      if (c) setConfig(c.config)
+      if (c) {
+        setConfig(c.config)
+        if (c.listen_port) setListenPort(c.listen_port)
+      }
       setLogsUnavailable(!l)
       if (l) setRecentLogs(l.items ?? [])
       else if (!hasLoadedRef.current) setRecentLogs([])
@@ -252,7 +258,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     setIsReloading(true)
     try {
       const res = await api.reloadGateway()
-      const useFallback = !i18n.language.startsWith('zh') && /[\u4e00-\u9fff]/.test(res.message || '')
+      const useFallback = normalizeLanguage(i18n.language) !== 'zh' && /[\u4e00-\u9fff]/.test(res.message || '')
       showToast((!useFallback && res.message) || t('overview.reload_success'), 'success')
       await loadData()
     } catch (e: any) {
@@ -385,14 +391,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     }
   }, [trendTab, effectivePoints, t])
 
-  // Map series values into SVG coordinates (width 600, y in [15, 120]).
+  // Map series values into SVG coordinates (width 600, y in [12, 120] matching gridlines).
   const chartCoords = useMemo(() => {
     const { values, maxVal } = trendConfig
     const count = effectivePoints.length
     return values.map((val, i) => {
       const x = count > 1 ? (i / (count - 1)) * 600 : 300
       const ratio = Math.min(Math.max(val / maxVal, 0), 1)
-      const y = 120 - ratio * 105
+      const y = 120 - ratio * 108
       return { x, y, val, hour: effectivePoints[i]?.label || `${String(i).padStart(2, '0')}:00` }
     })
   }, [trendConfig, effectivePoints])
@@ -421,10 +427,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       const p2 = chartCoords[i + 1]
       const p3 = chartCoords[i + 2] || p2
 
+      const clampY = (v: number) => Math.max(12, Math.min(120, v))
       const cp1x = p1.x + (p2.x - p0.x) / 6
-      const cp1y = p1.y + (p2.y - p0.y) / 6
+      const cp1y = clampY(p1.y + (p2.y - p0.y) / 6)
       const cp2x = p2.x - (p3.x - p1.x) / 6
-      const cp2y = p2.y - (p3.y - p1.y) / 6
+      const cp2y = clampY(p2.y - (p3.y - p1.y) / 6)
 
       line += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`
     }
@@ -646,6 +653,110 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         </div>
       </div>
 
+      {/* Quick MCP & Multimodal status strip for first-time discoverability */}
+      {(() => {
+        const gwPort = listenPort || config?.port || '8399'
+        const mcpURL = `http://127.0.0.1:${gwPort}/mcp`
+        const activeSet = config?.active_providers
+          ? new Set(config.active_providers.map((n) => n.toLowerCase()))
+          : null
+        const counts = { chat: 0, image: 0, audio: 0, video: 0 }
+        const seen = new Set<string>()
+        ;(config?.providers || []).forEach((p) => {
+          const isAct = activeSet === null ? true : activeSet.has((p.name || '').toLowerCase())
+          if (!isAct) return
+          const hasCreds = Boolean(
+            (p.api_key || '').trim() ||
+              (p.credentials_json || '').trim() ||
+              /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?/i.test((p.base_url || '').trim())
+          )
+          if (!hasCreds) return
+          ;(p.models || []).forEach((m) => {
+            const st = p.model_status?.[m]
+            const cat = getModelCategoryInfo(m)
+            if (cat.isSupportedMultimodal) {
+              const err = (st?.error || '').trim()
+              const isDeprecated = st?.available === false && err.startsWith('cloud_deprecated:')
+              if (st?.disabled || isDeprecated) return
+            } else if (cat.isChat) {
+              if (!st || st.available !== true || st.disabled) return
+            } else {
+              return
+            }
+            const key = m.toLowerCase()
+            if (seen.has(key)) return
+            seen.add(key)
+            if (cat.type === 'image') {
+              counts.image++
+            } else if (cat.type === 'video') {
+              counts.video++
+            } else if (cat.type === 'tts' || cat.type === 'transcribe' || cat.type === 'music') {
+              counts.audio++
+            } else if (cat.isChat) {
+              counts.chat++
+            }
+          })
+        })
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 rounded-2xl bg-panel border border-slate-200/80 shadow-2xs text-xs">
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <span className="px-2 py-0.5 rounded-md bg-violet-50 border border-violet-200/80 text-[10px] font-bold text-label-violet-700">
+                MCP
+              </span>
+              <code className="text-[11px] font-mono text-label-slate-700 truncate">{mcpURL}</code>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await copyToClipboard(mcpURL)
+                  if (ok) showToast(t('overview.toast_endpoint_copied', { url: mcpURL }), 'success')
+                }}
+                title={t('common.copy')}
+                className="p-1 rounded-md hover:bg-slate-100 text-label-slate-400 hover:text-label-violet-600 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateTab?.('mcp')}
+                className="text-[11px] font-semibold text-label-violet-600 hover:text-label-violet-800 hover:underline cursor-pointer"
+              >
+                {t('multimodal.overview_setup_mcp')} →
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => onNavigateTab?.('models')}
+                className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-slate-100 hover:bg-slate-200/80 text-label-slate-700 cursor-pointer"
+              >
+                {t('multimodal.mod_chat')} · <span className="font-mono">{counts.chat}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateTab?.('playground', { apiTab: 'image' })}
+                className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-50 hover:bg-emerald-100 text-label-emerald-700 border border-emerald-200/70 cursor-pointer"
+              >
+                {t('multimodal.tab_image')} · <span className="font-mono">{counts.image}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateTab?.('playground', { apiTab: 'audio' })}
+                className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-purple-50 hover:bg-purple-100 text-label-purple-700 border border-purple-200/70 cursor-pointer"
+              >
+                {t('multimodal.tab_audio')} · <span className="font-mono">{counts.audio}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateTab?.('playground', { apiTab: 'video' })}
+                className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-rose-50 hover:bg-rose-100 text-label-rose-700 border border-rose-200/70 cursor-pointer"
+              >
+                {t('multimodal.tab_video')} · <span className="font-mono">{counts.video}</span>
+              </button>
+            </div>
+          </div>
+        )
+      })()}
+
       {failedSections.length > 0 && (
         <div
           role="status"
@@ -831,7 +942,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           </div>
         )
       })()}
-      {setupDone && !agentConnectedForSetup && !agentNudgeDismissed && (
+      {setupDone && activeProvidersCount > 0 && (stats?.available_models ?? 0) > 0 && !agentConnectedForSetup && !agentNudgeDismissed && (
         <SetupAgentNudge agents={agentList} onNavigate={(tab, extra) => onNavigateTab?.(tab, extra)} onDismiss={dismissAgentNudge} />
       )}
       {setupPreference === 'skipped' && <button type="button" onClick={() => chooseDashboard('')} className="cursor-pointer text-xs font-medium text-label-violet-700 hover:underline">{t('setup.reopen')}</button>}
@@ -1167,7 +1278,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
                 <svg
                   className="w-full flex-1 min-h-[160px] overflow-visible cursor-crosshair"
-                  viewBox="0 0 600 135"
+                  viewBox="0 0 600 120"
                   preserveAspectRatio="none"
                   onMouseMove={handleSvgMouseMove}
                   onMouseLeave={() => setHoverIndex(null)}

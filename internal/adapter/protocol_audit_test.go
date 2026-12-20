@@ -97,10 +97,10 @@ func TestGeminiToolNameCollisionDisambiguation(t *testing.T) {
 
 func TestCleanGeminiSchemaAllowlistEnumAndTypelessFallback(t *testing.T) {
 	raw := map[string]interface{}{
-		"type":                 "object",
-		"markdownDescription":  "should be stripped",
-		"x-custom-extension":   true,
-		"dependencies":         map[string]interface{}{},
+		"type":                "object",
+		"markdownDescription": "should be stripped",
+		"x-custom-extension":  true,
+		"dependencies":        map[string]interface{}{},
 		"properties": map[string]interface{}{
 			"tags": map[string]interface{}{
 				"type":        "array",
@@ -528,7 +528,7 @@ func TestAnthropicTurnOrderingAndThinkingFallback(t *testing.T) {
 	}
 
 	reqWithThinking := model.CodexRequest{
-		Model:          "claude-3-7-sonnet-latest",
+		Model:           "claude-3-7-sonnet-latest",
 		ReasoningEffort: "medium",
 		Messages: []model.ChatMessage{
 			{Role: "user", Content: "step 1"},

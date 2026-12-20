@@ -145,6 +145,7 @@ jobs:
             patchelf \
             desktop-file-utils \
             xvfb \
+            xauth \
             libglib2.0-bin \
             libgtk-3-0 \
             libwebkit2gtk-4.1-0 \
@@ -181,6 +182,7 @@ jobs:
           test -f "$TEST_DIR/squashfs-root/usr/lib/libgtk-3.so.0"
           test -x "$TEST_DIR/squashfs-root/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess"
           test -f "$TEST_DIR/squashfs-root/usr/share/glib-2.0/schemas/gschemas.compiled"
+          "$TEST_DIR/squashfs-root/AppRun" --version
 
           TEST_HOME="$TEST_DIR/home"
           TEST_DATA="$TEST_DIR/data"
@@ -205,6 +207,13 @@ jobs:
             fi
             sleep 0.5
           done
+          if [ "$READY" -eq 1 ]; then
+            sleep 1
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              echo "AppImage process exited prematurely after /api/health!" >&2
+              READY=0
+            fi
+          fi
           kill "$APP_PID" 2>/dev/null || true
           wait "$APP_PID" 2>/dev/null || true
           if [ "$READY" -ne 1 ]; then

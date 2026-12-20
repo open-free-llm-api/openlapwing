@@ -87,15 +87,19 @@ Every coding agent stores its models, API keys, and base URLs in its own format 
 
 ## Supported Providers
 
-OpenLapwing supports 5 upstream adapter types, letting you combine official pay-as-you-go APIs, free-tier pools, and local models in one gateway:
+OpenLapwing supports 9 upstream adapter types, letting you combine official pay-as-you-go APIs, free-tier pools, local models, and multimodal generation platforms in one gateway:
 
 | Adapter Type | Auth Methods | Supported Services & Examples |
 | :--- | :--- | :--- |
-| **Google Cloud Vertex AI** (`gcp_vertex_ai`) | API Key · Service Account JSON · Local `gcloud` ADC | Google Cloud Vertex AI (works with GCP credits & enterprise quotas) |
-| **Google AI Studio** (`google_ai_studio`) | API Key | Google AI Studio (free tier & Google AI Pro / Ultra monthly API credits) |
+| **Google Cloud Vertex AI** (`gcp_vertex_ai`) | API Key · Service Account JSON · Local `gcloud` ADC | Gemini, Imagen, Veo, Lyria (works with GCP credits & enterprise quotas) |
+| **Google AI Studio** (`google_ai_studio`) | API Key | Gemini, Imagen, Gemini TTS, Lyria 3, Veo (free tier & Google AI Pro / Ultra monthly API credits) |
 | **Anthropic Messages** (`anthropic_messages`) | API Key | Anthropic API & any Anthropic-compatible endpoint |
 | **OpenAI Responses** (`openai_responses`) | API Key | OpenAI API & `/v1/responses`-compatible endpoints |
-| **OpenAI Compatible** (`openai_compatible`) | API Key · None (local) | OpenRouter, DeepSeek, NVIDIA NIM, Groq, Cerebras, Mistral, Together, SiliconFlow, Ollama, LM Studio & any OpenAI-compatible URL |
+| **OpenAI Compatible** (`openai_compatible`) | API Key · None (local) | OpenRouter, DeepSeek, NVIDIA NIM, Groq, Cerebras, Mistral, Together, SiliconFlow, Ollama, LM Studio, plus `/v1/images`, `/v1/audio`, `/v1/videos` |
+| **SeeAPI** (`seeapi`) | API Key (`Bearer`) | Full-modality gateway: OpenAI-compatible Chat Completions plus Image, Video & Audio generations (`nano-banana-3`, `seedance-2.5`, `happywan`) |
+| **fal.ai** (`fal`) | API Key (`Authorization: Key`) | Queue & sync media models (`fal-ai/flux/*`, Kling, Kokoro TTS, Whisper, music) |
+| **kie.ai** (`kie`) | API Key (`Bearer`) | Unified Jobs API (`kling-v2`, `nano-banana`), Veo (`/api/v1/veo/generate`), Suno (`/api/v1/generate`) |
+| **Replicate** (`replicate`) | API Key (`Bearer`) | Predictions API (`owner/name` & `owner/name:version`: Flux, Kling, Whisper, MusicGen, Kokoro) |
 
 > [!TIP]
 > **Google AI Pro & Ultra Subscribers: Claim Official Credits for Both Google Cloud & Google AI Studio (Zero Ban Risk)**
@@ -244,12 +248,20 @@ go test -race ./internal/...
 ## Features
 
 ### Multi-Protocol Gateway & Upstream Adapters
-- **4 Inbound Protocols**: OpenAI Chat Completions, OpenAI Responses, Anthropic Messages (including `count_tokens`), and Google Gemini Native (`generateContent` & `streamGenerateContent`).
-- **5 Upstream Adapter Types**: `openai_compatible`, `openai_responses`, `anthropic_messages`, `google_ai_studio`, and `gcp_vertex_ai` (supporting API Keys, Service Account JSON JWT, and automatic local `gcloud` ADC discovery).
-- **Zero-Loss Edge Handling**: Preserves tool calls, reasoning streams, prompt caching metadata, and Gemini `thoughtSignature` across multi-turn agent loops, plus SSE keep-alive heartbeats and SSRF-safe media handling.
+- **4 Inbound Chat Protocols**: OpenAI Chat Completions, OpenAI Responses, Anthropic Messages (including `count_tokens`), and Google Gemini Native (`generateContent` & `streamGenerateContent`).
+- **Multimodal Generation Relay**: Unified local proxy for **Image Generation** (`/v1/images/generations`), **Text-to-Speech** (`/v1/audio/speech`), **Speech-to-Text** (`/v1/audio/transcriptions`), **Music Generation** (`/v1/audio/music`), and **Async Video / Task Jobs** (`/v1/videos`, `/v1/tasks/{id}`, `/v1/tasks/{id}/content`).
+- **9 Upstream Adapter Types**: `openai_compatible`, `openai_responses`, `anthropic_messages`, `google_ai_studio`, `gcp_vertex_ai` (supporting API Keys, Service Account JSON JWT, and local `gcloud` ADC), **`seeapi`** (full-modality chat + media), plus **`fal`**, **`kie`**, and **`replicate`** for dedicated multimodal media generation (all with real official model-catalog discovery and zero-cost credential checks).
+- **Zero-Loss Edge Handling**: Preserves tool calls, reasoning streams, prompt caching metadata, and Gemini `thoughtSignature` across multi-turn agent loops, plus SSE keep-alive heartbeats, SSRF-safe media fetching, and local media caching (`~/.lapwing/media/`).
+
+### Built-in MCP Server (Streamable HTTP + stdio Bridge)
+- **Zero-Dependency Local MCP Hub**: Exposes `list_models`, `generate_image`, `generate_speech`, `transcribe_audio`, `generate_music`, `generate_video`, and `get_media_task` over Streamable HTTP (`http://127.0.0.1:8399/mcp`) so any coding agent can generate images, voiceovers, music, transcripts, and videos directly inside a chat session.
+- **Token-Efficient Media Returns**: Generated artifacts are saved under `~/.lapwing/media/` and returned as local file paths plus `resource_link` HTTP URLs (no huge inline base64 blobs bloating agent context unless explicitly requested).
+- **One-Click Agent Integration**: On the **MCP** page, tick the built-in `lapwing` row for any of 7 agents (Codex, Claude Code, OpenCode, Antigravity CLI, Pi, OpenClaw, Hermes). Ticking only writes the entry into that agent's own config file (no files are copied or installed); unticking removes it. Existing MCP servers, plugins, hooks, and comments are untouched, and the original file is backed up first. Includes a lightweight `lapwing mcp` stdio bridge for legacy clients.
+- **One library for all your MCP servers**: Add or import MCP servers from installed agents, 12 curated official templates, live search on the official MCP Registry (`registry.modelcontextprotocol.io`), or pasted JSON/TOML/`npx`/`uvx`/`claude mcp add`/`codex mcp add` commands — with local runtime checks (`npx`/`uvx`/`docker`) and per-agent toggles in a server × agent matrix. Entries that differ from what an agent already has are never overwritten silently — you inspect a masked diff and choose which side wins. Secrets stay in the local database only.
+- **Skills management, built-in `lapwing-multimodal` Skill & installer**: The **Skills** page pins OpenLapwing's built-in **`lapwing-multimodal`** Skill (teaching coding agents how to call local image/audio/music/video endpoints & MCP tools), auto-detects existing skills across 7 agents (Codex, Claude Code, OpenCode, Antigravity CLI, Pi, OpenClaw, Hermes — coexisting cleanly with CC Switch), lets you install new skills directly from **skills.sh**, **GitHub repositories**, or **local folders / `.zip` archives** into `~/.lapwing/skills/` with one-click GitHub updates and backup-safe uninstall, and enables them per agent via symlinks (falling back to a copy marked "not synced" where symlinks are unavailable).
 
 ### Routing Chains, Sticky Affinity & Failover
-- **Virtual Route IDs**: Create reusable chains (e.g., `coding-primary`, `fast-free`) with `priority` failover or `round_robin` balancing across any combination of providers and models.
+- **Modality-Isolated Routes & Virtual IDs (`Text / Image / Audio / Video`)**: Dedicated per-modality `auto` pools plus reusable chains (e.g., `coding-primary`, `fast-free`, `image-fast`, `video-pro`) with `priority` failover or `round_robin` balancing across any combination of chat or multimodal providers and models (keeping multimodal routes isolated from coding-agent chat catalogs, with one-click cURL snippets for every modality).
 - **Smart `auto` Pool**: Dynamically scores active upstreams by session affinity, quota headroom, latency, and cooldown state.
 - **Explicit Pinning (`provider/model`)**: Target any upstream directly with syntax like `gcp/gemini-2.5-pro` or `deepseek/deepseek-reasoner`.
 - **Cache-Friendly Sticky Routing**: Keeps multi-turn conversations anchored to the same upstream to protect prompt-cache hit rates, failing over automatically on `429` or upstream errors.
@@ -279,6 +291,47 @@ Open `lapwing://v1/import` with `URLSearchParams`-encoded query parameters: `nam
 
 ---
 
+## Multimodal Generation & MCP Guide
+
+### Typical Use Cases
+- **Generate UI assets & mockups from coding agents**: Connect Claude Code / Codex / OpenCode / Cursor via MCP (or enable the built-in `lapwing-multimodal` Skill) and ask your agent to generate icons, hero banners, or placeholder illustrations with your OpenAI, Gemini Imagen, `SeeAPI`, `fal.ai`, `kie.ai`, or `Replicate` keys.
+- **Voice narration, transcription & soundtracks**: Convert scripts to speech (`/v1/audio/speech`), transcribe recordings (`/v1/audio/transcriptions`), or generate background music (Google AI Studio Lyria 3, Vertex `lyria-002`, `kie.ai` Suno, `Replicate` MusicGen) from one local endpoint.
+- **Async video generation with local playback & caching**: Submit Veo, Sora, Kling, or other video jobs via `/v1/videos` (or MCP `generate_video`), poll status on demand via `/v1/tasks/{id}`, and stream/cache expiring upstream outputs locally via `/v1/tasks/{id}/content`.
+- **Interactive debugging**: Test every modality in **Playground** (`Image`, `Audio` → `TTS / STT / Music`, `Video`, `MCP`) and filter historical requests by modality in **Logs**.
+
+### 3-Step Quick Start
+1. **Add a media-capable provider** in **Providers** (existing OpenAI-compatible / Google AI Studio / Vertex AI keys, or add `SeeAPI`, `fal.ai`, `kie.ai`, or `Replicate` using live model fetch or one-click presets).
+2. **Verify in Playground** using the **Image**, **Audio**, or **Video** tab — or filter by modality in **Models** and click **Play** to jump directly to the matching tab.
+3. **Connect your agent via MCP or Skill** on the **MCP** / **Skills** pages: tick built-in `lapwing` MCP or `lapwing-multimodal` Skill for the agent you use (start a new session afterwards), or copy a config snippet below.
+
+### Connect Any MCP Client
+
+Default Streamable HTTP endpoint: `http://127.0.0.1:8399/mcp` *(if you set a Gateway API Key, pass `Authorization: Bearer <YOUR_LAPWING_API_KEY>`)*
+
+- **Claude Code** (`~/.claude.json`):
+  ```json
+  { "mcpServers": { "lapwing": { "type": "http", "url": "http://127.0.0.1:8399/mcp" } } }
+  ```
+- **Codex** (`~/.codex/config.toml`):
+  ```toml
+  [mcp_servers.lapwing]
+  url = "http://127.0.0.1:8399/mcp"
+  ```
+- **OpenCode** (`~/.config/opencode/opencode.json`):
+  ```json
+  { "mcp": { "lapwing": { "type": "remote", "url": "http://127.0.0.1:8399/mcp", "enabled": true } } }
+  ```
+- **Cursor** (`.cursor/mcp.json`):
+  ```json
+  { "mcpServers": { "lapwing": { "url": "http://127.0.0.1:8399/mcp" } } }
+  ```
+- **Legacy stdio clients** (`lapwing mcp` forwards stdio JSON-RPC to the running HTTP `/mcp` endpoint):
+  ```json
+  { "mcpServers": { "lapwing": { "command": "lapwing", "args": ["mcp", "--url", "http://127.0.0.1:8399/mcp"] } } }
+  ```
+
+---
+
 ## API Endpoints
 
 Default local listen address: `http://127.0.0.1:8399`
@@ -289,7 +342,16 @@ Default local listen address: `http://127.0.0.1:8399`
 | `POST /v1/responses` | OpenAI Responses | Streaming & non-streaming Responses API |
 | `POST /v1/messages` | Anthropic Messages | Messages API (`POST /v1/messages/count_tokens` supported) |
 | `POST /v1beta/models/{model}:generateContent` | Gemini Native | Standard & `:streamGenerateContent?alt=sse` |
-| `GET /v1/models` | OpenAI Models | Aggregated active models & enabled virtual routes |
+| `GET /v1/models` | OpenAI Models | Aggregated active models (with `modality`) & virtual routes |
+| `POST /v1/images/generations` | OpenAI Images | Image generation (OpenAI, Imagen, Gemini Image, `fal`, `kie`, `Replicate`) |
+| `POST /v1/audio/speech` | OpenAI Audio (TTS) | Text-to-speech synthesis (audio stream or async task) |
+| `POST /v1/audio/transcriptions` | OpenAI Audio (STT) | Speech-to-text (`multipart/form-data` or JSON `audio_base64`) |
+| `POST /v1/audio/music` | Music Gen | Music generation (sync Lyria WAV or async Suno / `fal` / `Replicate`) |
+| `POST /v1/videos` | Async Video | Submit video job (alias: `POST /v1/video/generations`) |
+| `GET /v1/tasks/{id}` | Async Tasks | On-demand task status & result refresh (alias: `GET /v1/videos/{id}`) |
+| `GET /v1/tasks/{id}/content` | Media Stream | SSRF-safe proxy stream with local caching & HTTP `Range` support |
+| `GET /v1/media/{id}` | Local Media | Serve managed artifacts saved in `~/.lapwing/media/` |
+| `POST /mcp` | MCP (Streamable HTTP) | Built-in MCP server exposing multimodal & model tools (alias: `/mcp/lapwing`) |
 
 ---
 
@@ -301,7 +363,7 @@ OpenLapwing shares the same coding-agent ecosystem as [CC Switch](https://github
 | :--- | :--- | :--- |
 | **[CC Switch](https://github.com/farion1231/cc-switch)** | All-in-one Agent config & ecosystem manager | Centralized management for **MCP servers, Skills, Prompts, session reading view, and subscription balance tracking** across 12+ tools. |
 | **[Magpie](https://github.com/yetone/magpie)** | Multi-subscription account pool & privacy gateway | Pooling multiple paid subscriptions (**ChatGPT Pro, Claude Max, Copilot, Coding Plans**) across agents, plus built-in **local prompt secret masking**. |
-| **[OpenLapwing](https://github.com/open-free-llm-api/openlapwing)** | Lightweight pure-Go multi-protocol API gateway | A fast, single-binary (**zero-CGO**) gateway built strictly for **official & free-tier API keys**—avoiding subscription-proxying ToS/ban risks while focusing on lossless 4-protocol translation (including Gemini `thoughtSignature`), **prompt-cache sticky affinity**, custom **failover routing chains**, and both a **native desktop app + official headless CLI**. |
+| **[OpenLapwing](https://github.com/open-free-llm-api/openlapwing)** | Lightweight pure-Go multi-protocol & multimodal API gateway | A fast, single-binary (**zero-CGO**) gateway built strictly for **official & free-tier API keys**—focusing on lossless 4-protocol chat translation (including Gemini `thoughtSignature`), unified **image / audio / music / video generation relay** (OpenAI, Gemini/Vertex, `SeeAPI`, `fal.ai`, `kie.ai`, `Replicate`), a **built-in MCP server & multimodal Skill**, **prompt-cache sticky affinity**, custom **failover routing chains**, and a **native desktop app + official headless CLI**. |
 
 ---
 

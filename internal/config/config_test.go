@@ -281,6 +281,29 @@ func TestSaveUISettingsAtomicAndHomeDirFallback(t *testing.T) {
 	if err := SaveUISettings(UISettings{Language: "de-DE"}); err != nil {
 		t.Fatalf("SaveUISettings(de-DE) failed: %v", err)
 	}
+	if got := LoadUISettings().Language; got != "de" {
+		t.Fatalf("expected normalized de, got %q", got)
+	}
+
+	for _, rawTW := range []string{"zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW", "zh_HK.UTF-8"} {
+		if err := SaveUISettings(UISettings{Language: rawTW}); err != nil {
+			t.Fatalf("SaveUISettings(%q) failed: %v", rawTW, err)
+		}
+		if got := LoadUISettings().Language; got != "zh-TW" {
+			t.Fatalf("expected normalized zh-TW for %q, got %q", rawTW, got)
+		}
+	}
+
+	if err := SaveUISettings(UISettings{Language: "zh-CN"}); err != nil {
+		t.Fatalf("SaveUISettings(zh-CN) failed: %v", err)
+	}
+	if got := LoadUISettings().Language; got != "zh" {
+		t.Fatalf("expected normalized zh for zh-CN, got %q", got)
+	}
+
+	if err := SaveUISettings(UISettings{Language: "sv-SE"}); err != nil {
+		t.Fatalf("SaveUISettings(sv-SE) failed: %v", err)
+	}
 	if got := LoadUISettings().Language; got != "en" {
 		t.Fatalf("expected unsupported language fallback to en, got %q", got)
 	}
@@ -296,6 +319,32 @@ func TestSaveUISettingsAtomicAndHomeDirFallback(t *testing.T) {
 	t.Setenv("LC_ALL", "tr_TR.UTF-8")
 	if got := DetectSystemLanguage(); got != "tr" {
 		t.Fatalf("expected DetectSystemLanguage tr, got %q", got)
+	}
+	for _, tc := range []struct {
+		env  string
+		want string
+	}{
+		{"zh_TW.UTF-8", "zh-TW"},
+		{"zh_HK.UTF-8", "zh-TW"},
+		{"zh-Hant-TW", "zh-TW"},
+		{"zh_CN.UTF-8", "zh"},
+		{"de_DE.UTF-8", "de"},
+		{"nl_NL.UTF-8", "nl"},
+		{"id_ID.UTF-8", "id"},
+		{"fi_FI.UTF-8", "fi"},
+	} {
+		t.Setenv("LC_ALL", tc.env)
+		if got := DetectSystemLanguage(); got != tc.want {
+			t.Fatalf("expected DetectSystemLanguage(%q) = %q, got %q", tc.env, tc.want, got)
+		}
+	}
+
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_MESSAGES", "")
+	t.Setenv("LANG", "")
+	t.Setenv("LANGUAGE", "sv_SE:zh_HK:en_US")
+	if got := DetectSystemLanguage(); got != "zh-TW" {
+		t.Fatalf("expected DetectSystemLanguage via LANGUAGE=sv_SE:zh_HK:en_US to return zh-TW, got %q", got)
 	}
 
 	t.Setenv("HOME", "")

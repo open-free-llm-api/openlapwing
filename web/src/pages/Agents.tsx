@@ -26,10 +26,12 @@ import {
   Activity,
   Loader2,
   Plus,
+  Plug,
   Cloud,
   Wifi,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { normalizeLanguage } from '../i18n'
 import {
   CodexIcon,
   ClaudeCodeIcon,
@@ -196,6 +198,8 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
   const { t, i18n } = useTranslation()
   const isZh = i18n.language.startsWith('zh')
   const [agents, setAgents] = useState<AgentInfo[]>([])
+  const [builtinMcpEnabledCount, setBuiltinMcpEnabledCount] = useState(0)
+  const [builtinSkillEnabledCount, setBuiltinSkillEnabledCount] = useState(0)
   const [providers, setProviders] = useState<ProviderConfig[]>([])
   const [gatewayModels, setGatewayModels] = useState<ModelItem[]>([])
   const [gatewayDefaultModel, setGatewayDefaultModel] = useState<string>('auto')
@@ -401,12 +405,25 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
   const loadAll = async (isManual = false): Promise<AgentInfo[]> => {
     if (isManual) setRefreshing(true)
     try {
-      const [agRes, cfgRes, modelsRes, statsRes] = await Promise.all([
+      const [agRes, cfgRes, modelsRes, statsRes, mcpLibRes, skillsRes] = await Promise.all([
         api.getAgents(),
         api.getConfig().catch(() => null),
         api.getModels(true).catch(() => null),
         api.getStats().catch(() => null),
+        api.getMCPLibrary().catch(() => null),
+        api.getSkills().catch(() => null),
       ])
+      if (mcpLibRes?.builtin?.cells) {
+        const mcpCount = Object.values(mcpLibRes.builtin.cells).filter((c: any) => Boolean(c?.desired || c?.actual)).length
+        setBuiltinMcpEnabledCount(mcpCount)
+      }
+      if (skillsRes?.skills) {
+        const builtinSkill = skillsRes.skills.find((s) => s.builtin || s.name === 'lapwing-multimodal')
+        const skCount = builtinSkill?.cells
+          ? Object.values(builtinSkill.cells).filter((c) => Boolean(c?.present && !c?.broken)).length
+          : 0
+        setBuiltinSkillEnabledCount(skCount)
+      }
       const agList = agRes.agents || []
       const rawProvList = cfgRes?.config?.providers || []
       const activeList = cfgRes?.config?.active_providers
@@ -476,7 +493,7 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
 
   const pickBackendOrFallback = (rawMsg: string | undefined, fallback: string) => {
     if (!rawMsg) return fallback
-    if (!isZh && /[\u4e00-\u9fff]/.test(rawMsg)) return fallback
+    if (normalizeLanguage(i18n.language) !== 'zh' && /[\u4e00-\u9fff]/.test(rawMsg)) return fallback
     return rawMsg
   }
 
@@ -1859,6 +1876,61 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
           </HoverTip>
         </div>
       </div>
+
+      {/* Restrained macOS hairline strip connecting Coding Agents to built-in Multimodal MCP & Skill */}
+      {onNavigateTab && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-panel/85 border border-slate-200/80 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles className="w-3.5 h-3.5 text-label-violet-600 shrink-0" />
+            <span className="font-semibold text-label-slate-800 shrink-0">
+              {t('agents.multimodal_ext_title')}
+            </span>
+            <span className="text-[11px] text-label-slate-500 truncate">
+              {t('agents.multimodal_ext_desc')}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('mcp')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-violet-50 border border-slate-200/80 hover:border-violet-200 text-[11px] font-medium text-label-slate-700 hover:text-label-violet-700 transition-colors cursor-pointer"
+            >
+              <Plug className="w-3 h-3 shrink-0" />
+              <span>{t('multimodal.open_mcp_btn')}</span>
+              <span
+                className={`text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-full ${
+                  builtinMcpEnabledCount > 0
+                    ? 'bg-emerald-50 text-label-emerald-700 font-semibold'
+                    : 'bg-slate-100 text-label-slate-500'
+                }`}
+              >
+                {builtinMcpEnabledCount > 0
+                  ? t('agents.multimodal_ext_on_count', { count: builtinMcpEnabledCount })
+                  : t('agents.multimodal_ext_off')}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('skills')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-violet-50 border border-slate-200/80 hover:border-violet-200 text-[11px] font-medium text-label-slate-700 hover:text-label-violet-700 transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span>{t('multimodal.open_skills_btn')}</span>
+              <span
+                className={`text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-full ${
+                  builtinSkillEnabledCount > 0
+                    ? 'bg-emerald-50 text-label-emerald-700 font-semibold'
+                    : 'bg-slate-100 text-label-slate-500'
+                }`}
+              >
+                {builtinSkillEnabledCount > 0
+                  ? t('agents.multimodal_ext_on_count', { count: builtinSkillEnabledCount })
+                  : t('agents.multimodal_ext_off')}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {!agentsLoaded ? (
         <div className="rounded-2xl p-8 bg-panel border border-slate-200/80 shadow-xs text-center text-xs text-label-slate-400">

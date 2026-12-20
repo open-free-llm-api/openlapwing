@@ -547,6 +547,52 @@ func buildGCPAPIKeyTargetURL(prov config.ProviderConfig, cleanModel string, stre
 	), nil
 }
 
+// ProbeVertexAuthReadOnly verifies Vertex AI credentials without generating any billable output.
+// For service account / authorized_user JSON, it mints/validates an OAuth access token.
+// For API key (Vertex Express), it performs a zero-cost :countTokens check.
+func ProbeVertexAuthReadOnly(ctx context.Context, client *http.Client, prov config.ProviderConfig) error {
+	if prov.EffectiveAuthType() == "credentials_json" {
+		creds, err := parseAndValidateGCPCredentials(prov.Name, prov.CredentialsJSON)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(prov.BaseURL) != "" {
+			if _, err := validateOfficialVertexBaseURL(prov.BaseURL); err != nil {
+				return err
+			}
+		}
+		tok, err := globalGCPTokenCache.getToken(ctx, client, prov.CredentialsJSON, creds)
+		if err != nil {
+			return redactQueryKeyErr(err, tok)
+		}
+		return nil
+	}
+	if strings.TrimSpace(prov.APIKey) == "" {
+		return fmt.Errorf("missing Vertex AI API key")
+	}
+	u, err := buildGCPAPIKeyTargetURL(prov, "gemini-2.5-flash", false)
+	if err != nil {
+		return redactQueryKeyErr(err, prov.APIKey)
+	}
+	countURL := strings.Replace(u, ":generateContent?", ":countTokens?", 1)
+	reqBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, countURL, bytes.NewReader(reqBody))
+	if err != nil {
+		return redactQueryKeyErr(err, prov.APIKey)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := NewSafeUpstreamHTTPClient(client, countURL).Do(httpReq)
+	if err != nil {
+		return redactQueryKeyErr(err, prov.APIKey)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	body := readUpstreamErrorBody(resp.Body)
+	return redactQueryKeyErr(newUpstreamHTTPError(resp, "Vertex AI returned HTTP %d: %s", resp.StatusCode, body), prov.APIKey)
+}
+
 func prepareGCPRequest(ctx context.Context, client *http.Client, prov config.ProviderConfig, cleanModel string, stream bool) (targetURL, bearerToken, userProject string, err error) {
 	if prov.EffectiveAuthType() == "credentials_json" {
 		location, locErr := resolveGCPLocation(prov)

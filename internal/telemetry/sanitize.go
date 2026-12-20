@@ -159,7 +159,7 @@ func NormalizeAppMode(raw string) string {
 	return "cli"
 }
 
-// NormalizeLocale returns one of the supported canonical UI locales ("en", "zh", "ru", "fr", "pt", "es", "ja", "tr"), defaulting to "en".
+// NormalizeLocale returns one of the supported canonical UI locales ("en", "zh", "zh-TW", "ru", "fr", "pt", "es", "ja", "tr", "de", "nl", "id", "fi"), defaulting to "en".
 func NormalizeLocale(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	if s == "" {
@@ -171,8 +171,22 @@ func NormalizeLocale(raw string) string {
 	if len(parts) == 0 {
 		return "en"
 	}
+	if parts[0] == "zh" {
+		for _, sub := range parts[1:] {
+			if sub == "hans" {
+				return "zh"
+			}
+		}
+		for _, sub := range parts[1:] {
+			switch sub {
+			case "tw", "hk", "mo", "hant":
+				return "zh-TW"
+			}
+		}
+		return "zh"
+	}
 	switch parts[0] {
-	case "zh", "ru", "fr", "pt", "es", "ja", "tr":
+	case "ru", "fr", "pt", "es", "ja", "tr", "de", "nl", "id", "fi":
 		return parts[0]
 	default:
 		return "en"

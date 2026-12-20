@@ -261,6 +261,7 @@ func (m *Manager) RefreshAccount(ctx context.Context) (*AccountState, error) {
 	}
 	return &result, nil
 }
+
 // FetchPublicCatalog fetches the unauthenticated public curated catalog summary from FreeLLM.net.
 // Never requires a logged-in session and never returns raw upstream error bodies.
 func (m *Manager) FetchPublicCatalog(ctx context.Context) (*ResourcePreview, error) {

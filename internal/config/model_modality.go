@@ -1,0 +1,204 @@
+package config
+
+import "strings"
+
+// ModelModality identifies the primary task modality of a model ID.
+type ModelModality string
+
+const (
+	ModalityChat        ModelModality = "chat"
+	ModalityImage       ModelModality = "image"
+	ModalityAudioTTS    ModelModality = "audio_tts"
+	ModalityAudioSTT    ModelModality = "audio_stt"
+	ModalityMusic       ModelModality = "music"
+	ModalityVideo       ModelModality = "video"
+	ModalityEmbedding   ModelModality = "embedding"
+	ModalityRerank      ModelModality = "rerank"
+	ModalityRobotics    ModelModality = "robotics"
+	ModalityComputerUse ModelModality = "computer_use"
+	ModalityOther       ModelModality = "other"
+)
+
+// containsBoundaryToken reports whether tok appears in nl not immediately preceded by an ASCII letter.
+// This prevents short brand tokens such as "kling" from matching inside "inkling" or "udio" inside "audio",
+// while still matching "fal-ai/kling-video", "kling-v3", "klingv3", "kling2.1", and standalone "kling".
+func containsBoundaryToken(nl, tok string) bool {
+	start := 0
+	for {
+		idx := strings.Index(nl[start:], tok)
+		if idx == -1 {
+			return false
+		}
+		pos := start + idx
+		if pos == 0 {
+			return true
+		}
+		prev := nl[pos-1]
+		if prev < 'a' || prev > 'z' {
+			return true
+		}
+		start = pos + 1
+	}
+}
+
+// DetectModelModality classifies a model ID into its primary modality.
+// Precedence matches legacy classifyModel so e.g. image-to-video resolves to video.
+func DetectModelModality(name string) ModelModality {
+	nl := strings.ToLower(strings.TrimSpace(name))
+	if nl == "" {
+		return ModalityChat
+	}
+
+	// Text-to-speech (TTS) — checked before STT so models like "voxtral-mini-tts-*"
+	// classify as TTS rather than matching the "voxtral" STT family token.
+	for _, tok := range []string{"-tts", "tts-preview", "tts-1", "text-to-speech", "kokoro", "chatterbox", "f5-tts", "dia-tts", "playai-tts"} {
+		if strings.Contains(nl, tok) {
+			return ModalityAudioTTS
+		}
+	}
+	if strings.HasPrefix(nl, "tts/") || strings.HasPrefix(nl, "tts-") || strings.HasSuffix(nl, "/tts") || nl == "tts" {
+		return ModalityAudioTTS
+	}
+
+	// Audio transcription (STT)
+	for _, tok := range []string{"transcribe", "whisper", "voxtral", "speech-to-text", "parakeet-", "-asr-", "/asr"} {
+		if strings.Contains(nl, tok) {
+			return ModalityAudioSTT
+		}
+	}
+	if strings.HasSuffix(nl, "-asr") {
+		return ModalityAudioSTT
+	}
+
+	// Music generation
+	for _, tok := range []string{"diffrhythm", "stable-audio", "yue-", "/music", "-music", "music-"} {
+		if strings.Contains(nl, tok) {
+			return ModalityMusic
+		}
+	}
+	for _, tok := range []string{"lyria", "suno", "udio", "musicgen"} {
+		if containsBoundaryToken(nl, tok) {
+			return ModalityMusic
+		}
+	}
+
+	// Robotics / computer-use
+	if strings.Contains(nl, "robotics") {
+		return ModalityRobotics
+	}
+	if strings.Contains(nl, "computer-use") {
+		return ModalityComputerUse
+	}
+
+	// Non-chat utility models (checked BEFORE video/image so image embeddings,
+	// video/image synthetic detectors, classifiers, moderation, and OCR models
+	// never leak into ModalityImage, ModalityVideo, or ModalityChat).
+	for _, tok := range []string{"embedding", "nv-embed", "nvclip", "-embed", "embed-", "/embed"} {
+		if strings.Contains(nl, tok) {
+			return ModalityEmbedding
+		}
+	}
+	if strings.Contains(nl, "rerank") {
+		return ModalityRerank
+	}
+	for _, tok := range []string{"moderation", "-ocr", "ocr-", "/ocr", "detector", "classifier"} {
+		if strings.Contains(nl, tok) {
+			return ModalityOther
+		}
+	}
+
+	// Video generation (checked before image so "image-to-video" classifies as video).
+	for _, tok := range []string{"-video", "video-", "/video", "/veo", "/sora", "ltx-video", "hunyuan-video"} {
+		if strings.Contains(nl, tok) {
+			return ModalityVideo
+		}
+	}
+	for _, tok := range []string{
+		"veo-", "veo3", "veo2",
+		"sora-",
+		"kling", "hailuo", "seedance", "cogvideo", "runway", "vidu",
+		"wan2", "wan-", "wan/", "happywan", "mochi-", "pika-",
+	} {
+		if containsBoundaryToken(nl, tok) {
+			return ModalityVideo
+		}
+	}
+	if nl == "sora" || nl == "veo" || nl == "veo-2" || nl == "veo-3" {
+		return ModalityVideo
+	}
+
+	// Image generation
+	for _, tok := range []string{"image", "banana", "imagen", "dall-e", "stable-diffusion", "gpt-image", "aura-flow", "z-image"} {
+		if strings.Contains(nl, tok) {
+			return ModalityImage
+		}
+	}
+	for _, tok := range []string{
+		"dalle", "flux", "sdxl", "sd3",
+		"ideogram", "recraft", "hidream", "seedream",
+		"midjourney", "kontext",
+	} {
+		if containsBoundaryToken(nl, tok) {
+			return ModalityImage
+		}
+	}
+
+	return ModalityChat
+}
+
+// IsSupportedMultimodal reports whether a modality is actively served by OpenLapwing's
+// multimodal proxy (image, TTS, STT, music, video), as opposed to unsupported non-chat
+// models such as embeddings, rerankers, robotics, or computer-use models.
+func IsSupportedMultimodal(mod ModelModality) bool {
+	switch mod {
+	case ModalityImage, ModalityAudioTTS, ModalityAudioSTT, ModalityMusic, ModalityVideo:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsSupportedMultimodalModelName reports whether a model ID belongs to a supported
+// multimodal generation/transcription category.
+func IsSupportedMultimodalModelName(name string) bool {
+	return IsSupportedMultimodal(DetectModelModality(name))
+}
+
+// ModalityMatches reports whether a model ID serves the requested modality.
+// Gemini general chat models can also transcribe audio via generateContent,
+// so gemini-* chat models are accepted as fallback for audio_stt requests
+// only when the caller explicitly asks for STT fallback matching.
+func ModalityMatches(modelName string, want ModelModality) bool {
+	if want == "" {
+		return true
+	}
+	return DetectModelModality(modelName) == want
+}
+
+// ModelCategoryInfo returns the legacy classifyModel tuple derived from DetectModelModality.
+func ModelCategoryInfo(name string) (isChat bool, category string, note string) {
+	switch DetectModelModality(name) {
+	case ModalityAudioSTT:
+		return false, "audio_transcribe", "Audio transcription model (requires audio input)"
+	case ModalityAudioTTS:
+		return false, "tts", "Text-to-speech model (outputs audio)"
+	case ModalityMusic:
+		return false, "music", "Audio/music generation model"
+	case ModalityRobotics:
+		return false, "robotics", "Robotics action control model"
+	case ModalityComputerUse:
+		return false, "computer_use", "Computer-use control model"
+	case ModalityVideo:
+		return false, "video_gen", "Video generation model"
+	case ModalityImage:
+		return false, "image_gen", "Image generation model"
+	case ModalityEmbedding:
+		return false, "embedding", "Embedding/vision-encoder model"
+	case ModalityRerank:
+		return false, "rerank", "Reranking model"
+	case ModalityOther:
+		return false, "other", "Specialized non-chat utility model (OCR/moderation/classifier)"
+	default:
+		return true, "chat", "General chat/multimodal reasoning model"
+	}
+}

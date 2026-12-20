@@ -22,12 +22,12 @@ var ReleaseSigningPubKey = ""
 const maxDownloadBytes int64 = 256 << 20 // 256 MiB hard safety cap
 
 var allowedGitHubDownloadHosts = map[string]bool{
-	"github.com":                             true,
-	"api.github.com":                         true,
-	"objects.githubusercontent.com":          true,
-	"release-assets.githubusercontent.com":   true,
-	"github-releases.githubusercontent.com":  true,
-	"uploads.github.com":                     true,
+	"github.com":                            true,
+	"api.github.com":                        true,
+	"objects.githubusercontent.com":         true,
+	"release-assets.githubusercontent.com":  true,
+	"github-releases.githubusercontent.com": true,
+	"uploads.github.com":                    true,
 }
 
 // ValidateDownloadURL checks that rawURL is safe to fetch update artifacts from.

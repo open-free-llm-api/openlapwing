@@ -54,6 +54,10 @@ func detectClient(r *http.Request, isResponses bool) string {
 	if strings.HasPrefix(ua, "lapwing-check") {
 		return "Lapwing-Check"
 	}
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Lapwing-Client")), "mcp") ||
+		strings.HasPrefix(ua, "lapwing-mcp") {
+		return "MCP Client"
+	}
 
 	// 2. Built-in managed agents (headers + high-confidence UA patterns).
 	// Check OpenCode before generic "anthropic" so OpenCode requests carrying

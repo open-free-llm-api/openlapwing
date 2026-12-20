@@ -14,8 +14,8 @@ import (
 )
 
 type geminiInboundRequest struct {
-	SystemInstruction    *geminiInboundContent `json:"systemInstruction,omitempty"`
-	SystemInstructionSnk *geminiInboundContent `json:"system_instruction,omitempty"`
+	SystemInstruction    *geminiInboundContent  `json:"systemInstruction,omitempty"`
+	SystemInstructionSnk *geminiInboundContent  `json:"system_instruction,omitempty"`
 	Contents             []geminiInboundContent `json:"contents"`
 	Tools                []geminiInboundTool    `json:"tools,omitempty"`
 	ToolConfig           *geminiInboundToolCfg  `json:"toolConfig,omitempty"`

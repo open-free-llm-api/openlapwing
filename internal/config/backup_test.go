@@ -335,3 +335,19 @@ func TestMergeImportedConfigModesAndDeviceSettings(t *testing.T) {
 		t.Fatal("expected error for invalid mode")
 	}
 }
+
+func TestBackupRedactsMCPStdioArgsAndCredentialQueryParams(t *testing.T) {
+	redactedArgs := redactMCPArgs([]string{
+		"-y", "pkg", "--api-key", "sk-secret-1", "--token=tok-secret-2",
+		"https://mcp.example.com/sse?credential=cred-3&bearer=bear-4&safe=ok",
+	})
+	joined := strings.Join(redactedArgs, " ")
+	for _, secret := range []string{"sk-secret-1", "tok-secret-2", "cred-3", "bear-4"} {
+		if strings.Contains(joined, secret) {
+			t.Fatalf("secret %q leaked into redacted MCP args: %v", secret, redactedArgs)
+		}
+	}
+	if !strings.Contains(joined, "safe=ok") {
+		t.Fatalf("non-secret query param should be preserved: %v", redactedArgs)
+	}
+}

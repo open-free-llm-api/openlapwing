@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,7 +13,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"math"
 
 	"github.com/open-free-llm-api/lapwing/internal/adapter"
 	"github.com/open-free-llm-api/lapwing/internal/config"

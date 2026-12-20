@@ -11,20 +11,20 @@ type CodexRequest struct {
 	MaxTokens           int             `json:"max_tokens,omitempty"`
 	MaxCompletionTokens int             `json:"max_completion_tokens,omitempty"`
 	MaxOutputTokens     int             `json:"max_output_tokens,omitempty"`
-	TopP            *float64        `json:"top_p,omitempty"`
-	ToolChoice      json.RawMessage `json:"tool_choice,omitempty"`
-	Reasoning       json.RawMessage `json:"reasoning,omitempty"`
-	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
-	ResponseFormat  json.RawMessage `json:"response_format,omitempty"`
-	Text            json.RawMessage `json:"text,omitempty"`
-	Stop            json.RawMessage `json:"stop,omitempty"`
-	StopSequences   []string        `json:"stop_sequences,omitempty"`
-	Client          string          `json:"client,omitempty"`
-	SessionID       string          `json:"-"`
-	SubagentID      string          `json:"-"`
-	TargetProvider  string          `json:"target_provider,omitempty"`
-	Provider        string          `json:"provider,omitempty"`
-	NoFallback      bool            `json:"no_fallback,omitempty"`
+	TopP                *float64        `json:"top_p,omitempty"`
+	ToolChoice          json.RawMessage `json:"tool_choice,omitempty"`
+	Reasoning           json.RawMessage `json:"reasoning,omitempty"`
+	ReasoningEffort     string          `json:"reasoning_effort,omitempty"`
+	ResponseFormat      json.RawMessage `json:"response_format,omitempty"`
+	Text                json.RawMessage `json:"text,omitempty"`
+	Stop                json.RawMessage `json:"stop,omitempty"`
+	StopSequences       []string        `json:"stop_sequences,omitempty"`
+	Client              string          `json:"client,omitempty"`
+	SessionID           string          `json:"-"`
+	SubagentID          string          `json:"-"`
+	TargetProvider      string          `json:"target_provider,omitempty"`
+	Provider            string          `json:"provider,omitempty"`
+	NoFallback          bool            `json:"no_fallback,omitempty"`
 
 	Instructions string          `json:"instructions,omitempty"`
 	Model        string          `json:"model"`
@@ -373,6 +373,9 @@ type RequestMetric struct {
 	Success             bool            `json:"success"`
 	ErrorMsg            string          `json:"error_msg,omitempty"`
 	Attempts            []AttemptRecord `json:"attempts,omitempty"`
+	Modality            string          `json:"modality,omitempty"`
+	MediaCount          int             `json:"media_count,omitempty"`
+	TaskID              string          `json:"task_id,omitempty"`
 }
 
 type LogsQueryResult struct {
@@ -544,17 +547,17 @@ type ProviderHealth struct {
 }
 
 type ChartPoint struct {
-	PromptTokens int `json:"prompt_tokens"`
-	FailedCalls int `json:"failed_calls"`
-	DurationSumMs int64 `json:"duration_sum_ms"`
-	TimedCalls int `json:"timed_calls"`
-	Label        string         `json:"label"`
-	TotalCalls   int            `json:"total_calls"`
-	TotalTokens  int            `json:"total_tokens"`
-	CachedTokens int            `json:"cached_tokens"`
-	AvgLatencyMs int64          `json:"avg_latency_ms"`
-	ByProvider   map[string]int `json:"by_provider"`
-	ByModel      map[string]int `json:"by_model"`
+	PromptTokens  int            `json:"prompt_tokens"`
+	FailedCalls   int            `json:"failed_calls"`
+	DurationSumMs int64          `json:"duration_sum_ms"`
+	TimedCalls    int            `json:"timed_calls"`
+	Label         string         `json:"label"`
+	TotalCalls    int            `json:"total_calls"`
+	TotalTokens   int            `json:"total_tokens"`
+	CachedTokens  int            `json:"cached_tokens"`
+	AvgLatencyMs  int64          `json:"avg_latency_ms"`
+	ByProvider    map[string]int `json:"by_provider"`
+	ByModel       map[string]int `json:"by_model"`
 }
 
 type ChartData struct {
@@ -570,25 +573,25 @@ type SetupActivity struct {
 }
 
 type DashboardData struct {
-	PromptTokensToday int `json:"prompt_tokens_today"`
-	GatewayRequests int `json:"gateway_requests"`
-	SetupActivity *SetupActivity `json:"setup_activity,omitempty"`
-	TotalRequests   int              `json:"total_requests"`
-	TotalTokens     int              `json:"total_tokens"`
+	PromptTokensToday int              `json:"prompt_tokens_today"`
+	GatewayRequests   int              `json:"gateway_requests"`
+	SetupActivity     *SetupActivity   `json:"setup_activity,omitempty"`
+	TotalRequests     int              `json:"total_requests"`
+	TotalTokens       int              `json:"total_tokens"`
 	RequestsToday     int              `json:"requests_today"`
 	TokensToday       int              `json:"tokens_today"`
 	CachedTokensToday int              `json:"cached_tokens_today"`
 	CachedTokens      int              `json:"cached_tokens"`
-	ReasoningTokens int              `json:"reasoning_tokens"`
-	CacheHits       int              `json:"cache_hits"`
-	CacheHitRate  float64          `json:"cache_hit_rate"`
-	AvgLatencyMs  int64            `json:"avg_latency_ms"`
-	SuccessRate   float64          `json:"success_rate"`
-	Providers     []ProviderHealth `json:"providers"`
-	DailyStats    []DailySummary   `json:"daily_stats"`
-	HourlyStats   []HourlyPoint    `json:"hourly_stats"`
-	Chart         ChartData        `json:"chart"`
-	RecentLogs    []RequestMetric  `json:"recent_logs"`
+	ReasoningTokens   int              `json:"reasoning_tokens"`
+	CacheHits         int              `json:"cache_hits"`
+	CacheHitRate      float64          `json:"cache_hit_rate"`
+	AvgLatencyMs      int64            `json:"avg_latency_ms"`
+	SuccessRate       float64          `json:"success_rate"`
+	Providers         []ProviderHealth `json:"providers"`
+	DailyStats        []DailySummary   `json:"daily_stats"`
+	HourlyStats       []HourlyPoint    `json:"hourly_stats"`
+	Chart             ChartData        `json:"chart"`
+	RecentLogs        []RequestMetric  `json:"recent_logs"`
 }
 
 func (m ChatMessage) MarshalJSON() ([]byte, error) {

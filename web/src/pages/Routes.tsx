@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   api,
   GatewayConfig,
+  MediaPoolStatus,
   ModelItem,
+  ModelScoreEntry,
   ProviderConfig,
   RouteConfig,
   RouteStatusItem,
@@ -40,14 +42,20 @@ import { CustomSelect } from '../components/CustomSelect'
 import { ModelPickerModal } from '../components/ModelPickerModal'
 import { FrozenProvidersBanner } from '../components/FrozenProvidersBanner'
 import { getModelCategoryInfo } from '../components/ProviderModelSelector'
+import { MODEL_SCORE_CATEGORIES, ModelCategoryChips, ModelScoreBadge, ModelScorePill, getScoreSortValue } from '../components/ModelScoreBadge'
 import { copyToClipboard } from '../utils/clipboard'
+import { buildMultimodalCurl, CurlModality } from '../utils/multimodalCurl'
 import { formatLatencyMs } from '../utils/latency'
 import { formatFreezeRemaining } from '../utils/freezeFormat'
 
 interface RoutesPageProps {
   onConfigSaved?: () => Promise<void> | void
   onNotify?: (text: string, type?: 'success' | 'info' | 'error') => void
-  onNavigateToPlayground?: (modelId: string) => void
+  onNavigateToPlayground?: (
+    modelId: string,
+    apiTab?: 'chat' | 'responses' | 'image' | 'audio' | 'video' | 'mcp' | 'models',
+    audioSubMode?: 'tts' | 'stt' | 'music'
+  ) => void
   onNavigateToProviders?: () => void
   refreshNonce?: number
 }
@@ -72,9 +80,11 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
   const { t } = useTranslation()
 
   const [routes, setRoutes] = useState<RouteStatusItem[]>([])
+  const [mediaPools, setMediaPools] = useState<Record<string, MediaPoolStatus>>({})
   const [frozenProviders, setFrozenProviders] = useState<FrozenProviderStatus[]>([])
   const [config, setConfig] = useState<GatewayConfig | null>(null)
   const [modelList, setModelList] = useState<ModelItem[]>([])
+  const [modelScores, setModelScores] = useState<Record<string, ModelScoreEntry>>({})
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -104,6 +114,9 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
   const [expandedChains, setExpandedChains] = useState<Record<string, boolean>>({})
   const [autoPoolSearch, setAutoPoolSearch] = useState('')
   const [autoPoolProviderFilter, setAutoPoolProviderFilter] = useState('all')
+  const [activeModalityTab, setActiveModalityTab] = useState<'chat' | 'image' | 'audio' | 'video'>('chat')
+  const [activeAudioScope, setActiveAudioScope] = useState<'audio_tts' | 'audio_stt' | 'music'>('audio_tts')
+  const [draftModalityFilter, setDraftModalityFilter] = useState<'all' | 'chat' | 'image' | 'audio' | 'video'>('all')
 
   const refreshModelsList = useCallback(async () => {
     try {
@@ -119,13 +132,18 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
   const loadData = useCallback(async () => {
     setLoading(true)
     try {
-      const [routesRes, cfgRes, modelsRes] = await Promise.all([
+      const [routesRes, cfgRes, modelsRes, scoresRes] = await Promise.all([
         api.getRoutes(),
         api.getConfig(),
         api.getModels(true).catch(() => ({ data: [] })),
+        api.getModelScores().catch(() => null),
       ])
       setRoutes(routesRes?.routes || [])
+      setMediaPools(routesRes?.media_pools || {})
       setFrozenProviders(routesRes?.frozen_providers || [])
+      if (scoresRes?.scores) {
+        setModelScores(scoresRes.scores)
+      }
       if (cfgRes?.config) {
         setConfig(cfgRes.config)
         setDefaultModel(cfgRes.config.default_model || 'auto')
@@ -165,7 +183,14 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       const trimmed = m.trim()
       if (!trimmed) return false
       const st = p.model_status?.[trimmed]
-      return st === undefined || (st.available !== false && !st.disabled)
+      if (!st) return true
+      const cat = getModelCategoryInfo(trimmed)
+      if (cat.isSupportedMultimodal) {
+        const err = (st.error || '').trim()
+        const isDep = st.available === false && err.startsWith('cloud_deprecated:')
+        return !st.disabled && !isDep
+      }
+      return st.available !== false && !st.disabled
     })
   }, [])
 
@@ -311,10 +336,50 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       )
     })
   }, [autoAgentCatalog, autoPoolSearch, effectiveAutoPoolProviderFilter])
-  const customRouteCount = useMemo(() => routes.filter((r) => !r.builtin).length, [routes])
+  const routeMatchesTab = useCallback(
+    (r: RouteStatusItem, tab: 'chat' | 'image' | 'audio' | 'video'): boolean => {
+      if (r.builtin) return tab === 'chat'
+      const mods = r.modalities && r.modalities.length > 0 ? r.modalities : [r.modality || 'chat']
+      if (tab === 'chat') return mods.includes('chat')
+      if (tab === 'image') return mods.includes('image')
+      if (tab === 'audio') return mods.some((m) => m === 'audio_tts' || m === 'audio_stt' || m === 'music')
+      if (tab === 'video') return mods.includes('video')
+      return false
+    },
+    []
+  )
+
+  const tabCustomCounts = useMemo(() => {
+    const counts = { chat: 0, image: 0, audio: 0, video: 0 }
+    for (const r of routes) {
+      if (r.builtin) continue
+      if (routeMatchesTab(r, 'chat')) counts.chat++
+      if (routeMatchesTab(r, 'image')) counts.image++
+      if (routeMatchesTab(r, 'audio')) counts.audio++
+      if (routeMatchesTab(r, 'video')) counts.video++
+    }
+    return counts
+  }, [routes, routeMatchesTab])
+
+  const tabPoolReadyCounts = useMemo(() => {
+    const audioReady =
+      (mediaPools.audio_tts?.available_models || 0) +
+      (mediaPools.audio_stt?.available_models || 0) +
+      (mediaPools.music?.available_models || 0)
+    return {
+      chat: autoRoute?.pool_models || 0,
+      image: mediaPools.image?.available_models || 0,
+      audio: audioReady,
+      video: mediaPools.video?.available_models || 0,
+    }
+  }, [autoRoute, mediaPools])
+
+  const activeTabCustomRouteCount = tabCustomCounts[activeModalityTab]
+
   const filteredRoutes = useMemo(() => {
     const q = search.trim().toLowerCase()
     return routes.filter((r) => {
+      if (!routeMatchesTab(r, activeModalityTab)) return false
       if (!q) return true
       if (r.id.toLowerCase().includes(q)) return true
       if ((r.description || '').toLowerCase().includes(q)) return true
@@ -324,7 +389,77 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
           (tgt.provider || '').toLowerCase().includes(q)
       )
     })
-  }, [routes, search])
+  }, [routes, search, activeModalityTab, routeMatchesTab])
+
+  const activeMediaPoolKey =
+    activeModalityTab === 'image'
+      ? 'image'
+      : activeModalityTab === 'video'
+        ? 'video'
+        : activeModalityTab === 'audio'
+          ? activeAudioScope
+          : ''
+
+  const activeMediaPool: MediaPoolStatus | null = activeMediaPoolKey
+    ? mediaPools[activeMediaPoolKey] || {
+      modality: activeMediaPoolKey,
+      endpoint:
+        activeMediaPoolKey === 'image'
+          ? '/v1/images/generations'
+          : activeMediaPoolKey === 'video'
+            ? '/v1/videos'
+            : activeMediaPoolKey === 'audio_stt'
+              ? '/v1/audio/transcriptions'
+              : activeMediaPoolKey === 'music'
+                ? '/v1/audio/music'
+                : '/v1/audio/speech',
+      available_models: 0,
+      pool_providers: 0,
+      targets: [],
+    }
+    : null
+
+  const matchesDraftModality = useCallback(
+    (modelName: string, filter: 'all' | 'chat' | 'image' | 'audio' | 'video'): boolean => {
+      if (filter === 'all') return true
+      const cat = getModelCategoryInfo(modelName)
+      if (filter === 'chat') return cat.isChat
+      if (filter === 'image') return cat.type === 'image'
+      if (filter === 'audio') return cat.type === 'tts' || cat.type === 'transcribe' || cat.type === 'music'
+      if (filter === 'video') return cat.type === 'video'
+      return true
+    },
+    []
+  )
+
+  const modalityCounts = useMemo(() => {
+    const counts = { all: allLocalModels.length, chat: 0, image: 0, audio: 0, video: 0 }
+    for (const m of allLocalModels) {
+      const cat = getModelCategoryInfo(m)
+      if (cat.isChat) counts.chat++
+      else if (cat.type === 'image') counts.image++
+      else if (cat.type === 'tts' || cat.type === 'transcribe' || cat.type === 'music') counts.audio++
+      else if (cat.type === 'video') counts.video++
+    }
+    return counts
+  }, [allLocalModels])
+
+  const modalityBadgeInfo = (mod?: string): { label: string; style: string } | null => {
+    switch (mod) {
+      case 'image':
+        return { label: t('providers.cat_image_badge'), style: 'bg-emerald-50 text-label-emerald-700 border-emerald-200/80' }
+      case 'video':
+        return { label: t('providers.cat_video_badge'), style: 'bg-rose-50 text-label-rose-700 border-rose-200/80' }
+      case 'audio_tts':
+        return { label: t('providers.cat_tts_badge'), style: 'bg-purple-50 text-label-purple-700 border-purple-200/80' }
+      case 'audio_stt':
+        return { label: t('providers.cat_transcribe_badge'), style: 'bg-sky-50 text-label-sky-700 border-sky-200/80' }
+      case 'music':
+        return { label: t('providers.cat_music_badge'), style: 'bg-pink-50 text-label-pink-700 border-pink-200/80' }
+      default:
+        return null
+    }
+  }
 
   const saveGlobalPolicyPatch = async (patch: Partial<GatewayConfig>, successMsg?: string) => {
     try {
@@ -376,6 +511,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         enabled: true,
       },
     ])
+    setDraftModalityFilter(modalityCounts[activeModalityTab] > 0 ? activeModalityTab : 'all')
     setDrawerError(null)
     setDrawerOpen(true)
   }
@@ -390,8 +526,8 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       item.strategy === 'round_robin'
         ? 'round_robin'
         : item.strategy === 'auto_pool' && item.builtin
-        ? 'auto_pool'
-        : 'priority'
+          ? 'auto_pool'
+          : 'priority'
     )
     setDraftEnabled(item.enabled)
     const mapped: DraftTarget[] = (item.targets || []).map((tgt) => ({
@@ -409,6 +545,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       })
     }
     setDraftTargets(mapped)
+    setDraftModalityFilter('all')
     setAutoPoolSearch('')
     setAutoPoolProviderFilter('all')
     setDrawerError(null)
@@ -434,7 +571,11 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         const next = { ...item, ...patch }
         // If provider changed and current model is not in the new provider's fetched list, prefill its first model if empty.
         if (patch.provider !== undefined && patch.provider !== item.provider) {
-          const provModels = getModelsForProvider(patch.provider)
+          const allProvModels = getModelsForProvider(patch.provider)
+          const provModels =
+            !editingBuiltin && draftModalityFilter !== 'all'
+              ? allProvModels.filter((m) => matchesDraftModality(m, draftModalityFilter))
+              : allProvModels
           if (provModels.length > 0 && (!next.model || !provModels.includes(next.model))) {
             next.model = provModels[0]
           }
@@ -635,14 +776,67 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         onNotify={onNotify}
       />
 
-      {/* Unified Routes List (includes default built-in auto + custom routes) */}
+      {/* Unified Routes List (4-tab macOS Segmented Control: Text | Image | Audio | Video) */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-bold text-label-slate-900">{t('routes.list_section_title')}</h3>
-            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-label-slate-600 text-[11px] font-semibold">
-              {routes.length}
-            </span>
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-bold text-label-slate-900">{t('routes.list_section_title')}</h3>
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-label-slate-600 text-[11px] font-semibold font-mono tabular-nums">
+                {1 + activeTabCustomRouteCount}
+              </span>
+            </div>
+
+            {/* macOS NSSegmentedControl (pure text labels, keyboard ←/→ navigation) */}
+            <div
+              role="tablist"
+              aria-label={t('routes.list_section_title')}
+              onKeyDown={(e) => {
+                const order: Array<'chat' | 'image' | 'audio' | 'video'> = ['chat', 'image', 'audio', 'video']
+                const curIdx = order.indexOf(activeModalityTab)
+                if (e.key === 'ArrowRight') {
+                  e.preventDefault()
+                  setActiveModalityTab(order[(curIdx + 1) % order.length])
+                } else if (e.key === 'ArrowLeft') {
+                  e.preventDefault()
+                  setActiveModalityTab(order[(curIdx - 1 + order.length) % order.length])
+                }
+              }}
+              className="inline-flex items-center bg-slate-100/90 p-0.5 rounded-[10px] border border-slate-200/75"
+            >
+              {(
+                [
+                  { key: 'chat', label: t('routes.tab_text') },
+                  { key: 'image', label: t('routes.tab_image') },
+                  { key: 'audio', label: t('routes.tab_audio') },
+                  { key: 'video', label: t('routes.tab_video') },
+                ] as const
+              ).map((tab) => {
+                const active = activeModalityTab === tab.key
+                const hasPool = tabPoolReadyCounts[tab.key] > 0
+                const customCnt = tabCustomCounts[tab.key]
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveModalityTab(tab.key)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] text-xs transition-all cursor-pointer whitespace-nowrap ${active
+                      ? 'bg-panel text-label-slate-900 shadow-2xs font-semibold'
+                      : 'text-label-slate-500 hover:text-label-slate-800 font-medium'
+                      }`}
+                  >
+                    <span>{tab.label}</span>
+                    {customCnt > 0 ? (
+                      <span className="text-[10px] font-mono tabular-nums opacity-65">{customCnt}</span>
+                    ) : hasPool ? (
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500/80 shrink-0" />
+                    ) : null}
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
           <div className="relative w-full sm:w-64">
@@ -660,19 +854,246 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
 
         <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-50/90 border border-slate-200/70 text-[11px] text-label-slate-500">
           <Info className="w-3.5 h-3.5 text-label-violet-500 shrink-0" />
-          <span>{t('routes.v1_models_hint')}</span>
+          <span>
+            {activeModalityTab === 'chat'
+              ? t('routes.v1_models_hint')
+              : t('routes.media_tab_hint')}
+          </span>
         </div>
+
+        {/* Built-in Multimodal Auto Pool Card (for Image / Audio / Video tabs) */}
+        {activeModalityTab !== 'chat' && activeMediaPool && !search.trim() && (() => {
+          const maxVisible = 8
+          const expandKey = `__media_auto_${activeMediaPool.modality}`
+          const isExpanded = Boolean(expandedChains[expandKey])
+          const visibleTargets =
+            isExpanded || activeMediaPool.targets.length <= maxVisible
+              ? activeMediaPool.targets
+              : activeMediaPool.targets.slice(0, maxVisible)
+          const hiddenCount = activeMediaPool.targets.length - visibleTargets.length
+          const curlModality: CurlModality =
+            activeMediaPool.modality === 'image'
+              ? 'image'
+              : activeMediaPool.modality === 'video'
+                ? 'video'
+                : activeMediaPool.modality === 'audio_stt'
+                  ? 'transcribe'
+                  : activeMediaPool.modality === 'music'
+                    ? 'music'
+                    : 'tts'
+          const baseOrigin =
+            window.location?.origin && window.location.origin.startsWith('http')
+              ? window.location.origin
+              : `http://127.0.0.1:${config?.port || '8399'}`
+          const playAudioSub: 'tts' | 'stt' | 'music' | undefined =
+            activeMediaPool.modality === 'audio_stt'
+              ? 'stt'
+              : activeMediaPool.modality === 'music'
+                ? 'music'
+                : activeMediaPool.modality === 'audio_tts'
+                  ? 'tts'
+                  : undefined
+          return (
+            <div className="bg-panel rounded-2xl border border-slate-200/80 p-4 shadow-xs transition-all">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold font-mono border bg-violet-50 text-label-violet-700 border-violet-200/80">
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>auto</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-label-slate-600 text-[10.5px] font-medium">
+                      {t('routes.badge_builtin_pool')}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold font-mono tabular-nums ${activeMediaPool.available_models > 0
+                        ? 'bg-emerald-50 text-label-emerald-700'
+                        : 'bg-amber-50 text-label-amber-700'
+                        }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${activeMediaPool.available_models > 0 ? 'bg-emerald-500' : 'bg-amber-500'
+                          }`}
+                      />
+                      {activeMediaPool.available_models > 0
+                        ? t('routes.media_pool_avail', { count: activeMediaPool.available_models })
+                        : t('routes.status_unavailable')}
+                    </span>
+                    <code className="text-[11px] font-mono text-label-slate-500 bg-slate-50 border border-slate-200/70 px-2 py-0.5 rounded-md">
+                      POST {activeMediaPool.endpoint}
+                    </code>
+                  </div>
+
+                  {/* macOS Scope Bar inside the single Audio auto card (no nested boxes) */}
+                  {activeModalityTab === 'audio' && (
+                    <div
+                      role="tablist"
+                      aria-label={t('routes.tab_audio')}
+                      className="flex items-center gap-1 pt-0.5 border-b border-slate-100 pb-2"
+                    >
+                      {(
+                        [
+                          { key: 'audio_tts', label: t('multimodal.sub_tts'), count: mediaPools.audio_tts?.available_models || 0 },
+                          { key: 'audio_stt', label: t('multimodal.sub_stt'), count: mediaPools.audio_stt?.available_models || 0 },
+                          { key: 'music', label: t('multimodal.sub_music'), count: mediaPools.music?.available_models || 0 },
+                        ] as const
+                      ).map((sc) => {
+                        const active = activeAudioScope === sc.key
+                        return (
+                          <button
+                            key={sc.key}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setActiveAudioScope(sc.key)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] transition-colors cursor-pointer ${active
+                              ? 'bg-violet-50 text-label-violet-700 font-semibold'
+                              : 'text-label-slate-500 hover:text-label-slate-800 hover:bg-slate-50 font-medium'
+                              }`}
+                          >
+                            <span>{sc.label}</span>
+                            <span className="text-[10.5px] font-mono tabular-nums opacity-70">{sc.count}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {activeMediaPool.targets.length > 0 ? (
+                    <div className="space-y-1.5 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-label-slate-500">
+                        <span>
+                          {t('routes.media_pool_summary', {
+                            providers: activeMediaPool.pool_providers,
+                            models: activeMediaPool.available_models,
+                          })}
+                        </span>
+                        {onNavigateToProviders && (
+                          <button
+                            type="button"
+                            onClick={onNavigateToProviders}
+                            className="inline-flex items-center gap-0.5 text-label-violet-600 hover:text-label-violet-800 font-medium cursor-pointer"
+                          >
+                            <span>{t('routes.media_pool_manage_link')}</span>
+                            <ChevronRight className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {visibleTargets.map((tgt, idx) => (
+                          <React.Fragment key={`${tgt.provider}-${tgt.model}-${idx}`}>
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-mono border ${tgt.available
+                                ? 'bg-slate-50 border-slate-200/80 text-label-slate-800'
+                                : 'bg-sky-50/70 border-sky-200/80 text-label-sky-800'
+                                }`}
+                            >
+                              <span className="text-[10px] font-semibold text-label-slate-400">#{idx + 1}</span>
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${tgt.available ? 'bg-emerald-500' : 'bg-sky-500'
+                                  }`}
+                              />
+                              <span>
+                                {tgt.provider} <span className="text-label-slate-400">/</span> {tgt.model}
+                              </span>
+                            </span>
+                            {idx < visibleTargets.length - 1 && (
+                              <ArrowRight className="w-3 h-3 text-label-slate-400 shrink-0" />
+                            )}
+                          </React.Fragment>
+                        ))}
+                        {hiddenCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedChains((prev) => ({ ...prev, [expandKey]: true }))
+                            }
+                            className="px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-[11px] font-medium text-label-slate-600 transition-colors cursor-pointer"
+                          >
+                            {t('routes.btn_show_more', { count: hiddenCount })}
+                          </button>
+                        )}
+                        {isExpanded && activeMediaPool.targets.length > maxVisible && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedChains((prev) => ({ ...prev, [expandKey]: false }))
+                            }
+                            className="px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-[11px] font-medium text-label-slate-600 transition-colors cursor-pointer"
+                          >
+                            {t('routes.btn_show_less')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <p className="text-[11px] text-label-slate-500">
+                        {t('routes.media_pool_empty')}
+                      </p>
+                      {onNavigateToProviders && (
+                        <button
+                          type="button"
+                          onClick={onNavigateToProviders}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-violet-50 border border-slate-200/80 hover:border-violet-200 text-[11px] font-medium text-label-slate-700 hover:text-label-violet-700 transition-colors cursor-pointer"
+                        >
+                          <span>{t('routes.btn_add_media_provider')}</span>
+                          <ChevronRight className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Right actions */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const curl = buildMultimodalCurl({
+                        baseOrigin,
+                        model: 'auto',
+                        modality: curlModality,
+                        hasApiKey: Boolean(config?.api_key),
+                      })
+                      const ok = await copyToClipboard(curl)
+                      if (ok) {
+                        setCopiedId(expandKey)
+                        setTimeout(() => setCopiedId((prev) => (prev === expandKey ? null : prev)), 1600)
+                        onNotify?.(t('models.copied_curl'), 'info')
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-label-slate-600 text-xs font-medium transition-colors cursor-pointer"
+                  >
+                    {copiedId === expandKey ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedId === expandKey ? t('multimodal.copied_curl_btn') : t('multimodal.copy_curl_btn')}</span>
+                  </button>
+                  {onNavigateToPlayground && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateToPlayground('auto', activeModalityTab, playAudioSub)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200/80 text-label-violet-700 text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <Play className="w-3 h-3" />
+                      <span>{t('routes.btn_test')}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )
+        })()}
 
         {loading && routes.length === 0 ? (
           <div className="bg-panel rounded-2xl border border-slate-200/80 p-8 text-center text-xs text-label-slate-400">
             {t('common.loading')}
           </div>
-        ) : filteredRoutes.length === 0 ? (
+        ) : filteredRoutes.length === 0 && search.trim() ? (
           <div className="bg-panel rounded-2xl border border-dashed border-slate-300/90 p-8 text-center space-y-2">
             <h4 className="text-sm font-bold text-label-slate-800">{t('routes.empty_search_title')}</h4>
             <p className="text-xs text-label-slate-500">{t('routes.empty_search_desc')}</p>
           </div>
-        ) : (
+        ) : filteredRoutes.length > 0 ? (
           <div className="space-y-3">
             {filteredRoutes.map((item) => {
               const maxVisibleTargets = 8
@@ -686,13 +1107,12 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
               return (
                 <div
                   key={item.id}
-                  className={`bg-panel rounded-2xl border p-4 shadow-xs transition-all ${
-                    item.builtin
-                      ? 'border-violet-200/90 hover:border-violet-300'
-                      : item.enabled
+                  className={`bg-panel rounded-2xl border p-4 shadow-xs transition-all ${item.builtin
+                    ? 'border-violet-200/90 hover:border-violet-300'
+                    : item.enabled
                       ? 'border-slate-200/80 hover:border-slate-300/90'
                       : 'border-slate-200/60 opacity-70 bg-slate-50/40'
-                  }`}
+                    }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1 space-y-2">
@@ -737,6 +1157,25 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                           <span>{strategyLabel(item.strategy)}</span>
                         </span>
 
+                        {!item.builtin &&
+                          (item.modalities && item.modalities.length > 0
+                            ? item.modalities
+                            : item.modality
+                              ? [item.modality]
+                              : []
+                          ).map((mod) => {
+                            const badge = modalityBadgeInfo(mod)
+                            if (!badge) return null
+                            return (
+                              <span
+                                key={`${item.id}-mod-${mod}`}
+                                className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${badge.style}`}
+                              >
+                                {badge.label}
+                              </span>
+                            )
+                          })}
+
                         {item.overrides_model && (
                           <span
                             className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 text-label-amber-700 text-[10px] font-semibold"
@@ -747,49 +1186,47 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                         )}
 
                         <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            !item.enabled
-                              ? 'bg-slate-100 text-label-slate-500'
-                              : item.all_frozen
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${!item.enabled
+                            ? 'bg-slate-100 text-label-slate-500'
+                            : item.all_frozen
                               ? 'bg-amber-50 text-label-amber-800 border border-amber-200/80'
                               : item.available
-                              ? 'bg-emerald-50 text-label-emerald-700 border border-emerald-200/80'
-                              : 'bg-rose-50 text-label-rose-700 border border-rose-200/80'
-                          }`}
+                                ? 'bg-emerald-50 text-label-emerald-700 border border-emerald-200/80'
+                                : 'bg-rose-50 text-label-rose-700 border border-rose-200/80'
+                            }`}
                         >
                           {item.enabled && item.all_frozen ? (
                             <Snowflake className="w-2.5 h-2.5 text-label-amber-600 shrink-0" />
                           ) : (
                             <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                !item.enabled
-                                  ? 'bg-slate-400'
-                                  : item.available
+                              className={`w-1.5 h-1.5 rounded-full ${!item.enabled
+                                ? 'bg-slate-400'
+                                : item.available
                                   ? 'bg-emerald-500'
                                   : 'bg-rose-500'
-                              }`}
+                                }`}
                             />
                           )}
                           <span>
                             {!item.enabled
                               ? t('routes.status_disabled')
                               : item.all_frozen
-                              ? t('routes.status_all_frozen', {
+                                ? t('routes.status_all_frozen', {
                                   remaining: formatFreezeRemaining(item.frozen_remaining_ms || 60000, t),
                                 })
-                              : item.builtin && item.strategy === 'auto_pool'
-                              ? item.targets.length > 0
-                                ? t('routes.status_pool_ranked', {
+                                : item.builtin && item.strategy === 'auto_pool'
+                                  ? item.targets.length > 0
+                                    ? t('routes.status_pool_ranked', {
+                                      avail: item.available_targets,
+                                      total: item.targets.length,
+                                    })
+                                    : item.available
+                                      ? t('routes.status_ready')
+                                      : t('routes.status_unavailable')
+                                  : t('routes.status_targets_avail', {
                                     avail: item.available_targets,
-                                    total: item.targets.length,
-                                  })
-                                : item.available
-                                ? t('routes.status_ready')
-                                : t('routes.status_unavailable')
-                              : t('routes.status_targets_avail', {
-                                  avail: item.available_targets,
-                                  total: item.enabled_targets,
-                                })}
+                                    total: item.enabled_targets,
+                                  })}
                           </span>
                         </span>
                       </div>
@@ -836,17 +1273,16 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                   title={
                                     tgt.available && tgt.matched_providers && tgt.matched_providers.length > 0
                                       ? t('routes.tip_matched_providers', {
-                                          providers: tgt.matched_providers.join(', '),
-                                        })
+                                        providers: tgt.matched_providers.join(', '),
+                                      })
                                       : targetReasonLabel(tgt.reason, tgt.frozen_remaining_ms)
                                   }
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono ${
-                                    !tgt.enabled
-                                      ? 'bg-slate-50 border-slate-200 text-label-slate-400 line-through opacity-65'
-                                      : tgt.available
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono ${!tgt.enabled
+                                    ? 'bg-slate-50 border-slate-200 text-label-slate-400 line-through opacity-65'
+                                    : tgt.available
                                       ? 'bg-slate-50/90 border-slate-200/80 text-label-slate-800'
                                       : 'bg-amber-50/70 border-amber-200 text-label-amber-800'
-                                  }`}
+                                    }`}
                                 >
                                   <span className="text-[10px] font-sans font-semibold text-label-slate-400">
                                     #{idx + 1}
@@ -855,13 +1291,12 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                     <Snowflake className="w-3 h-3 text-label-amber-600 shrink-0" />
                                   ) : (
                                     <span
-                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                        !tgt.enabled
-                                          ? 'bg-slate-300'
-                                          : tgt.available
+                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${!tgt.enabled
+                                        ? 'bg-slate-300'
+                                        : tgt.available
                                           ? 'bg-emerald-500'
                                           : 'bg-amber-500'
-                                      }`}
+                                        }`}
                                     />
                                   )}
                                   <span className="text-label-slate-500 font-sans">
@@ -925,22 +1360,78 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                           aria-checked={item.enabled}
                           onClick={() => void handleToggleRouteEnabled(item)}
                           title={item.enabled ? t('routes.tip_disable_route') : t('routes.tip_enable_route')}
-                          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer mr-1 ${
-                            item.enabled ? 'bg-violet-600' : 'bg-slate-200'
-                          }`}
+                          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer mr-1 ${item.enabled ? 'bg-violet-600' : 'bg-slate-200'
+                            }`}
                         >
                           <span
-                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                              item.enabled ? 'translate-x-4.5' : 'translate-x-1'
-                            }`}
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${item.enabled ? 'translate-x-4.5' : 'translate-x-1'
+                              }`}
                           />
+                        </button>
+                      )}
+
+                      {!item.builtin && item.modality && item.modality !== 'chat' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const baseOrigin =
+                              window.location?.origin && window.location.origin.startsWith('http')
+                                ? window.location.origin
+                                : `http://127.0.0.1:${config?.port || '8399'}`
+                            const curlMod: CurlModality =
+                              item.modality === 'image'
+                                ? 'image'
+                                : item.modality === 'video'
+                                  ? 'video'
+                                  : item.modality === 'audio_stt'
+                                    ? 'transcribe'
+                                    : item.modality === 'music'
+                                      ? 'music'
+                                      : 'tts'
+                            const curl = buildMultimodalCurl({
+                              baseOrigin,
+                              model: item.id,
+                              modality: curlMod,
+                              hasApiKey: Boolean(config?.api_key),
+                            })
+                            const ok = await copyToClipboard(curl)
+                            if (ok) {
+                              const k = `curl:${item.id}`
+                              setCopiedId(k)
+                              setTimeout(() => setCopiedId((prev) => (prev === k ? null : prev)), 1600)
+                              onNotify?.(t('models.copied_curl'), 'info')
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-label-slate-600 text-xs font-medium transition-colors cursor-pointer"
+                        >
+                          {copiedId === `curl:${item.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedId === `curl:${item.id}` ? t('multimodal.copied_curl_btn') : t('multimodal.copy_curl_btn')}</span>
                         </button>
                       )}
 
                       {onNavigateToPlayground && item.enabled && (
                         <button
                           type="button"
-                          onClick={() => onNavigateToPlayground(item.id)}
+                          onClick={() => {
+                            const mod = item.modality || 'chat'
+                            const apiTab =
+                              mod === 'image'
+                                ? 'image'
+                                : mod === 'video'
+                                  ? 'video'
+                                  : mod === 'audio_tts' || mod === 'audio_stt' || mod === 'music'
+                                    ? 'audio'
+                                    : 'chat'
+                            const audioSub =
+                              mod === 'audio_stt'
+                                ? 'stt'
+                                : mod === 'music'
+                                  ? 'music'
+                                  : mod === 'audio_tts'
+                                    ? 'tts'
+                                    : undefined
+                            onNavigateToPlayground(item.id, apiTab, audioSub)
+                          }}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-label-slate-700 text-xs font-medium transition-colors cursor-pointer"
                         >
                           <Play className="w-3 h-3" />
@@ -984,10 +1475,10 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
               )
             })}
           </div>
-        )}
+        ) : null}
 
-        {/* macOS-style grouped custom route starter cards when no custom routes exist yet */}
-        {customRouteCount === 0 && !search.trim() && !loading && (
+        {/* macOS-style grouped custom route starter cards when no custom routes exist in active tab */}
+        {activeTabCustomRouteCount === 0 && !search.trim() && !loading && (
           <div className="space-y-2.5 pt-1">
             <div className="flex items-center justify-between gap-2 px-1">
               <span className="text-[11px] font-semibold text-label-slate-500">
@@ -1024,7 +1515,15 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                   <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-label-slate-500 text-[10px] font-medium shrink-0">
                     {t('routes.badge_example')}
                   </span>
-                  <span className="font-mono truncate">coding · fast · reasoning</span>
+                  <span className="font-mono truncate">
+                    {activeModalityTab === 'image'
+                      ? 'image-fast · poster-hd'
+                      : activeModalityTab === 'audio'
+                        ? 'voice-cn · music-pro'
+                        : activeModalityTab === 'video'
+                          ? 'video-hd · video-fast'
+                          : 'coding · fast · reasoning'}
+                  </span>
                 </div>
               </button>
 
@@ -1053,7 +1552,15 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                   <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-label-slate-500 text-[10px] font-medium shrink-0">
                     {t('routes.badge_example')}
                   </span>
-                  <span className="font-mono truncate">claude-sonnet-4-6 → gemini-2.5-pro</span>
+                  <span className="font-mono truncate">
+                    {activeModalityTab === 'image'
+                      ? 'dall-e-3 → gemini-3.1-flash-image-preview'
+                      : activeModalityTab === 'audio'
+                        ? 'tts-1 → gemini-2.5-flash-preview-tts'
+                        : activeModalityTab === 'video'
+                          ? 'sora-2 → veo-3'
+                          : 'claude-sonnet-4-6 → gemini-2.5-pro'}
+                  </span>
                 </div>
               </button>
             </div>
@@ -1061,125 +1568,126 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         )}
       </div>
 
-      {/* Collapsible Global Routing Policy card */}
-      <div className="bg-panel rounded-2xl border border-slate-200/80 px-4 py-3 shadow-xs">
-        <button
-          type="button"
-          onClick={() => setPolicyExpanded((prev) => !prev)}
-          className="w-full flex items-center justify-between gap-2 text-left text-xs text-label-slate-600 hover:text-label-slate-900 transition-colors cursor-pointer"
-        >
-          <span className="inline-flex items-center gap-2 font-semibold">
-            <Sliders className="w-3.5 h-3.5 text-label-violet-500" />
-            <span>{t('routes.global_policy_title')}</span>
-            <span className="font-normal text-[11px] text-label-slate-400">
-              ({t('routes.policy_summary', {
-                model: defaultModel,
-                affinity:
-                  affinityPolicy === 'lowest_latency'
-                    ? t('routes.affinity_latency_short')
-                    : affinityPolicy === 'round_robin'
-                    ? t('routes.affinity_rr_short')
-                    : t('routes.affinity_sticky_short'),
-              })})
+      {/* Collapsible Global Routing Policy card (Chat/Agents only) */}
+      {activeModalityTab === 'chat' && (
+        <div className="bg-panel rounded-2xl border border-slate-200/80 px-4 py-3 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setPolicyExpanded((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 text-left text-xs text-label-slate-600 hover:text-label-slate-900 transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2 font-semibold">
+              <Sliders className="w-3.5 h-3.5 text-label-violet-500" />
+              <span>{t('routes.global_policy_title')}</span>
+              <span className="font-normal text-[11px] text-label-slate-400">
+                ({t('routes.policy_summary', {
+                  model: defaultModel,
+                  affinity:
+                    affinityPolicy === 'lowest_latency'
+                      ? t('routes.affinity_latency_short')
+                      : affinityPolicy === 'round_robin'
+                        ? t('routes.affinity_rr_short')
+                        : t('routes.affinity_sticky_short'),
+                })})
+              </span>
             </span>
-          </span>
-          <ChevronRight
-            className={`w-4 h-4 text-label-slate-400 transition-transform ${
-              policyExpanded ? 'rotate-90' : ''
-            }`}
-          />
-        </button>
+            <ChevronRight
+              className={`w-4 h-4 text-label-slate-400 transition-transform ${policyExpanded ? 'rotate-90' : ''
+                }`}
+            />
+          </button>
 
-        {policyExpanded && (
-          <div className="mt-3 pt-3 border-t border-slate-100 space-y-3.5 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-label-slate-700 font-semibold">
-                    {t('settings.lbl_default_model')}
-                  </label>
-                  {defaultModel !== 'auto' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleSetDefaultModel('auto')}
-                      className="text-[11px] font-semibold text-label-violet-600 hover:text-label-violet-800 cursor-pointer"
-                    >
-                      {t('routes.btn_reset_auto')}
-                    </button>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDefaultModelPickerOpen(true)}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-panel hover:bg-purple-50/50 border border-slate-200 hover:border-purple-300 text-xs transition-all cursor-pointer group"
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    {defaultModel === 'auto' ? (
-                      <>
-                        <Sparkles className="w-3.5 h-3.5 text-label-purple-600 shrink-0" />
-                        <span className="font-mono font-bold text-label-purple-900">auto</span>
-                      </>
-                    ) : (
-                      <>
-                        <Cpu className="w-3.5 h-3.5 text-label-violet-600 shrink-0" />
-                        <span className="font-mono font-semibold text-label-slate-800 truncate">
-                          {defaultModel}
-                        </span>
-                      </>
+          {policyExpanded && (
+            <div className="mt-3 pt-3 border-t border-slate-100 space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-label-slate-700 font-semibold">
+                      {t('settings.lbl_default_model')}
+                    </label>
+                    {defaultModel !== 'auto' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSetDefaultModel('auto')}
+                        className="text-[11px] font-semibold text-label-violet-600 hover:text-label-violet-800 cursor-pointer"
+                      >
+                        {t('routes.btn_reset_auto')}
+                      </button>
                     )}
                   </div>
-                  <ChevronRight className="w-3.5 h-3.5 text-label-slate-400 group-hover:text-label-purple-600 shrink-0" />
-                </button>
-                <p className="text-[10px] text-label-slate-400 mt-1">
-                  {t('settings.default_model_hint')}
-                </p>
+                  <button
+                    type="button"
+                    onClick={() => setDefaultModelPickerOpen(true)}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-panel hover:bg-purple-50/50 border border-slate-200 hover:border-purple-300 text-xs transition-all cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {defaultModel === 'auto' ? (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5 text-label-purple-600 shrink-0" />
+                          <span className="font-mono font-bold text-label-purple-900">auto</span>
+                        </>
+                      ) : (
+                        <>
+                          <Cpu className="w-3.5 h-3.5 text-label-violet-600 shrink-0" />
+                          <span className="font-mono font-semibold text-label-slate-800 truncate">
+                            {defaultModel}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <ChevronRight className="w-3.5 h-3.5 text-label-slate-400 group-hover:text-label-purple-600 shrink-0" />
+                  </button>
+                  <p className="text-[10px] text-label-slate-400 mt-1">
+                    {t('settings.default_model_hint')}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-label-slate-700 font-semibold mb-1">
+                    {t('settings.lbl_affinity_policy')}
+                  </label>
+                  <CustomSelect
+                    value={affinityPolicy}
+                    searchable={false}
+                    onChange={(val) => {
+                      setAffinityPolicy(val)
+                      void saveGlobalPolicyPatch({ affinity_policy: val })
+                    }}
+                    options={[
+                      { value: 'sticky', label: t('settings.opt_sticky') },
+                      { value: 'lowest_latency', label: t('settings.opt_latency') },
+                      { value: 'round_robin', label: t('settings.opt_round_robin') },
+                    ]}
+                  />
+                  <p className="text-[10px] text-label-slate-400 mt-1">
+                    {t('settings.affinity_hint')}
+                  </p>
+                </div>
               </div>
 
-              <div>
-                <label className="block text-label-slate-700 font-semibold mb-1">
-                  {t('settings.lbl_affinity_policy')}
-                </label>
-                <CustomSelect
-                  value={affinityPolicy}
-                  searchable={false}
-                  onChange={(val) => {
-                    setAffinityPolicy(val)
-                    void saveGlobalPolicyPatch({ affinity_policy: val })
+              <div className="flex items-center gap-2 pt-0.5">
+                <input
+                  type="checkbox"
+                  id="routesAutoFallback"
+                  checked={autoFallback}
+                  onChange={(e) => {
+                    const next = e.target.checked
+                    setAutoFallback(next)
+                    void saveGlobalPolicyPatch({ auto_fallback: next })
                   }}
-                  options={[
-                    { value: 'sticky', label: t('settings.opt_sticky') },
-                    { value: 'lowest_latency', label: t('settings.opt_latency') },
-                    { value: 'round_robin', label: t('settings.opt_round_robin') },
-                  ]}
+                  className="rounded accent-violet-600 focus:ring-violet-500 w-3.5 h-3.5 cursor-pointer"
                 />
-                <p className="text-[10px] text-label-slate-400 mt-1">
-                  {t('settings.affinity_hint')}
-                </p>
+                <label
+                  htmlFor="routesAutoFallback"
+                  className="text-label-slate-600 text-xs select-none cursor-pointer"
+                >
+                  {t('settings.lbl_auto_fallback')}
+                </label>
               </div>
             </div>
-
-            <div className="flex items-center gap-2 pt-0.5">
-              <input
-                type="checkbox"
-                id="routesAutoFallback"
-                checked={autoFallback}
-                onChange={(e) => {
-                  const next = e.target.checked
-                  setAutoFallback(next)
-                  void saveGlobalPolicyPatch({ auto_fallback: next })
-                }}
-                className="rounded accent-violet-600 focus:ring-violet-500 w-3.5 h-3.5 cursor-pointer"
-              />
-              <label
-                htmlFor="routesAutoFallback"
-                className="text-label-slate-600 text-xs select-none cursor-pointer"
-              >
-                {t('settings.lbl_auto_fallback')}
-              </label>
-            </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* Create / Edit Route Slide-Over Drawer */}
       {drawerOpen && (
@@ -1192,627 +1700,763 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
           }}
         >
           <div className="bg-panel h-full shadow-2xl border-l border-slate-200/80 flex flex-col">
-          {/* Drawer Header */}
-          <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
-                  !editingBuiltin && draftMode === 'redirect'
+            {/* Drawer Header */}
+            <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${!editingBuiltin && draftMode === 'redirect'
                     ? 'bg-sky-50 border-sky-200/80'
                     : 'bg-violet-50 border-violet-200/80'
-                }`}
-              >
-                {editingBuiltin ? (
-                  <Sparkles className="w-4 h-4 text-label-violet-600" />
-                ) : draftMode === 'redirect' ? (
-                  <ArrowLeftRight className="w-4 h-4 text-label-sky-600" />
-                ) : (
-                  <GitBranch className="w-4 h-4 text-label-violet-600" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-sm font-bold text-label-slate-900 truncate">
-                  {editingBuiltin
-                    ? t('routes.drawer_auto_title')
-                    : editingOriginalId
-                    ? t('routes.drawer_edit_title')
-                    : t('routes.drawer_new_title')}
-                </h3>
-                <p className="text-[11px] text-label-slate-500 truncate">
-                  {editingBuiltin
-                    ? t('routes.drawer_auto_subtitle')
-                    : draftMode === 'redirect'
-                    ? t('routes.drawer_redirect_subtitle')
-                    : t('routes.drawer_custom_subtitle')}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => !drawerSaving && setDrawerOpen(false)}
-              className="p-1.5 rounded-xl text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Drawer Body */}
-          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5 text-xs">
-            {drawerError && (
-              <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-label-rose-700">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{drawerError}</span>
-              </div>
-            )}
-
-            {/* macOS Segmented Mode Switcher when creating a new custom route */}
-            {!editingBuiltin && !editingOriginalId && (
-              <div
-                role="tablist"
-                aria-label={t('routes.drawer_mode_aria')}
-                className="inline-grid grid-cols-2 w-full p-[2px] h-[32px] rounded-[9px] bg-slate-200/75 dark:bg-canvas/90 ring-1 ring-inset ring-black/[0.05] dark:ring-white/[0.06] select-none"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={draftMode === 'scene'}
-                  onClick={() => setDraftMode('scene')}
-                  className={`w-full h-full inline-flex items-center justify-center gap-1.5 rounded-[7px] text-xs font-medium leading-none transition-all duration-150 cursor-pointer ${
-                    draftMode === 'scene'
-                      ? 'bg-white dark:bg-slate-100 text-label-slate-900 shadow-[0_1px_2px_rgba(0,0,0,0.09),0_0_0_0.5px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
-                      : 'text-label-slate-500 dark:text-zinc-400 hover:text-label-slate-800 dark:hover:text-zinc-200'
-                  }`}
+                    }`}
                 >
-                  <GitBranch className="w-3.5 h-3.5 text-label-violet-600" />
-                  <span>{t('routes.mode_scene')}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={draftMode === 'redirect'}
-                  onClick={() => setDraftMode('redirect')}
-                  className={`w-full h-full inline-flex items-center justify-center gap-1.5 rounded-[7px] text-xs font-medium leading-none transition-all duration-150 cursor-pointer ${
-                    draftMode === 'redirect'
-                      ? 'bg-white dark:bg-slate-100 text-label-slate-900 shadow-[0_1px_2px_rgba(0,0,0,0.09),0_0_0_0.5px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
-                      : 'text-label-slate-500 dark:text-zinc-400 hover:text-label-slate-800 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  <ArrowLeftRight className="w-3.5 h-3.5 text-label-sky-600" />
-                  <span>{t('routes.mode_redirect')}</span>
-                </button>
-              </div>
-            )}
-
-            {/* Route ID & Description */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block font-semibold text-label-slate-700 mb-1">
-                  {!editingBuiltin && draftMode === 'redirect'
-                    ? t('routes.lbl_redirect_source')
-                    : t('routes.lbl_route_id')}
-                </label>
-                <input
-                  type="text"
-                  data-initial-focus={!editingBuiltin && !editingOriginalId ? '' : undefined}
-                  value={draftId}
-                  disabled={editingBuiltin}
-                  onChange={(e) => setDraftId(e.target.value)}
-                  placeholder={
-                    !editingBuiltin && draftMode === 'redirect'
-                      ? t('routes.ph_redirect_source')
-                      : t('routes.ph_scene_id')
-                  }
-                  className={`w-full px-3 py-2 rounded-xl border font-mono text-xs focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400 ${
-                    editingBuiltin
-                      ? 'bg-slate-100 border-slate-200 text-label-slate-500 cursor-not-allowed'
-                      : 'bg-panel border-slate-200 text-label-slate-900'
-                  }`}
-                />
-                {draftOverridesModel ? (
-                  <p className="text-[11px] text-label-amber-700 mt-1">
-                    {t('routes.warn_overrides_model')}
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-label-slate-400 mt-1">
+                  {editingBuiltin ? (
+                    <Sparkles className="w-4 h-4 text-label-violet-600" />
+                  ) : draftMode === 'redirect' ? (
+                    <ArrowLeftRight className="w-4 h-4 text-label-sky-600" />
+                  ) : (
+                    <GitBranch className="w-4 h-4 text-label-violet-600" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-label-slate-900 truncate">
                     {editingBuiltin
-                      ? t('routes.hint_auto_id_locked')
+                      ? t('routes.drawer_auto_title')
+                      : editingOriginalId
+                        ? t('routes.drawer_edit_title')
+                        : t('routes.drawer_new_title')}
+                  </h3>
+                  <p className="text-[11px] text-label-slate-500 truncate">
+                    {editingBuiltin
+                      ? t('routes.drawer_auto_subtitle')
                       : draftMode === 'redirect'
-                      ? t('routes.hint_redirect_source')
-                      : t('routes.hint_route_id')}
+                        ? t('routes.drawer_redirect_subtitle')
+                        : t('routes.drawer_custom_subtitle')}
                   </p>
-                )}
-                {!editingBuiltin && !editingOriginalId && draftMode === 'scene' && (() => {
-                  const existingIds = new Set(routes.map((r) => r.id.toLowerCase()))
-                  const availableIdeas = (['coding', 'fast', 'reasoning'] as const).filter(
-                    (idea) => !existingIds.has(idea)
-                  )
-                  if (availableIdeas.length === 0) return null
-                  return (
-                    <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                      <span className="text-[10.5px] text-label-slate-400">
-                        {t('routes.suggested_names_label')}
-                      </span>
-                      {availableIdeas.map((idea) => (
-                        <button
-                          key={idea}
-                          type="button"
-                          onClick={() => setDraftId(idea)}
-                          className={`px-1.5 py-0.5 rounded-md font-mono text-[10.5px] transition-colors cursor-pointer ${
-                            draftId === idea
-                              ? 'bg-violet-100 text-label-violet-700 font-semibold'
-                              : 'bg-slate-100 hover:bg-violet-50 text-label-slate-500 hover:text-label-violet-700'
-                          }`}
-                        >
-                          {idea}
-                        </button>
-                      ))}
-                    </div>
-                  )
-                })()}
+                </div>
               </div>
-
-              <div>
-                <label className="block font-semibold text-label-slate-700 mb-1">
-                  {t('routes.lbl_description')}
-                </label>
-                <input
-                  type="text"
-                  value={draftDescription}
-                  onChange={(e) => setDraftDescription(e.target.value)}
-                  placeholder={t('routes.ph_description')}
-                  className="w-full px-3 py-2 rounded-xl bg-panel border border-slate-200 text-xs text-label-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400"
-                />
-              </div>
+              <button
+                type="button"
+                onClick={() => !drawerSaving && setDrawerOpen(false)}
+                className="p-1.5 rounded-xl text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            {/* Strategy Selector */}
-            <div className="space-y-2">
-              <label className="block font-semibold text-label-slate-700">
-                {t('routes.lbl_strategy')}
-              </label>
-              <div className={`grid gap-2.5 ${editingBuiltin ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
-                {editingBuiltin && (
+            {/* Drawer Body */}
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5 text-xs">
+              {drawerError && (
+                <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-label-rose-700">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{drawerError}</span>
+                </div>
+              )}
+
+              {/* macOS Segmented Mode Switcher when creating a new custom route */}
+              {!editingBuiltin && !editingOriginalId && (
+                <div
+                  role="tablist"
+                  aria-label={t('routes.drawer_mode_aria')}
+                  className="inline-grid grid-cols-2 w-full p-[2px] h-[32px] rounded-[9px] bg-slate-200/75 dark:bg-canvas/90 ring-1 ring-inset ring-black/[0.05] dark:ring-white/[0.06] select-none"
+                >
                   <button
                     type="button"
-                    onClick={() => setDraftStrategy('auto_pool')}
-                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                      draftStrategy === 'auto_pool'
+                    role="tab"
+                    aria-selected={draftMode === 'scene'}
+                    onClick={() => setDraftMode('scene')}
+                    className={`w-full h-full inline-flex items-center justify-center gap-1.5 rounded-[7px] text-xs font-medium leading-none transition-all duration-150 cursor-pointer ${draftMode === 'scene'
+                      ? 'bg-white dark:bg-slate-100 text-label-slate-900 shadow-[0_1px_2px_rgba(0,0,0,0.09),0_0_0_0.5px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
+                      : 'text-label-slate-500 dark:text-zinc-400 hover:text-label-slate-800 dark:hover:text-zinc-200'
+                      }`}
+                  >
+                    <GitBranch className="w-3.5 h-3.5 text-label-violet-600" />
+                    <span>{t('routes.mode_scene')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={draftMode === 'redirect'}
+                    onClick={() => setDraftMode('redirect')}
+                    className={`w-full h-full inline-flex items-center justify-center gap-1.5 rounded-[7px] text-xs font-medium leading-none transition-all duration-150 cursor-pointer ${draftMode === 'redirect'
+                      ? 'bg-white dark:bg-slate-100 text-label-slate-900 shadow-[0_1px_2px_rgba(0,0,0,0.09),0_0_0_0.5px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
+                      : 'text-label-slate-500 dark:text-zinc-400 hover:text-label-slate-800 dark:hover:text-zinc-200'
+                      }`}
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5 text-label-sky-600" />
+                    <span>{t('routes.mode_redirect')}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Route ID & Description */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block font-semibold text-label-slate-700 mb-1">
+                    {!editingBuiltin && draftMode === 'redirect'
+                      ? t('routes.lbl_redirect_source')
+                      : t('routes.lbl_route_id')}
+                  </label>
+                  <input
+                    type="text"
+                    data-initial-focus={!editingBuiltin && !editingOriginalId ? '' : undefined}
+                    value={draftId}
+                    disabled={editingBuiltin}
+                    onChange={(e) => {
+                      setDraftId(e.target.value)
+                      if (drawerError) setDrawerError(null)
+                    }}
+                    placeholder={
+                      !editingBuiltin && draftMode === 'redirect'
+                        ? draftModalityFilter === 'image'
+                          ? 'dall-e-3'
+                          : draftModalityFilter === 'audio'
+                            ? 'tts-1'
+                            : draftModalityFilter === 'video'
+                              ? 'sora-2'
+                              : t('routes.ph_redirect_source')
+                        : draftModalityFilter === 'image'
+                          ? t('routes.ph_scene_id_image')
+                          : draftModalityFilter === 'audio'
+                            ? t('routes.ph_scene_id_audio')
+                            : draftModalityFilter === 'video'
+                              ? t('routes.ph_scene_id_video')
+                              : t('routes.ph_scene_id')
+                    }
+                    className={`w-full px-3 py-2 rounded-xl border font-mono text-xs focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400 ${editingBuiltin
+                      ? 'bg-slate-100 border-slate-200 text-label-slate-500 cursor-not-allowed'
+                      : 'bg-panel border-slate-200 text-label-slate-900'
+                      }`}
+                  />
+                  {draftOverridesModel ? (
+                    <p className="text-[11px] text-label-amber-700 mt-1">
+                      {t('routes.warn_overrides_model')}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-label-slate-400 mt-1">
+                      {editingBuiltin
+                        ? t('routes.hint_auto_id_locked')
+                        : draftMode === 'redirect'
+                          ? t('routes.hint_redirect_source')
+                          : t('routes.hint_route_id')}
+                    </p>
+                  )}
+                  {!editingBuiltin && !editingOriginalId && draftMode === 'scene' && (() => {
+                    const existingIds = new Set(routes.map((r) => r.id.toLowerCase()))
+                    const ideasByModality: Record<string, readonly string[]> = {
+                      image: ['image-fast', 'poster-hd', 'icon-gen'],
+                      audio: ['voice-cn', 'music-pro', 'stt-fast'],
+                      video: ['video-hd', 'video-fast'],
+                      chat: ['coding', 'fast', 'reasoning'],
+                      all: ['coding', 'fast', 'reasoning', 'image-fast', 'voice-cn'],
+                    }
+                    const pool = ideasByModality[draftModalityFilter] || ideasByModality.chat
+                    const availableIdeas = pool.filter((idea) => !existingIds.has(idea))
+                    if (availableIdeas.length === 0) return null
+                    return (
+                      <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                        <span className="text-[10.5px] text-label-slate-400">
+                          {t('routes.suggested_names_label')}
+                        </span>
+                        {availableIdeas.map((idea) => (
+                          <button
+                            key={idea}
+                            type="button"
+                            onClick={() => {
+                              setDraftId(idea)
+                              if (idea.startsWith('image') || idea.startsWith('poster') || idea.startsWith('icon')) {
+                                setDraftModalityFilter('image')
+                              } else if (idea.startsWith('voice') || idea.startsWith('music') || idea.startsWith('stt')) {
+                                setDraftModalityFilter('audio')
+                              } else if (idea.startsWith('video')) {
+                                setDraftModalityFilter('video')
+                              } else {
+                                setDraftModalityFilter('chat')
+                              }
+                            }}
+                            className={`px-1.5 py-0.5 rounded-md font-mono text-[10.5px] transition-colors cursor-pointer ${draftId === idea
+                              ? 'bg-violet-100 text-label-violet-700 font-semibold'
+                              : 'bg-slate-100 hover:bg-violet-50 text-label-slate-500 hover:text-label-violet-700'
+                              }`}
+                          >
+                            {idea}
+                          </button>
+                        ))}
+                      </div>
+                    )
+                  })()}
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-label-slate-700 mb-1">
+                    {t('routes.lbl_description')}
+                  </label>
+                  <input
+                    type="text"
+                    value={draftDescription}
+                    onChange={(e) => setDraftDescription(e.target.value)}
+                    placeholder={t('routes.ph_description')}
+                    className="w-full px-3 py-2 rounded-xl bg-panel border border-slate-200 text-xs text-label-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400"
+                  />
+                </div>
+              </div>
+
+              {/* Strategy Selector */}
+              <div className="space-y-2">
+                <label className="block font-semibold text-label-slate-700">
+                  {t('routes.lbl_strategy')}
+                </label>
+                <div className={`grid gap-2.5 ${editingBuiltin ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
+                  {editingBuiltin && (
+                    <button
+                      type="button"
+                      onClick={() => setDraftStrategy('auto_pool')}
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${draftStrategy === 'auto_pool'
                         ? 'bg-violet-50/80 border-violet-300 ring-2 ring-violet-500/15'
                         : 'bg-panel border-slate-200 hover:border-slate-300'
-                    }`}
+                        }`}
+                    >
+                      <div className="font-bold text-label-slate-900 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-label-violet-600" />
+                        <span>{t('routes.strategy_auto_pool')}</span>
+                      </div>
+                      <p className="text-[11px] text-label-slate-500 mt-1 leading-relaxed">
+                        {t('routes.strategy_auto_pool_desc')}
+                      </p>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftStrategy('priority')
+                      if (draftTargets.length === 0) addDraftTarget()
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${draftStrategy === 'priority'
+                      ? 'bg-violet-50/80 border-violet-300 ring-2 ring-violet-500/15'
+                      : 'bg-panel border-slate-200 hover:border-slate-300'
+                      }`}
                   >
                     <div className="font-bold text-label-slate-900 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-label-violet-600" />
-                      <span>{t('routes.strategy_auto_pool')}</span>
+                      <GitBranch className="w-3.5 h-3.5 text-label-violet-600" />
+                      <span>{t('routes.strategy_priority')}</span>
                     </div>
                     <p className="text-[11px] text-label-slate-500 mt-1 leading-relaxed">
-                      {t('routes.strategy_auto_pool_desc')}
+                      {t('routes.strategy_priority_desc')}
                     </p>
                   </button>
-                )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraftStrategy('priority')
-                    if (draftTargets.length === 0) addDraftTarget()
-                  }}
-                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                    draftStrategy === 'priority'
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftStrategy('round_robin')
+                      if (draftTargets.length === 0) addDraftTarget()
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${draftStrategy === 'round_robin'
                       ? 'bg-violet-50/80 border-violet-300 ring-2 ring-violet-500/15'
                       : 'bg-panel border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="font-bold text-label-slate-900 flex items-center gap-1.5">
-                    <GitBranch className="w-3.5 h-3.5 text-label-violet-600" />
-                    <span>{t('routes.strategy_priority')}</span>
-                  </div>
-                  <p className="text-[11px] text-label-slate-500 mt-1 leading-relaxed">
-                    {t('routes.strategy_priority_desc')}
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraftStrategy('round_robin')
-                    if (draftTargets.length === 0) addDraftTarget()
-                  }}
-                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                    draftStrategy === 'round_robin'
-                      ? 'bg-violet-50/80 border-violet-300 ring-2 ring-violet-500/15'
-                      : 'bg-panel border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="font-bold text-label-slate-900 flex items-center gap-1.5">
-                    <Shuffle className="w-3.5 h-3.5 text-label-violet-600" />
-                    <span>{t('routes.strategy_round_robin')}</span>
-                  </div>
-                  <p className="text-[11px] text-label-slate-500 mt-1 leading-relaxed">
-                    {t('routes.strategy_round_robin_desc')}
-                  </p>
-                </button>
-              </div>
-            </div>
-
-            {/* Live auto pool preview inside drawer when auto is on auto_pool */}
-            {editingBuiltin && draftStrategy === 'auto_pool' && (
-              <div className="space-y-2.5 p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-                {autoRoute?.strategy === 'auto_pool' ? (
-                  <>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="font-semibold text-label-slate-800">
-                          {t('routes.auto_live_drawer_title')} ({autoAgentCatalog.length})
-                        </div>
-                        <p className="text-[11px] text-label-slate-500">
-                          {t('routes.auto_live_drawer_desc')}
-                        </p>
-                      </div>
-                      {autoRoute.targets.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setDraftStrategy('priority')}
-                          className="px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200/80 text-[11px] font-semibold text-label-violet-700 transition-colors cursor-pointer shrink-0"
-                        >
-                          {t('routes.btn_customize_from_pool')}
-                        </button>
-                      )}
+                      }`}
+                  >
+                    <div className="font-bold text-label-slate-900 flex items-center gap-1.5">
+                      <Shuffle className="w-3.5 h-3.5 text-label-violet-600" />
+                      <span>{t('routes.strategy_round_robin')}</span>
                     </div>
+                    <p className="text-[11px] text-label-slate-500 mt-1 leading-relaxed">
+                      {t('routes.strategy_round_robin_desc')}
+                    </p>
+                  </button>
+                </div>
+              </div>
 
-                    {autoAgentCatalog.length > 0 ? (
-                      <>
-                        {/* Search + channel filter */}
-                        <div className="space-y-2">
-                          <div className="relative">
-                            <Search className="w-3.5 h-3.5 text-label-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            <input
-                              type="search"
-                              value={autoPoolSearch}
-                              onChange={(e) => setAutoPoolSearch(e.target.value)}
-                              placeholder={t('routes.auto_pool_search_placeholder')}
-                              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-panel border border-slate-200 text-[11px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400"
-                            />
+              {/* Live auto pool preview inside drawer when auto is on auto_pool */}
+              {editingBuiltin && draftStrategy === 'auto_pool' && (
+                <div className="space-y-2.5 p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
+                  {autoRoute?.strategy === 'auto_pool' ? (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-label-slate-800">
+                            {t('routes.auto_live_drawer_title')} ({autoAgentCatalog.length})
                           </div>
+                          <p className="text-[11px] text-label-slate-500">
+                            {t('routes.auto_live_drawer_desc')}
+                          </p>
+                        </div>
+                        {autoRoute.targets.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setDraftStrategy('priority')}
+                            className="px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200/80 text-[11px] font-semibold text-label-violet-700 transition-colors cursor-pointer shrink-0"
+                          >
+                            {t('routes.btn_customize_from_pool')}
+                          </button>
+                        )}
+                      </div>
 
-                          {autoPoolProviderOptions.length > 1 && (
-                            <div className="flex flex-wrap items-center gap-1 max-h-16 overflow-y-auto">
-                              <button
-                                type="button"
-                                onClick={() => setAutoPoolProviderFilter('all')}
-                                className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${
-                                  effectiveAutoPoolProviderFilter === 'all'
+                      {autoAgentCatalog.length > 0 ? (
+                        <>
+                          {/* Search + channel filter */}
+                          <div className="space-y-2">
+                            <div className="relative">
+                              <Search className="w-3.5 h-3.5 text-label-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="search"
+                                value={autoPoolSearch}
+                                onChange={(e) => setAutoPoolSearch(e.target.value)}
+                                placeholder={t('routes.auto_pool_search_placeholder')}
+                                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-panel border border-slate-200 text-[11px] text-label-slate-800 placeholder:text-label-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400"
+                              />
+                            </div>
+
+                            {autoPoolProviderOptions.length > 1 && (
+                              <div className="flex flex-wrap items-center gap-1 max-h-16 overflow-y-auto">
+                                <button
+                                  type="button"
+                                  onClick={() => setAutoPoolProviderFilter('all')}
+                                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${effectiveAutoPoolProviderFilter === 'all'
                                     ? 'bg-slate-800 text-white'
                                     : 'bg-panel border border-slate-200 text-label-slate-600 hover:bg-slate-100'
-                                }`}
-                              >
-                                {t('routes.auto_filter_all_channels')}
-                              </button>
-                              {autoPoolProviderOptions.map((po) => (
-                                <button
-                                  key={po.name}
-                                  type="button"
-                                  onClick={() =>
-                                    setAutoPoolProviderFilter((prev) => (prev === po.name ? 'all' : po.name))
-                                  }
-                                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${
-                                    effectiveAutoPoolProviderFilter === po.name
+                                    }`}
+                                >
+                                  {t('routes.auto_filter_all_channels')}
+                                </button>
+                                {autoPoolProviderOptions.map((po) => (
+                                  <button
+                                    key={po.name}
+                                    type="button"
+                                    onClick={() =>
+                                      setAutoPoolProviderFilter((prev) => (prev === po.name ? 'all' : po.name))
+                                    }
+                                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${effectiveAutoPoolProviderFilter === po.name
                                       ? 'bg-violet-600 text-white'
                                       : 'bg-panel border border-slate-200 text-label-slate-600 hover:bg-slate-100'
-                                  }`}
+                                      }`}
+                                  >
+                                    <span>{po.name}</span>
+                                    <span className="ml-1 opacity-75 font-mono">({po.count})</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {filteredAutoAgentCatalog.length === 0 ? (
+                            <div className="py-5 text-center text-[11px] text-label-slate-400">
+                              {t('playground.no_matching_models')}
+                            </div>
+                          ) : (
+                            <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
+                              {filteredAutoAgentCatalog.map((item, idx) => (
+                                <div
+                                  key={`preview-${item.provider}-${item.model}-${idx}`}
+                                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] bg-panel border-slate-200/80"
                                 >
-                                  <span>{po.name}</span>
-                                  <span className="ml-1 opacity-75 font-mono">({po.count})</span>
-                                </button>
+                                  <div className="flex items-center gap-2 min-w-0 font-mono">
+                                    <span className="text-[10px] font-sans font-semibold text-label-slate-400 w-6 shrink-0 tabular-nums">
+                                      #{item.rank}
+                                    </span>
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${item.available ? 'bg-emerald-500' : 'bg-amber-500'
+                                        }`}
+                                    />
+                                    <span className="font-sans text-label-slate-500 shrink-0">{item.provider}</span>
+                                    <span className="text-label-slate-300">/</span>
+                                    <span className="text-label-slate-900 truncate" title={item.model}>
+                                      {item.model}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {modelScores[item.model] && (
+                                      <ModelScoreBadge modelId={item.model} entry={modelScores[item.model]} size="xs" />
+                                    )}
+                                    {item.latencyMs !== undefined && item.latencyMs > 0 && (
+                                      <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 text-label-emerald-700 border border-emerald-200/60">
+                                        {formatLatencyMs(item.latencyMs)}
+                                      </span>
+                                    )}
+                                    {item.available ? (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-label-emerald-700 font-medium">
+                                        {t('routes.auto_badge_in_pool')}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] text-label-amber-700 font-medium">
+                                        {targetReasonLabel(item.reason)}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
                               ))}
                             </div>
                           )}
-                        </div>
 
-                        {filteredAutoAgentCatalog.length === 0 ? (
-                          <div className="py-5 text-center text-[11px] text-label-slate-400">
-                            {t('playground.no_matching_models')}
-                          </div>
-                        ) : (
-                          <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
-                            {filteredAutoAgentCatalog.map((item, idx) => (
-                              <div
-                                key={`preview-${item.provider}-${item.model}-${idx}`}
-                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] bg-panel border-slate-200/80"
+                          {untestedActiveChatCount > 0 && onNavigateToProviders && (
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 text-[11px] text-label-slate-500">
+                              <span>{t('routes.auto_untested_footer', { count: untestedActiveChatCount })}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDrawerOpen(false)
+                                  onNavigateToProviders()
+                                }}
+                                className="inline-flex items-center gap-0.5 font-semibold text-label-violet-700 hover:underline cursor-pointer shrink-0"
                               >
-                                <div className="flex items-center gap-2 min-w-0 font-mono">
-                                  <span className="text-[10px] font-sans font-semibold text-label-slate-400 w-6 shrink-0 tabular-nums">
-                                    #{item.rank}
-                                  </span>
-                                  <span
-                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                      item.available ? 'bg-emerald-500' : 'bg-amber-500'
-                                    }`}
-                                  />
-                                  <span className="font-sans text-label-slate-500 shrink-0">{item.provider}</span>
-                                  <span className="text-label-slate-300">/</span>
-                                  <span className="text-label-slate-900 truncate" title={item.model}>
-                                    {item.model}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  {item.latencyMs !== undefined && item.latencyMs > 0 && (
-                                    <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 text-label-emerald-700 border border-emerald-200/60">
-                                      {formatLatencyMs(item.latencyMs)}
-                                    </span>
-                                  )}
-                                  {item.available ? (
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-label-emerald-700 font-medium">
-                                      {t('routes.auto_badge_in_pool')}
-                                    </span>
-                                  ) : (
-                                    <span className="text-[10px] text-label-amber-700 font-medium">
-                                      {targetReasonLabel(item.reason)}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {untestedActiveChatCount > 0 && onNavigateToProviders && (
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 text-[11px] text-label-slate-500">
-                            <span>{t('routes.auto_untested_footer', { count: untestedActiveChatCount })}</span>
+                                <span>{t('routes.btn_test_models_in_providers')}</span>
+                                <ChevronRight className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-[11px] text-label-amber-700">{t('routes.auto_pool_empty')}</p>
+                          {onNavigateToProviders && (
                             <button
                               type="button"
                               onClick={() => {
                                 setDrawerOpen(false)
                                 onNavigateToProviders()
                               }}
-                              className="inline-flex items-center gap-0.5 font-semibold text-label-violet-700 hover:underline cursor-pointer shrink-0"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-[11px] font-semibold text-label-amber-800 transition-colors cursor-pointer"
                             >
                               <span>{t('routes.btn_test_models_in_providers')}</span>
                               <ChevronRight className="w-3 h-3" />
                             </button>
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-[11px] text-label-amber-700">{t('routes.auto_pool_empty')}</p>
-                        {onNavigateToProviders && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDrawerOpen(false)
-                              onNavigateToProviders()
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-[11px] font-semibold text-label-amber-800 transition-colors cursor-pointer"
-                          >
-                            <span>{t('routes.btn_test_models_in_providers')}</span>
-                            <ChevronRight className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="space-y-2">
-                    <p className="text-[11px] text-label-slate-600 leading-relaxed">
-                      {t('routes.auto_switch_to_pool_hint')}
-                    </p>
-                    {onNavigateToProviders && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDrawerOpen(false)
-                          onNavigateToProviders()
-                        }}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-label-violet-600 hover:text-label-violet-800 hover:underline cursor-pointer"
-                      >
-                        <span>{t('routes.btn_test_models_in_providers')}</span>
-                        <ChevronRight className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Target Model Chain Editor */}
-            {(!editingBuiltin || draftStrategy !== 'auto_pool') && (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <label className="font-semibold text-label-slate-700">
-                      {!editingBuiltin && draftMode === 'redirect'
-                        ? t('routes.lbl_redirect_targets')
-                        : t('routes.lbl_targets')}{' '}
-                      ({draftTargets.length})
-                    </label>
-                    <p className="text-[11px] text-label-slate-400">
-                      {t('routes.hint_targets')}
-                    </p>
-                  </div>
-                  {draftTargets.length > 1 && (
-                    <div className="flex items-center gap-2 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => setAllDraftTargetsEnabled(true)}
-                        className="text-label-violet-600 hover:text-label-violet-800 font-medium cursor-pointer"
-                      >
-                        {t('routes.btn_enable_all')}
-                      </button>
-                      <span className="text-slate-300">|</span>
-                      <button
-                        type="button"
-                        onClick={() => setAllDraftTargetsEnabled(false)}
-                        className="text-label-slate-500 hover:text-label-slate-800 font-medium cursor-pointer"
-                      >
-                        {t('routes.btn_disable_all')}
-                      </button>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-[11px] text-label-slate-600 leading-relaxed">
+                        {t('routes.auto_switch_to_pool_hint')}
+                      </p>
+                      {onNavigateToProviders && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDrawerOpen(false)
+                            onNavigateToProviders()
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-label-violet-600 hover:text-label-violet-800 hover:underline cursor-pointer"
+                        >
+                          <span>{t('routes.btn_test_models_in_providers')}</span>
+                          <ChevronRight className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
+              )}
 
-                <div className="space-y-2.5">
-                  {draftTargets.map((tgt, idx) => {
-                    const modelSuggestions = getModelsForProvider(tgt.provider, tgt.model)
-                    const currentTargetProvInactive =
-                      Boolean(tgt.provider) && !activeProviderSet.has(tgt.provider.toLowerCase())
-                    const providerSelectOptions = [
-                      { value: '', label: t('routes.any_provider_opt') },
-                      ...activeProviders.map((p) => ({
-                        value: p.name,
-                        label: p.name,
-                        subLabel: `${getAvailableModelsOfProvider(p).length}`,
-                      })),
-                      ...(currentTargetProvInactive
-                        ? [
+              {/* Target Model Chain Editor */}
+              {(!editingBuiltin || draftStrategy !== 'auto_pool') && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <label className="font-semibold text-label-slate-700">
+                        {!editingBuiltin && draftMode === 'redirect'
+                          ? t('routes.lbl_redirect_targets')
+                          : t('routes.lbl_targets')}{' '}
+                        ({draftTargets.length})
+                      </label>
+                      <p className="text-[11px] text-label-slate-400">
+                        {t('routes.hint_targets')}
+                      </p>
+                    </div>
+                    {draftTargets.length > 1 && (
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setAllDraftTargetsEnabled(true)}
+                          className="text-label-violet-600 hover:text-label-violet-800 font-medium cursor-pointer"
+                        >
+                          {t('routes.btn_enable_all')}
+                        </button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setAllDraftTargetsEnabled(false)}
+                          className="text-label-slate-500 hover:text-label-slate-800 font-medium cursor-pointer"
+                        >
+                          {t('routes.btn_disable_all')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {!editingBuiltin && (modalityCounts.image > 0 || modalityCounts.audio > 0 || modalityCounts.video > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-label-slate-500 mr-0.5">
+                        {t('routes.target_modality_filter_label')}
+                      </span>
+                      {(
+                        [
+                          { id: 'all', label: t('routes.filter_mod_all'), count: modalityCounts.all },
+                          { id: 'chat', label: t('routes.tab_text'), count: modalityCounts.chat },
+                          { id: 'image', label: t('routes.tab_image'), count: modalityCounts.image },
+                          { id: 'audio', label: t('routes.tab_audio'), count: modalityCounts.audio },
+                          { id: 'video', label: t('routes.tab_video'), count: modalityCounts.video },
+                        ] as const
+                      )
+                        .filter((opt) => opt.id === 'all' || opt.count > 0)
+                        .map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setDraftModalityFilter(opt.id)}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${draftModalityFilter === opt.id
+                              ? 'bg-violet-600 text-white border-violet-600'
+                              : 'bg-panel text-label-slate-600 border-slate-200 hover:bg-slate-100'
+                              }`}
+                          >
+                            <span>{opt.label}</span>
+                            <span className="ml-1 opacity-75 font-mono text-[10px]">({opt.count})</span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-2.5">
+                    {draftTargets.map((tgt, idx) => {
+                      const rawModelSuggestions = getModelsForProvider(tgt.provider, tgt.model)
+                      const modelSuggestions =
+                        !editingBuiltin && draftModalityFilter !== 'all'
+                          ? rawModelSuggestions.filter(
+                            (m) => m === tgt.model || matchesDraftModality(m, draftModalityFilter)
+                          )
+                          : rawModelSuggestions
+                      const currentTargetProvInactive =
+                        Boolean(tgt.provider) && !activeProviderSet.has(tgt.provider.toLowerCase())
+                      const matchingProviders =
+                        !editingBuiltin && draftModalityFilter !== 'all'
+                          ? activeProviders.filter(
+                            (p) =>
+                              p.name.toLowerCase() === tgt.provider.toLowerCase() ||
+                              getAvailableModelsOfProvider(p).some((m) =>
+                                matchesDraftModality(m, draftModalityFilter)
+                              )
+                          )
+                          : activeProviders
+                      const providerSelectOptions = [
+                        { value: '', label: t('routes.any_provider_opt') },
+                        ...matchingProviders.map((p) => {
+                          const avail = getAvailableModelsOfProvider(p)
+                          const cnt =
+                            !editingBuiltin && draftModalityFilter !== 'all'
+                              ? avail.filter((m) => matchesDraftModality(m, draftModalityFilter)).length
+                              : avail.length
+                          return {
+                            value: p.name,
+                            label: p.name,
+                            subLabel: `${cnt}`,
+                          }
+                        }),
+                        ...(currentTargetProvInactive
+                          ? [
                             {
                               value: tgt.provider,
                               label: tgt.provider,
                               subLabel: t('routes.provider_inactive_tag'),
                             },
                           ]
-                        : []),
-                    ]
-                    const modelSelectOptions = modelSuggestions.map((m) => ({
-                      value: m,
-                      label: m,
-                    }))
-                    return (
-                      <div
-                        key={tgt.uid}
-                        className={`p-3 rounded-xl border transition-colors ${
-                          tgt.enabled
+                          : []),
+                      ]
+                      const sortedModelSuggestions = [...modelSuggestions].sort((a, b) => {
+                        const sA = getModelCategoryInfo(a).isChat ? getScoreSortValue(modelScores[a]) : -1
+                        const sB = getModelCategoryInfo(b).isChat ? getScoreSortValue(modelScores[b]) : -1
+                        if (sA !== sB) return sB - sA
+                        return a.localeCompare(b)
+                      })
+                      const modelSelectOptions = sortedModelSuggestions.map((m) => {
+                        const cat = getModelCategoryInfo(m)
+                        const score = cat.isChat ? modelScores[m] : undefined
+                        const hasScore = Boolean(score && typeof score.aa_intelligence === 'number')
+                        const scoreCats = score?.categories || []
+                        const searchKeywords = scoreCats
+                          .map((c) => `${c} ${t(`models.score_cat_${c}`, c)}`)
+                          .join(' ')
+                        return {
+                          value: m,
+                          label: m,
+                          subLabel: cat.isChat ? undefined : cat.badge,
+                          searchKeywords,
+                          badge:
+                            hasScore || scoreCats.length > 0
+                              ? (query: string) => {
+                                const q = query.trim().toLowerCase()
+                                const matchedCat = q
+                                  ? scoreCats.find(
+                                    (c) =>
+                                      c.toLowerCase().includes(q) ||
+                                      t(`models.score_cat_${c}`, c).toLowerCase().includes(q)
+                                  )
+                                  : undefined
+                                const displayCat = matchedCat || scoreCats[0]
+                                return (
+                                  <span className="inline-flex items-center gap-1 shrink-0">
+                                    {displayCat && (
+                                      <span
+                                        className={`px-1 py-[1px] rounded border text-[9.5px] font-sans font-medium ${matchedCat
+                                          ? 'bg-violet-50 text-label-violet-700 border-violet-300/90 font-semibold'
+                                          : 'bg-slate-100 text-label-slate-500 border-slate-200/70'
+                                          }`}
+                                      >
+                                        {t(`models.score_cat_${displayCat}`, displayCat)}
+                                      </span>
+                                    )}
+                                    {hasScore && <ModelScorePill entry={score} size="xs" />}
+                                  </span>
+                                )
+                              }
+                              : undefined,
+                        }
+                      })
+                      const selectedTargetScore =
+                        tgt.model && getModelCategoryInfo(tgt.model).isChat ? modelScores[tgt.model] : undefined
+                      return (
+                        <div
+                          key={tgt.uid}
+                          className={`p-3 rounded-xl border transition-colors ${tgt.enabled
                             ? 'bg-slate-50/70 border-slate-200/90'
                             : 'bg-slate-50/40 border-slate-200/60 opacity-65'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="w-6 h-6 rounded-lg bg-panel border border-slate-200 text-[11px] font-bold text-label-slate-600 flex items-center justify-center shrink-0">
-                            {idx + 1}
-                          </span>
-
-                          <div className="flex flex-col shrink-0">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => moveDraftTarget(idx, -1)}
-                              className="p-0.5 text-label-slate-400 hover:text-label-slate-700 disabled:opacity-30 cursor-pointer"
-                              title={t('routes.tip_move_up')}
-                            >
-                              <ArrowUp className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === draftTargets.length - 1}
-                              onClick={() => moveDraftTarget(idx, 1)}
-                              className="p-0.5 text-label-slate-400 hover:text-label-slate-700 disabled:opacity-30 cursor-pointer"
-                              title={t('routes.tip_move_down')}
-                            >
-                              <ArrowDown className="w-3 h-3" />
-                            </button>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 flex-1 min-w-0">
-                            {/* Searchable Provider selector */}
-                            <div className="sm:col-span-5 min-w-0">
-                              <CustomSelect
-                                value={tgt.provider}
-                                onChange={(val) => updateDraftTarget(tgt.uid, { provider: val })}
-                                options={providerSelectOptions}
-                                searchable={providers.length > 5}
-                                menuMinWidth={240}
-                              />
-                            </div>
-
-                            {/* Searchable Model selector with custom model input support */}
-                            <div className="sm:col-span-7 min-w-0">
-                              <CustomSelect
-                                value={tgt.model}
-                                onChange={(val) => updateDraftTarget(tgt.uid, { model: val })}
-                                options={modelSelectOptions}
-                                placeholder={t('routes.ph_target_model')}
-                                searchable
-                                allowCustom
-                                mono
-                                menuMinWidth={280}
-                              />
-                            </div>
-                          </div>
-
-                          {/* Per-target toggle */}
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={tgt.enabled}
-                            onClick={() =>
-                              updateDraftTarget(tgt.uid, { enabled: !tgt.enabled })
-                            }
-                            title={
-                              tgt.enabled
-                                ? t('routes.tip_disable_target')
-                                : t('routes.tip_enable_target')
-                            }
-                            className={`relative inline-flex h-4.5 w-8 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
-                              tgt.enabled ? 'bg-emerald-500' : 'bg-slate-300'
                             }`}
-                          >
-                            <span
-                              className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform ${
-                                tgt.enabled ? 'translate-x-4' : 'translate-x-1'
-                              }`}
-                            />
-                          </button>
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="w-6 h-6 rounded-lg bg-panel border border-slate-200 text-[11px] font-bold text-label-slate-600 flex items-center justify-center shrink-0">
+                              {idx + 1}
+                            </span>
 
-                          <button
-                            type="button"
-                            onClick={() => removeDraftTarget(tgt.uid)}
-                            className="p-1 rounded-lg text-label-slate-400 hover:text-label-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
-                            title={t('common.delete')}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                            <div className="flex flex-col shrink-0">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveDraftTarget(idx, -1)}
+                                className="p-0.5 text-label-slate-400 hover:text-label-slate-700 disabled:opacity-30 cursor-pointer"
+                                title={t('routes.tip_move_up')}
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === draftTargets.length - 1}
+                                onClick={() => moveDraftTarget(idx, 1)}
+                                className="p-0.5 text-label-slate-400 hover:text-label-slate-700 disabled:opacity-30 cursor-pointer"
+                                title={t('routes.tip_move_down')}
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 flex-1 min-w-0">
+                              {/* Searchable Provider selector */}
+                              <div className="sm:col-span-5 min-w-0">
+                                <CustomSelect
+                                  value={tgt.provider}
+                                  onChange={(val) => updateDraftTarget(tgt.uid, { provider: val })}
+                                  options={providerSelectOptions}
+                                  searchable={providers.length > 5}
+                                  menuMinWidth={240}
+                                />
+                              </div>
+
+                              {/* Searchable Model selector with custom model input support */}
+                              <div className="sm:col-span-7 min-w-0">
+                                <CustomSelect
+                                  value={tgt.model}
+                                  onChange={(val) => updateDraftTarget(tgt.uid, { model: val })}
+                                  options={modelSelectOptions}
+                                  placeholder={t('routes.ph_target_model')}
+                                  searchable
+                                  allowCustom
+                                  suppressCustomTerms={MODEL_SCORE_CATEGORIES.flatMap((c) => [
+                                    c,
+                                    t(`models.score_cat_${c}`, c),
+                                  ])}
+                                  mono
+                                  menuMinWidth={300}
+                                />
+                              </div>
+                            </div>
+
+                            {/* Per-target toggle */}
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={tgt.enabled}
+                              onClick={() =>
+                                updateDraftTarget(tgt.uid, { enabled: !tgt.enabled })
+                              }
+                              title={
+                                tgt.enabled
+                                  ? t('routes.tip_disable_target')
+                                  : t('routes.tip_enable_target')
+                              }
+                              className={`relative inline-flex h-4.5 w-8 items-center rounded-full transition-colors cursor-pointer shrink-0 ${tgt.enabled ? 'bg-emerald-500' : 'bg-slate-300'
+                                }`}
+                            >
+                              <span
+                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform ${tgt.enabled ? 'translate-x-4' : 'translate-x-1'
+                                  }`}
+                              />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => removeDraftTarget(tgt.uid)}
+                              className="p-1 rounded-lg text-label-slate-400 hover:text-label-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
+                              title={t('common.delete')}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          {selectedTargetScore &&
+                            (typeof selectedTargetScore.aa_intelligence === 'number' ||
+                              (selectedTargetScore.categories && selectedTargetScore.categories.length > 0)) && (
+                              <div className="mt-1.5 pl-12 flex flex-wrap items-center gap-1.5">
+                                <ModelScoreBadge modelId={tgt.model} entry={selectedTargetScore} size="xs" />
+                                <ModelCategoryChips categories={selectedTargetScore.categories} max={3} size="xs" />
+                              </div>
+                            )}
                         </div>
-                      </div>
-                    )
-                  })}
+                      )
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={addDraftTarget}
+                    className="w-full py-2 rounded-xl border border-dashed border-slate-300 hover:border-violet-400 hover:bg-violet-50/40 text-xs font-semibold text-label-slate-600 hover:text-label-violet-700 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t('routes.btn_add_target')}</span>
+                  </button>
+
+                  <div className="flex items-start gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] text-label-slate-500 leading-relaxed">
+                    <Info className="w-3.5 h-3.5 text-label-slate-400 shrink-0 mt-0.5" />
+                    <span>{t('routes.strict_chain_note')}</span>
+                  </div>
                 </div>
+              )}
+            </div>
 
-                <button
-                  type="button"
-                  onClick={addDraftTarget}
-                  className="w-full py-2 rounded-xl border border-dashed border-slate-300 hover:border-violet-400 hover:bg-violet-50/40 text-xs font-semibold text-label-slate-600 hover:text-label-violet-700 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t('routes.btn_add_target')}</span>
-                </button>
-
-                <div className="flex items-start gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] text-label-slate-500 leading-relaxed">
-                  <Info className="w-3.5 h-3.5 text-label-slate-400 shrink-0 mt-0.5" />
-                  <span>{t('routes.strict_chain_note')}</span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Drawer Footer */}
-          <div className="px-6 py-4 border-t border-slate-200/80 bg-slate-50/50 flex items-center justify-end gap-2.5 shrink-0">
-            <button
-              type="button"
-              disabled={drawerSaving}
-              onClick={() => setDrawerOpen(false)}
-              className="px-4 py-2 rounded-xl bg-panel border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-label-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="button"
-              disabled={drawerSaving}
-              onClick={() => void handleSaveDrawer()}
-              className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-50"
-            >
-              {drawerSaving ? t('common.saving') : t('routes.btn_save')}
-            </button>
-          </div>
+            {/* Drawer Footer */}
+            <div className="px-6 py-4 border-t border-slate-200/80 bg-slate-50/50 flex items-center justify-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                disabled={drawerSaving}
+                onClick={() => setDrawerOpen(false)}
+                className="px-4 py-2 rounded-xl bg-panel border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-label-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={drawerSaving}
+                onClick={() => void handleSaveDrawer()}
+                className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+              >
+                {drawerSaving ? t('common.saving') : t('routes.btn_save')}
+              </button>
+            </div>
           </div>
         </ModalSurface>
       )}

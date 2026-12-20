@@ -27,13 +27,13 @@ const (
 	// over a rolling 24h window and escalates 60s (model) -> 5m -> 30m -> 2h -> 24h.
 	// Any successful request, manual unfreeze, probe pass, or credential update
 	// immediately resets the ladder back to zero.
-	rateLimitFreezeWindow       = 24 * time.Hour
-	rateLimitDirectRetryMin     = 2 * time.Minute
-	paymentRequiredFreezeDur    = 24 * time.Hour
-	minDailyQuotaResetDuration  = 5 * time.Minute
-	maxRateLimitFreezeDuration  = 24 * time.Hour
-	localEndpointCooldown       = 5 * time.Second
-	maxStoredRateLimitHits      = 8
+	rateLimitFreezeWindow      = 24 * time.Hour
+	rateLimitDirectRetryMin    = 2 * time.Minute
+	paymentRequiredFreezeDur   = 24 * time.Hour
+	minDailyQuotaResetDuration = 5 * time.Minute
+	maxRateLimitFreezeDuration = 24 * time.Hour
+	localEndpointCooldown      = 5 * time.Second
+	maxStoredRateLimitHits     = 8
 
 	FreezeReasonRateLimit       = "rate_limit"
 	FreezeReasonDailyQuota      = "daily_quota"
@@ -231,6 +231,55 @@ func pruneOlderThan(ts []time.Time, cutoff time.Time) []time.Time {
 
 func (ps *poolState) markSuccess(providerName, modelName string) {
 	ps.markSuccessAt(providerName, modelName, time.Now())
+}
+
+// markModelSuccess updates only the model-scoped cooldown and reliability bucket,
+// leaving provider-wide chat cooldowns and freeze ladders untouched.
+func (ps *poolState) markModelSuccess(providerName, modelName string) {
+	if ps == nil {
+		return
+	}
+	now := time.Now()
+	mKey := poolMemberKey(providerName, modelName)
+	ps.mu.Lock()
+	delete(ps.cooldowns, mKey)
+	b := decayBucket(ps.reliability[mKey], now)
+	b.Successes += 1.0
+	ps.reliability[mKey] = b
+	ps.mu.Unlock()
+}
+
+// markModelFailure records a failure strictly under the model-scoped key (never setting
+// a provider-wide cooldown) so media quota/402/403 errors on dual-mode providers cannot
+// degrade or cool down chat models.
+func (ps *poolState) markModelFailure(prov config.ProviderConfig, modelName string, err error) {
+	if ps == nil || err == nil {
+		return
+	}
+	now := time.Now()
+	dur, reason, _ := classifyCooldownForError(err)
+	if isLocalProvider(prov) && dur > localEndpointCooldown {
+		dur = localEndpointCooldown
+	} else if !isLocalProvider(prov) && isQuotaExhausted(err) {
+		if ra := extractRetryAfter(err); ra > dur {
+			dur = ra
+		}
+	}
+	mKey := poolMemberKey(prov.Name, modelName)
+	ps.mu.Lock()
+	if dur > 0 {
+		newUntil := now.Add(dur)
+		if existing, ok := ps.cooldowns[mKey]; !ok || newUntil.After(existing.Until) {
+			ps.cooldowns[mKey] = cooldownEntry{
+				Until:  newUntil,
+				Reason: reason,
+			}
+		}
+	}
+	b := decayBucket(ps.reliability[mKey], now)
+	b.Failures += 1.0
+	ps.reliability[mKey] = b
+	ps.mu.Unlock()
 }
 
 func (ps *poolState) markSuccessAt(providerName, modelName string, now time.Time) {
@@ -1061,7 +1110,7 @@ func CountVerifiedAutoPool(cfg *config.Config) (providers int, models int) {
 	}
 	for _, name := range effectiveActiveNames(cfg) {
 		p, ok := providerByName[name]
-		if !ok || providerMissingRequiredCredentials(p) {
+		if !ok || providerMissingRequiredCredentials(p) || adapter.IsMediaOnlyProviderType(p.Type) {
 			continue
 		}
 		provCount := 0
@@ -1097,7 +1146,7 @@ func (r *Router) rankAllPoolChoices(cfg *config.Config, activeNames []string, pr
 
 	for _, name := range activeNames {
 		p, ok := providerByName[name]
-		if !ok || providerMissingRequiredCredentials(p) {
+		if !ok || providerMissingRequiredCredentials(p) || adapter.IsMediaOnlyProviderType(p.Type) {
 			continue
 		}
 		for _, m := range p.Models {
@@ -1138,7 +1187,7 @@ func (r *Router) rankPoolChoicesForOptions(cfg *config.Config, activeNames []str
 
 	for _, name := range activeNames {
 		p, ok := providerByName[name]
-		if !ok || providerMissingRequiredCredentials(p) {
+		if !ok || providerMissingRequiredCredentials(p) || adapter.IsMediaOnlyProviderType(p.Type) {
 			continue
 		}
 		// Frozen providers are skipped entirely by the auto pool, not merely

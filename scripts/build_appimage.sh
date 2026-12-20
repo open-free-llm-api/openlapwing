@@ -106,6 +106,10 @@ is_excluded_lib() {
     libICE.so.*|\
     libfontconfig.so.*|\
     libfreetype.so.*|\
+    libexpat.so.*|\
+    libz.so.*|\
+    libuuid.so.*|\
+    libasound.so.*|\
     libdbus-1.so.*|\
     libsystemd.so.*|\
     libudev.so.*)
@@ -339,7 +343,7 @@ if [ -n "$PIXBUF_LOADERS_SRC" ]; then
     chmod 0755 "${APPDIR}/usr/lib/gdk-pixbuf-2.0/loaders/$(basename "$loader")"
     copy_lib_and_deps "${APPDIR}/usr/lib/gdk-pixbuf-2.0/loaders/$(basename "$loader")"
   done
-  QUERY_LOADERS="$(find "/usr/lib/${MULTIARCH}/gdk-pixbuf-2.0" -type f -name gdk-pixbuf-query-loaders 2>/dev/null | head -n 1 || true)"
+  QUERY_LOADERS="$(find "/usr/lib/${MULTIARCH}/gdk-pixbuf-2.0" \( -type f -o -type l \) -name gdk-pixbuf-query-loaders 2>/dev/null | head -n 1 || true)"
   if [ -n "$QUERY_LOADERS" ]; then
     "$QUERY_LOADERS" "${APPDIR}/usr/lib/gdk-pixbuf-2.0/loaders"/*.so \
       | sed "s|${APPDIR}|@APPDIR@|g" \
@@ -437,10 +441,22 @@ set -euo pipefail
 
 HERE="\$(dirname "\$(readlink -f "\$0")")"
 
-# Save original host LD_LIBRARY_PATH so child tools (e.g. xdg-open / browser)
-# do not inherit bundled Ubuntu 22.04 libraries.
+# Save original host env vars modified by AppRun so child tools (e.g. xdg-open,
+# browser, terminal emulators, coding agents, and system utilities) do not
+# inherit bundled Ubuntu 22.04 libraries or GTK/GIO/Pixbuf module paths.
 export LAPWING_ORIG_LD_LIBRARY_PATH="\${LD_LIBRARY_PATH:-}"
 export LAPWING_ORIG_LD_LIBRARY_PATH_SET="\${LD_LIBRARY_PATH+1}"
+export LAPWING_ORIG_XDG_DATA_DIRS="\${XDG_DATA_DIRS:-}"
+export LAPWING_ORIG_XDG_DATA_DIRS_SET="\${XDG_DATA_DIRS+1}"
+export LAPWING_ORIG_GSETTINGS_SCHEMA_DIR="\${GSETTINGS_SCHEMA_DIR:-}"
+export LAPWING_ORIG_GSETTINGS_SCHEMA_DIR_SET="\${GSETTINGS_SCHEMA_DIR+1}"
+export LAPWING_ORIG_GIO_MODULE_DIR="\${GIO_MODULE_DIR:-}"
+export LAPWING_ORIG_GIO_MODULE_DIR_SET="\${GIO_MODULE_DIR+1}"
+export LAPWING_ORIG_GDK_PIXBUF_MODULEDIR="\${GDK_PIXBUF_MODULEDIR:-}"
+export LAPWING_ORIG_GDK_PIXBUF_MODULEDIR_SET="\${GDK_PIXBUF_MODULEDIR+1}"
+export LAPWING_ORIG_GDK_PIXBUF_MODULE_FILE="\${GDK_PIXBUF_MODULE_FILE:-}"
+export LAPWING_ORIG_GDK_PIXBUF_MODULE_FILE_SET="\${GDK_PIXBUF_MODULE_FILE+1}"
+
 export LD_LIBRARY_PATH="\${HERE}/usr/lib\${LD_LIBRARY_PATH:+:\${LD_LIBRARY_PATH}}"
 export WEBKIT_EXEC_PATH="\${HERE}/usr/lib/${MULTIARCH}/webkit2gtk-4.1"
 export WEBKIT_INJECTED_BUNDLE_PATH="\${HERE}/usr/lib/${MULTIARCH}/webkit2gtk-4.1/injected-bundle"
@@ -452,7 +468,7 @@ if [ -d "\${HERE}/usr/lib/gdk-pixbuf-2.0/loaders" ]; then
   export GDK_PIXBUF_MODULEDIR="\${HERE}/usr/lib/gdk-pixbuf-2.0/loaders"
 fi
 if [ -f "\${HERE}/usr/lib/gdk-pixbuf-2.0/loaders.cache.in" ]; then
-  CACHE_DIR="\${XDG_CACHE_HOME:-\${HOME}/.cache}/openlapwing"
+  CACHE_DIR="\${XDG_CACHE_HOME:-\${HOME:-/tmp}/.cache}/openlapwing"
   mkdir -p "\${CACHE_DIR}" 2>/dev/null || true
   if [ -d "\${CACHE_DIR}" ] && [ -w "\${CACHE_DIR}" ]; then
     TMP_CACHE="\${CACHE_DIR}/gdk-pixbuf-loaders.cache.\$\$"
@@ -472,7 +488,11 @@ fi
 if [ -z "\${WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS+x}" ]; then
   if ! command -v bwrap >/dev/null 2>&1 || ! command -v xdg-dbus-proxy >/dev/null 2>&1; then
     export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
-  elif ! bwrap --unshare-user --ro-bind / / --ro-bind "\${HERE}" "\${HERE}" -- "\$(command -v true || echo /bin/true)" >/dev/null 2>&1; then
+  elif [ -n "\${LAPWING_ORIG_LD_LIBRARY_PATH_SET}" ]; then
+    if ! env LD_LIBRARY_PATH="\${LAPWING_ORIG_LD_LIBRARY_PATH}" bwrap --unshare-user --ro-bind / / --ro-bind "\${HERE}" "\${HERE}" -- "\$(command -v true || echo /bin/true)" >/dev/null 2>&1; then
+      export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+    fi
+  elif ! env -u LD_LIBRARY_PATH bwrap --unshare-user --ro-bind / / --ro-bind "\${HERE}" "\${HERE}" -- "\$(command -v true || echo /bin/true)" >/dev/null 2>&1; then
     export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
   fi
 fi
@@ -489,7 +509,7 @@ if [ -z "$APPIMAGETOOL" ]; then
   else
     APPIMAGETOOL="${WORK_DIR}/appimagetool-x86_64.AppImage"
     echo "Downloading appimagetool..."
-    curl -fSL -o "$APPIMAGETOOL" \
+    curl -fSL --retry 3 --retry-delay 2 -o "$APPIMAGETOOL" \
       "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
     chmod 0755 "$APPIMAGETOOL"
   fi

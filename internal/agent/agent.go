@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/open-free-llm-api/lapwing/internal/config"
 	"github.com/open-free-llm-api/lapwing/internal/model"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -379,9 +380,21 @@ func writeFileAtomic(path string, data []byte, defaultPerm os.FileMode) error {
 		return err
 	}
 	perm := defaultPerm
+	strictSecretPerm := defaultPerm&0077 == 0
 	if info, err := os.Stat(targetPath); err == nil && !info.IsDir() {
-		perm = info.Mode().Perm()
+		existingPerm := info.Mode().Perm()
+		if strictSecretPerm {
+			perm = existingPerm & defaultPerm
+			if perm == 0 {
+				perm = defaultPerm
+			}
+		} else {
+			perm = existingPerm
+		}
 		if existing, rErr := os.ReadFile(targetPath); rErr == nil && bytes.Equal(existing, data) {
+			if strictSecretPerm && runtime.GOOS != "windows" && existingPerm != perm {
+				_ = os.Chmod(targetPath, perm)
+			}
 			return nil
 		}
 	}
@@ -2055,10 +2068,15 @@ func LaunchTerminal(agentID string) error {
 		return startAndReap(cmd)
 	default:
 		terminals := []string{"x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "alacritty", "kitty", "wezterm", "tilix", "xterm"}
+		hostEnv := config.HostCommandEnv()
 		for _, term := range terminals {
 			if _, err := exec.LookPath(term); err == nil {
 				bin, args := buildLinuxTerminalSpec(term, launcherCmd)
-				return startAndReap(exec.Command(bin, args...))
+				cmd := exec.Command(bin, args...)
+				if hostEnv != nil {
+					cmd.Env = hostEnv
+				}
+				return startAndReap(cmd)
 			}
 		}
 		return fmt.Errorf("no supported terminal emulator found (tried: %s)", strings.Join(terminals, ", "))
@@ -3749,16 +3767,98 @@ func extractTomlTableName(hdr string) string {
 	return s
 }
 
+// parseTomlTablePath splits a dotted TOML table header into unquoted key segments so
+// [mcp_servers."computer-use"] and [mcp_servers.computer-use] compare equal.
+func parseTomlTablePath(hdr string) []string {
+	raw := extractTomlTableName(hdr)
+	if raw == "" {
+		return nil
+	}
+	var segs []string
+	var cur strings.Builder
+	inDouble, inSingle, escaped := false, false, false
+	flush := func() {
+		t := strings.TrimSpace(cur.String())
+		cur.Reset()
+		if t == "" {
+			return
+		}
+		if len(t) >= 2 && t[0] == '"' && t[len(t)-1] == '"' {
+			var u string
+			if err := json.Unmarshal([]byte(t), &u); err == nil {
+				t = u
+			} else {
+				t = t[1 : len(t)-1]
+			}
+		} else if len(t) >= 2 && t[0] == '\'' && t[len(t)-1] == '\'' {
+			t = t[1 : len(t)-1]
+		}
+		segs = append(segs, t)
+	}
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		switch {
+		case inDouble:
+			cur.WriteByte(ch)
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inDouble = false
+			}
+		case inSingle:
+			cur.WriteByte(ch)
+			if ch == '\'' {
+				inSingle = false
+			}
+		case ch == '"':
+			inDouble = true
+			cur.WriteByte(ch)
+		case ch == '\'':
+			inSingle = true
+			cur.WriteByte(ch)
+		case ch == '.':
+			flush()
+		default:
+			cur.WriteByte(ch)
+		}
+	}
+	flush()
+	return segs
+}
+
+func tomlTableEqual(hdr, targetHeader string) bool {
+	if hdr == targetHeader {
+		return true
+	}
+	a, b := parseTomlTablePath(hdr), parseTomlTablePath(targetHeader)
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func isSameOrSubTomlTable(hdr, targetHeader string) bool {
 	if hdr == targetHeader {
 		return true
 	}
-	hName := extractTomlTableName(hdr)
-	tName := extractTomlTableName(targetHeader)
-	if tName == "" {
+	hSegs := parseTomlTablePath(hdr)
+	tSegs := parseTomlTablePath(targetHeader)
+	if len(tSegs) == 0 || len(hSegs) < len(tSegs) {
 		return false
 	}
-	return hName == tName || strings.HasPrefix(hName, tName+".")
+	for i := range tSegs {
+		if hSegs[i] != tSegs[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func replaceTomlSection(content string, sectionHeader string, newSectionContent string) string {
@@ -3792,7 +3892,7 @@ func replaceTomlSection(content string, sectionHeader string, newSectionContent 
 	endIdx := -1
 	for i, info := range infos {
 		if info.isTableHeader {
-			if extractTomlTableName(info.tableHeader) == extractTomlTableName(sectionHeader) {
+			if tomlTableEqual(info.tableHeader, sectionHeader) {
 				startIdx = i
 			} else if startIdx != -1 {
 				endIdx = i

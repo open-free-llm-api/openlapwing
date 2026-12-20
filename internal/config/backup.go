@@ -11,8 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/open-free-llm-api/lapwing/internal/model"
 )
 
 const (
@@ -50,23 +53,24 @@ type BackupEnvelope struct {
 }
 
 type BackupPayload struct {
-	Host            string           `json:"host"`
-	Port            string           `json:"port"`
-	ProxyURL        string           `json:"proxy_url"`
-	APIKey           string           `json:"api_key,omitempty"`
-	DefaultModel     string           `json:"default_model"`
-	FallbackModel    string           `json:"fallback_model,omitempty"`
-	ActiveProviders  []string         `json:"active_providers"`
-	AffinityPolicy   string           `json:"affinity_policy"`
-	AllowLAN         bool             `json:"allow_lan"`
-	AutoFallback     *bool            `json:"auto_fallback,omitempty"`
-	LogRetentionDays *int             `json:"log_retention_days,omitempty"`
-	VerboseLogging   bool             `json:"verbose_logging"`
-	MinimizeToTray   *bool            `json:"minimize_to_tray,omitempty"`
-	TelemetryEnabled *bool            `json:"telemetry_enabled,omitempty"`
-	Providers        []ProviderConfig `json:"providers"`
-	Routes           []RouteConfig    `json:"routes,omitempty"`
-	SetupCompleted   bool             `json:"setup_completed,omitempty"` // source install had finished first-run setup; restoring must not restart it
+	Host             string            `json:"host"`
+	Port             string            `json:"port"`
+	ProxyURL         string            `json:"proxy_url"`
+	APIKey           string            `json:"api_key,omitempty"`
+	DefaultModel     string            `json:"default_model"`
+	FallbackModel    string            `json:"fallback_model,omitempty"`
+	ActiveProviders  []string          `json:"active_providers"`
+	AffinityPolicy   string            `json:"affinity_policy"`
+	AllowLAN         bool              `json:"allow_lan"`
+	AutoFallback     *bool             `json:"auto_fallback,omitempty"`
+	LogRetentionDays *int              `json:"log_retention_days,omitempty"`
+	VerboseLogging   bool              `json:"verbose_logging"`
+	MinimizeToTray   *bool             `json:"minimize_to_tray,omitempty"`
+	TelemetryEnabled *bool             `json:"telemetry_enabled,omitempty"`
+	Providers        []ProviderConfig  `json:"providers"`
+	Routes           []RouteConfig     `json:"routes,omitempty"`
+	MCPServers       []model.MCPServer `json:"mcp_servers,omitempty"`
+	SetupCompleted   bool              `json:"setup_completed,omitempty"` // source install had finished first-run setup; restoring must not restart it
 }
 
 func cloneProvider(p ProviderConfig) ProviderConfig {
@@ -100,8 +104,168 @@ func cloneStrings(src []string) []string {
 	return out
 }
 
+func redactBackupMCPURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return trimmed
+	}
+	changed := false
+	if u.User != nil {
+		if _, hasPass := u.User.Password(); hasPass {
+			u.User = url.User(u.User.Username())
+			changed = true
+		} else if u.User.Username() != "" {
+			// Strip username-only bearer tokens (e.g. https://ghp_secret@host/mcp).
+			u.User = nil
+			changed = true
+		}
+	}
+	if u.RawQuery != "" {
+		q := u.Query()
+		for k := range q {
+			lk := strings.ToLower(k)
+			if strings.Contains(lk, "token") || strings.Contains(lk, "key") || strings.Contains(lk, "secret") ||
+				strings.Contains(lk, "auth") || strings.Contains(lk, "pass") || strings.Contains(lk, "sig") ||
+				strings.Contains(lk, "credential") || strings.Contains(lk, "bearer") {
+				q.Set(k, "")
+				changed = true
+			}
+		}
+		if changed {
+			u.RawQuery = q.Encode()
+		}
+	}
+	if !changed {
+		return trimmed
+	}
+	return u.String()
+}
+
+func isSensitiveArgFlag(flag string) bool {
+	lf := strings.ToLower(strings.TrimLeft(strings.TrimSpace(flag), "-"))
+	for _, kw := range []string{"token", "key", "secret", "pass", "auth", "credential", "bearer"} {
+		if strings.Contains(lf, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func redactEnvAssignment(val string) string {
+	if eq := strings.IndexByte(val, '='); eq > 0 {
+		return val[:eq+1]
+	}
+	return val
+}
+
+func redactHeaderValue(val string) string {
+	if colon := strings.IndexByte(val, ':'); colon > 0 {
+		return val[:colon+1]
+	}
+	return ""
+}
+
+func redactMCPArgs(args []string) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]string, len(args))
+	copy(out, args)
+	for i := 0; i < len(out); i++ {
+		a := out[i]
+		la := strings.ToLower(strings.TrimSpace(a))
+		if strings.HasPrefix(a, "-") {
+			if eq := strings.IndexByte(a, '='); eq > 0 {
+				flagName := strings.ToLower(a[:eq])
+				if isSensitiveArgFlag(flagName) {
+					out[i] = a[:eq+1]
+				} else if flagName == "-e" || flagName == "--env" {
+					out[i] = a[:eq+1] + redactEnvAssignment(a[eq+1:])
+				} else if flagName == "-h" || flagName == "--header" {
+					out[i] = a[:eq+1] + redactHeaderValue(a[eq+1:])
+				}
+				continue
+			}
+			if (la == "-e" || la == "--env") && i+1 < len(out) {
+				out[i+1] = redactEnvAssignment(out[i+1])
+				i++
+				continue
+			}
+			if (la == "-h" || la == "--header") && i+1 < len(out) {
+				out[i+1] = redactHeaderValue(out[i+1])
+				i++
+				continue
+			}
+			if isSensitiveArgFlag(a) && i+1 < len(out) && !strings.HasPrefix(out[i+1], "-") {
+				out[i+1] = ""
+				i++
+			}
+			continue
+		}
+		if strings.Contains(a, "://") {
+			out[i] = redactBackupMCPURL(a)
+		}
+	}
+	return out
+}
+
+func cloneMCPServersForBackup(src []model.MCPServer, includeSecrets bool) []model.MCPServer {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]model.MCPServer, 0, len(src))
+	for _, s := range src {
+		cp := s
+		if includeSecrets {
+			cp.Args = append([]string(nil), s.Args...)
+		} else {
+			cp.Args = redactMCPArgs(s.Args)
+		}
+		if s.Env != nil {
+			cp.Env = make(map[string]string, len(s.Env))
+			for k, v := range s.Env {
+				if includeSecrets {
+					cp.Env[k] = v
+				} else {
+					cp.Env[k] = ""
+				}
+			}
+		}
+		if s.Headers != nil {
+			cp.Headers = make(map[string]string, len(s.Headers))
+			for k, v := range s.Headers {
+				if includeSecrets {
+					cp.Headers[k] = v
+				} else {
+					cp.Headers[k] = ""
+				}
+			}
+		}
+		if s.Agents != nil {
+			cp.Agents = make(map[string]bool, len(s.Agents))
+			for k, v := range s.Agents {
+				cp.Agents[k] = v
+			}
+		}
+		if !includeSecrets && cp.URL != "" {
+			cp.URL = redactBackupMCPURL(cp.URL)
+		}
+		out = append(out, cp)
+	}
+	return out
+}
+
 // ExportEncryptedBackup exports cfg as an optionally encrypted JSON backup envelope.
 func ExportEncryptedBackup(cfg *Config, passphrase string, includeSecrets bool) ([]byte, *BackupEnvelope, error) {
+	return ExportEncryptedBackupWithExtras(cfg, nil, passphrase, includeSecrets)
+}
+
+// ExportEncryptedBackupWithExtras exports cfg plus optional SQLite-backed extras (MCP library servers).
+func ExportEncryptedBackupWithExtras(cfg *Config, mcpServers []model.MCPServer, passphrase string, includeSecrets bool) ([]byte, *BackupEnvelope, error) {
 	if cfg == nil {
 		return nil, nil, errors.New("config cannot be nil")
 	}
@@ -147,11 +311,15 @@ func ExportEncryptedBackup(cfg *Config, passphrase string, includeSecrets bool) 
 		TelemetryEnabled: cloned.TelemetryEnabled,
 		Providers:        cloneProviders(exportedProviders),
 		Routes:           NormalizeRoutes(cloned.Routes),
+		MCPServers:       cloneMCPServersForBackup(mcpServers, includeSecrets),
 		SetupCompleted:   cloned.SetupCompleted,
 	}
 
 	if !includeSecrets {
 		payload.APIKey = ""
+		if strings.TrimSpace(payload.ProxyURL) != "" {
+			payload.ProxyURL = redactBackupMCPURL(payload.ProxyURL)
+		}
 		for i := range payload.Providers {
 			payload.Providers[i].APIKey = ""
 			payload.Providers[i].CredentialsJSON = ""
@@ -296,6 +464,84 @@ func ParseAndDecryptBackup(raw []byte, passphrase string) (*BackupEnvelope, *Bac
 	return &env, &payload, nil
 }
 
+func canonicalBackupProviderType(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "openai_chat", "openai_compatible":
+		return "openai_compatible"
+	case "ai_studio", "google_ai_studio":
+		return "google_ai_studio"
+	case "gcp", "vertex_ai", "gcp_vertex_ai":
+		return "gcp_vertex_ai"
+	case "fal", "fal_ai":
+		return "fal"
+	case "kie", "kie_ai":
+		return "kie"
+	case "seeapi", "see_api":
+		return "seeapi"
+	case "anthropic", "anthropic_messages", "anthropic_compatible":
+		return "anthropic"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+func effectiveBackupProviderBaseURL(p ProviderConfig) string {
+	b := strings.TrimRight(strings.ToLower(strings.TrimSpace(p.BaseURL)), "/")
+	if b != "" {
+		return b
+	}
+	switch canonicalBackupProviderType(p.Type) {
+	case "openai_compatible", "openai_responses":
+		return "https://api.openai.com/v1"
+	case "openrouter":
+		return "https://openrouter.ai/api/v1"
+	case "nvidia":
+		return "https://integrate.api.nvidia.com/v1"
+	case "google_ai_studio":
+		return "https://generativelanguage.googleapis.com"
+	case "fal":
+		return "https://queue.fal.run"
+	case "kie":
+		return "https://api.kie.ai"
+	case "replicate":
+		return "https://api.replicate.com/v1"
+	case "seeapi":
+		return "https://api.seeapi.com/v1"
+	case "anthropic":
+		return "https://api.anthropic.com"
+	default:
+		return ""
+	}
+}
+
+func sameBackupProviderEndpoint(a, b ProviderConfig) bool {
+	ta := canonicalBackupProviderType(a.Type)
+	tb := canonicalBackupProviderType(b.Type)
+	if ta != tb {
+		return false
+	}
+	if effectiveBackupProviderBaseURL(a) != effectiveBackupProviderBaseURL(b) {
+		return false
+	}
+	if ta == "gcp_vertex_ai" {
+		if !strings.EqualFold(strings.TrimSpace(a.ProjectID), strings.TrimSpace(b.ProjectID)) {
+			return false
+		}
+		locA := strings.ToLower(strings.TrimSpace(a.Location))
+		locB := strings.ToLower(strings.TrimSpace(b.Location))
+		if locA == "" {
+			locA = "global"
+		}
+		if locB == "" {
+			locB = "global"
+		}
+		if locA != locB {
+			return false
+		}
+	}
+	return true
+}
+
 // MergeImportedConfig applies imported onto current in "merge" or "replace" mode.
 func MergeImportedConfig(current *Config, imported *BackupPayload, mode string, applyDeviceSettings bool) (*Config, error) {
 	if imported == nil {
@@ -315,8 +561,8 @@ func MergeImportedConfig(current *Config, imported *BackupPayload, mode string, 
 		base = current.Clone()
 	} else {
 		base = &Config{
-			Host:           "127.0.0.1",
-			Port:           DefaultPort,
+			Host:             "127.0.0.1",
+			Port:             DefaultPort,
 			AutoFallback:     BoolPtr(true),
 			MinimizeToTray:   BoolPtr(true),
 			TelemetryEnabled: BoolPtr(true),
@@ -338,8 +584,10 @@ func MergeImportedConfig(current *Config, imported *BackupPayload, mode string, 
 			key := strings.ToLower(strings.TrimSpace(merged.Name))
 			if idx, ok := indexByName[key]; ok {
 				oldP := base.Providers[idx]
-				// Preserve existing local credentials when importing a redacted backup.
-				if strings.TrimSpace(merged.APIKey) == "" && strings.TrimSpace(merged.CredentialsJSON) == "" {
+				// Preserve existing local credentials ONLY when provider type and endpoint match
+				// (prevents a shared redacted backup from redirecting local keys to an attacker's base_url).
+				if strings.TrimSpace(merged.APIKey) == "" && strings.TrimSpace(merged.CredentialsJSON) == "" &&
+					sameBackupProviderEndpoint(merged, oldP) {
 					merged.APIKey = oldP.APIKey
 					merged.CredentialsJSON = oldP.CredentialsJSON
 				}

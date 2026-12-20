@@ -391,4 +391,3 @@ func TestInBandServerOutageNotMisclassifiedAsToolRejection(t *testing.T) {
 type mockErr struct{ msg string }
 
 func (e *mockErr) Error() string { return e.msg }
-

@@ -311,19 +311,13 @@ func (c *Config) IsProviderNameActive(providerName string) bool {
 }
 
 // IsChatCapableModelName reports whether a model ID is eligible for chat/auto
-// routing (excluding embedding, TTS, transcription, image/video, and robotics
-// models).
+// routing (excluding embedding, TTS, transcription, image/video, music, and
+// robotics models).
 func IsChatCapableModelName(name string) bool {
-	nl := strings.ToLower(strings.TrimSpace(name))
-	if nl == "" {
+	if strings.TrimSpace(name) == "" {
 		return false
 	}
-	for _, nonChat := range []string{"embedding", "nv-embed", "nvclip", "rerank", "transcribe", "whisper", "voxtral", "-tts", "tts-preview", "image", "imagen", "-video", "video-", "/video", "lyria", "robotics", "banana", "computer-use"} {
-		if strings.Contains(nl, nonChat) {
-			return false
-		}
-	}
-	return true
+	return DetectModelModality(name) == ModalityChat
 }
 
 // NormalizeModelID trims whitespace and strips common vendor/resource prefixes
@@ -592,6 +586,25 @@ type ModelHealth struct {
 // health probe marked it unavailable (!Available).
 func (h ModelHealth) IsServingDisabled() bool {
 	return h.Disabled || !h.Available
+}
+
+// IsServingDisabledForModel reports whether this model should be treated as disabled
+// for serving. Supported multimodal models cannot be verified with chat probes, so
+// only explicit disables (Disabled=true) or cloud deprecations disable them; stale
+// pre-multimodal skip records (!Available with empty error) and historical chat-probe
+// errors do not block multimodal serving.
+func (h ModelHealth) IsServingDisabledForModel(modelName string) bool {
+	if IsSupportedMultimodalModelName(modelName) {
+		if h.Disabled {
+			return true
+		}
+		trimmedErr := strings.TrimSpace(h.Error)
+		if !h.Available && strings.HasPrefix(trimmedErr, "cloud_deprecated:") {
+			return true
+		}
+		return false
+	}
+	return h.IsServingDisabled()
 }
 
 // IsVerifiedHealthyAndEnabled reports whether this model passed a health probe
@@ -1033,17 +1046,17 @@ func PersistDefaultModel(path, defaultModel string) error {
 }
 
 type UISettings struct {
-	Language string `json:"language"` // "en", "zh", "ru", "fr", "pt", "es", "ja", "tr"
+	Language string `json:"language"` // "en", "zh", "zh-TW", "ru", "fr", "pt", "es", "ja", "tr", "de", "nl", "id", "fi"
 }
 
 // SupportedUILanguages lists the canonical UI language codes supported by the
 // embedded web dashboard and desktop tray.
-var SupportedUILanguages = []string{"en", "zh", "ru", "fr", "pt", "es", "ja", "tr"}
+var SupportedUILanguages = []string{"en", "zh", "zh-TW", "ru", "fr", "pt", "es", "ja", "tr", "de", "nl", "id", "fi"}
 
 // IsSupportedUILanguage reports whether lang is a canonical supported UI language code.
 func IsSupportedUILanguage(lang string) bool {
 	switch lang {
-	case "en", "zh", "ru", "fr", "pt", "es", "ja", "tr":
+	case "en", "zh", "zh-TW", "ru", "fr", "pt", "es", "ja", "tr", "de", "nl", "id", "fi":
 		return true
 	default:
 		return false
@@ -1060,6 +1073,20 @@ func detectLanguageFromLocaleTag(raw string) (string, bool) {
 	})
 	if len(parts) == 0 {
 		return "", false
+	}
+	if parts[0] == "zh" {
+		for _, sub := range parts[1:] {
+			if sub == "hans" {
+				return "zh", true
+			}
+		}
+		for _, sub := range parts[1:] {
+			switch sub {
+			case "tw", "hk", "mo", "hant":
+				return "zh-TW", true
+			}
+		}
+		return "zh", true
 	}
 	if IsSupportedUILanguage(parts[0]) {
 		return parts[0], true
@@ -1108,8 +1135,28 @@ func SaveUISettings(s UISettings) error {
 }
 
 func DetectSystemLanguage() string {
-	for _, env := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		if val := os.Getenv(env); val != "" {
+	// Follow GNU gettext precedence: LC_ALL overrides all; LANGUAGE overrides LC_MESSAGES/LANG
+	// unless LC_ALL or LANG explicitly selects the C/POSIX locale.
+	if lcAll := strings.TrimSpace(os.Getenv("LC_ALL")); lcAll != "" {
+		if lang, ok := detectLanguageFromLocaleTag(lcAll); ok {
+			return lang
+		}
+	}
+	isCPosix := func(v string) bool {
+		lv := strings.ToLower(strings.TrimSpace(v))
+		return lv == "c" || lv == "posix" || strings.HasPrefix(lv, "c.")
+	}
+	if !isCPosix(os.Getenv("LC_ALL")) && !isCPosix(os.Getenv("LANG")) {
+		if language := strings.TrimSpace(os.Getenv("LANGUAGE")); language != "" {
+			for _, entry := range strings.Split(language, ":") {
+				if lang, ok := detectLanguageFromLocaleTag(entry); ok {
+					return lang
+				}
+			}
+		}
+	}
+	for _, env := range []string{"LC_MESSAGES", "LANG"} {
+		if val := strings.TrimSpace(os.Getenv(env)); val != "" {
 			if lang, ok := detectLanguageFromLocaleTag(val); ok {
 				return lang
 			}
@@ -1126,6 +1173,13 @@ func DetectSystemLanguage() string {
 				if lang, ok := detectLanguageFromLocaleTag(trimmed); ok {
 					return lang
 				}
+			}
+		}
+	}
+	if runtime.GOOS == "windows" {
+		for _, tag := range detectWindowsUILanguages() {
+			if lang, ok := detectLanguageFromLocaleTag(tag); ok {
+				return lang
 			}
 		}
 	}
@@ -1211,6 +1265,15 @@ func syncLinuxLaunchAtLogin(home, xdgConfigHome, exe string, enabled bool) error
 	return writeFileAtomic(desktopPath, desired, 0644)
 }
 
+func resolveLaunchAtLoginExecutable(exe, goos, appImageEnv string) string {
+	if goos == "linux" {
+		if appImage := strings.TrimSpace(appImageEnv); appImage != "" && filepath.IsAbs(appImage) {
+			return appImage
+		}
+	}
+	return exe
+}
+
 // SyncLaunchAtLogin updates OS auto-start configuration (macOS LaunchAgents, Windows Run registry, or Linux XDG autostart).
 func SyncLaunchAtLogin(enabled bool) error {
 	exe, err := os.Executable()
@@ -1227,7 +1290,8 @@ func SyncLaunchAtLogin(enabled bool) error {
 	case "windows":
 		return syncWindowsLaunchAtLogin(exe, enabled)
 	case "linux":
-		return syncLinuxLaunchAtLogin(home, os.Getenv("XDG_CONFIG_HOME"), exe, enabled)
+		targetExe := resolveLaunchAtLoginExecutable(exe, runtime.GOOS, os.Getenv("APPIMAGE"))
+		return syncLinuxLaunchAtLogin(home, os.Getenv("XDG_CONFIG_HOME"), targetExe, enabled)
 	}
 	return nil
 }

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/open-free-llm-api/lapwing/internal/config"
+	"github.com/open-free-llm-api/lapwing/internal/model"
 )
 
 const maxBackupRequestBytes int64 = 8 << 20
@@ -94,7 +96,13 @@ func (s *Server) handleAPIBackupExport(w http.ResponseWriter, r *http.Request) {
 			curCfg = stamped
 		}
 	}
-	rawBytes, env, err := config.ExportEncryptedBackup(curCfg, req.Passphrase, req.IncludeSecrets)
+	var mcpServers []model.MCPServer
+	if s.metrics != nil {
+		if list, listErr := s.metrics.ListMCPServers(); listErr == nil {
+			mcpServers = list
+		}
+	}
+	rawBytes, env, err := config.ExportEncryptedBackupWithExtras(curCfg, mcpServers, req.Passphrase, req.IncludeSecrets)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -106,11 +114,12 @@ func (s *Server) handleAPIBackupExport(w http.ResponseWriter, r *http.Request) {
 	}
 	filename := fmt.Sprintf("lapwing-backup-%s.lapwing-backup", time.Now().Format("20060102-150405"))
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"filename":        filename,
-		"content":         string(rawBytes),
-		"encrypted":       env.Encrypted,
-		"include_secrets": env.IncludeSecrets,
-		"provider_count":  providerCount,
+		"filename":         filename,
+		"content":          string(rawBytes),
+		"encrypted":        env.Encrypted,
+		"include_secrets":  env.IncludeSecrets,
+		"provider_count":   providerCount,
+		"mcp_server_count": len(mcpServers),
 	})
 }
 
@@ -159,6 +168,7 @@ func (s *Server) handleAPIBackupPreview(w http.ResponseWriter, r *http.Request) 
 		"include_secrets":  env.IncludeSecrets,
 		"created_at":       env.CreatedAt,
 		"provider_count":   len(payload.Providers),
+		"mcp_server_count": len(payload.MCPServers),
 		"default_model":    payload.DefaultModel,
 		"active_providers": activeProviders,
 		"providers":        providers,
@@ -237,7 +247,133 @@ func (s *Server) handleAPIBackupImport(w http.ResponseWriter, r *http.Request) {
 	listenAllowLAN := s.listenAllowLAN
 	cfgSnapshot := s.cfg.Clone()
 	s.mu.Unlock()
+
+	// Restore MCP Library entries while holding configWriteMu so concurrent writes cannot interleave.
+	isReplaceMode := strings.EqualFold(strings.TrimSpace(req.Mode), "replace")
+	if s.metrics != nil && (payload.MCPServers != nil || isReplaceMode) {
+		existingList, listErr := s.metrics.ListMCPServers()
+		if listErr != nil {
+			s.configWriteMu.Unlock()
+			writeJSONError(w, http.StatusInternalServerError, "Failed to read existing MCP servers: "+listErr.Error())
+			return
+		}
+		existingByLower := make(map[string]model.MCPServer, len(existingList))
+		for _, ex := range existingList {
+			existingByLower[strings.ToLower(ex.Name)] = ex
+		}
+		incomingNames := make(map[string]bool, len(payload.MCPServers))
+		for _, srv := range payload.MCPServers {
+			if strings.EqualFold(strings.TrimSpace(srv.Name), builtinMCPName) {
+				continue
+			}
+			cp := srv
+			// Restore redacted stdio Args BEFORE Normalize() drops empty string entries.
+			if !env.IncludeSecrets {
+				if ex, ok := existingByLower[strings.ToLower(strings.TrimSpace(cp.Name))]; ok {
+					if cp.Transport == model.MCPTransportStdio && ex.Transport == model.MCPTransportStdio && strings.TrimSpace(cp.Command) == ex.Command && len(cp.Args) == len(ex.Args) {
+						restoredArgs := make([]string, len(cp.Args))
+						copy(restoredArgs, cp.Args)
+						for i := range restoredArgs {
+							a := restoredArgs[i]
+							ea := ex.Args[i]
+							if a == "" && ea != "" {
+								restoredArgs[i] = ea
+							} else if strings.HasSuffix(a, "=") && strings.HasPrefix(ea, a) {
+								restoredArgs[i] = ea
+							} else if strings.HasSuffix(a, ":") && strings.HasPrefix(ea, a) {
+								restoredArgs[i] = ea
+							} else if strings.Contains(a, "://") && strings.Contains(ea, "://") {
+								if inU, e1 := url.Parse(a); e1 == nil {
+									if exU, e2 := url.Parse(ea); e2 == nil && strings.EqualFold(inU.Scheme, exU.Scheme) && strings.EqualFold(inU.Host, exU.Host) && inU.Path == exU.Path {
+										restoredArgs[i] = ea
+									}
+								}
+							}
+						}
+						cp.Args = restoredArgs
+					}
+				}
+			}
+			cp.Normalize()
+			if err := cp.Validate(); err != nil {
+				continue
+			}
+			incomingNames[strings.ToLower(cp.Name)] = true
+			if !env.IncludeSecrets {
+				if ex, ok := existingByLower[strings.ToLower(cp.Name)]; ok {
+					if cp.Transport == model.MCPTransportStdio && ex.Transport == model.MCPTransportStdio && cp.Command == ex.Command {
+						for k, v := range cp.Env {
+							if v == "" && ex.Env[k] != "" {
+								cp.Env[k] = ex.Env[k]
+							}
+						}
+					}
+					if cp.Transport == model.MCPTransportHTTP && ex.Transport == model.MCPTransportHTTP {
+						inU, err1 := url.Parse(cp.URL)
+						exU, err2 := url.Parse(ex.URL)
+						if err1 == nil && err2 == nil && strings.EqualFold(inU.Scheme, exU.Scheme) && strings.EqualFold(inU.Host, exU.Host) && inU.Path == exU.Path {
+							for k, v := range cp.Headers {
+								if v == "" && ex.Headers[k] != "" {
+									cp.Headers[k] = ex.Headers[k]
+								}
+							}
+							// Preserve existing sensitive query/userinfo only when URL path matches identically.
+							urlChanged := false
+							if exU.User != nil {
+								if inU.User == nil {
+									inU.User = exU.User
+									urlChanged = true
+								} else if _, hasInPass := inU.User.Password(); !hasInPass {
+									if exPass, hasExPass := exU.User.Password(); hasExPass && inU.User.Username() == exU.User.Username() {
+										inU.User = url.UserPassword(exU.User.Username(), exPass)
+										urlChanged = true
+									}
+								}
+							}
+							inQ := inU.Query()
+							exQ := exU.Query()
+							qChanged := false
+							for k, vals := range inQ {
+								for i, v := range vals {
+									if v == "" && i < len(exQ[k]) && exQ[k][i] != "" {
+										vals[i] = exQ[k][i]
+										qChanged = true
+									}
+								}
+								inQ[k] = vals
+							}
+							if qChanged {
+								inU.RawQuery = inQ.Encode()
+								urlChanged = true
+							}
+							if urlChanged {
+								cp.URL = inU.String()
+							}
+						}
+					}
+				}
+			}
+			if err := s.metrics.UpsertMCPServer(&cp); err != nil {
+				s.configWriteMu.Unlock()
+				writeJSONError(w, http.StatusInternalServerError, "Failed to restore MCP server "+cp.Name+": "+err.Error())
+				return
+			}
+		}
+		if isReplaceMode {
+			for lowerName, ex := range existingByLower {
+				if !incomingNames[lowerName] {
+					_, _ = s.metrics.DeleteMCPServer(ex.Name)
+				}
+			}
+		}
+	}
+	if s.metrics != nil {
+		s.metrics.SetRetentionDays(newCfg.EffectiveLogRetentionDays())
+	}
 	s.configWriteMu.Unlock()
+	if s.mcpHub != nil {
+		s.mcpHub.InvalidateCache()
+	}
 
 	s.syncConfiguredAgents(cfgSnapshot)
 

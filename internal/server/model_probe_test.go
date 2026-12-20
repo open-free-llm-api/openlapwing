@@ -1302,6 +1302,22 @@ func TestLocalNoAuthAutoFetchAnd429PreservesHealthyProviderMetrics(t *testing.T)
 		t.Fatalf("expected no chat test candidates when only non-chat/disabled models exist, got %v", cands)
 	}
 
+	// 1c. pickProviderTestCandidates ranks fastest proven-healthy models first and demotes failed models last.
+	mixedHealth := &config.ProviderConfig{
+		Name:   "mixed-health",
+		Models: []string{"failed-first", "slow-ok", "untested", "fast-ok"},
+		ModelStatus: map[string]config.ModelHealth{
+			"failed-first": {Available: false, LatencyMs: 5000, Error: "EOF", UpdatedAt: 1700000001},
+			"slow-ok":      {Available: true, LatencyMs: 3380, UpdatedAt: 1700000001},
+			"fast-ok":      {Available: true, LatencyMs: 814, UpdatedAt: 1700000001},
+		},
+	}
+	gotMixed := pickProviderTestCandidates(mixedHealth, 4)
+	wantMixed := []string{"fast-ok", "slow-ok", "untested", "failed-first"}
+	if strings.Join(gotMixed, ",") != strings.Join(wantMixed, ",") {
+		t.Fatalf("pickProviderTestCandidates order = %v, want %v", gotMixed, wantMixed)
+	}
+
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "gateway.db")
 	metricsMgr, err := metrics.InitMetrics(dbPath)

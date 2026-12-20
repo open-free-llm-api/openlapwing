@@ -30,8 +30,11 @@ import (
 
 	"github.com/open-free-llm-api/lapwing/internal/adapter"
 	"github.com/open-free-llm-api/lapwing/internal/agent"
+	"github.com/open-free-llm-api/lapwing/internal/catalog"
 	"github.com/open-free-llm-api/lapwing/internal/cloud"
 	"github.com/open-free-llm-api/lapwing/internal/config"
+	"github.com/open-free-llm-api/lapwing/internal/mcphub"
+	"github.com/open-free-llm-api/lapwing/internal/media"
 	"github.com/open-free-llm-api/lapwing/internal/metrics"
 	"github.com/open-free-llm-api/lapwing/internal/model"
 	"github.com/open-free-llm-api/lapwing/internal/router"
@@ -63,29 +66,34 @@ func FullVersion() string {
 }
 
 type Server struct {
-	cfg              *config.Config
-	configPath       string
-	listenPort       string
-	listenAllowLAN   bool
-	router           *router.Router
-	metrics          *metrics.Manager
-	cloud            *cloud.Manager
-	telemetry        *telemetry.Client
-	appMode          string
-	upgradedFrom     string
-	uiLanguage       string
-	client           *http.Client
-	adapters         map[string]adapter.UpstreamAdapter
-	paused           bool
-	onLanguageChange     func(lang string)
-	onStopRequest        func()
-	onCloudLoginComplete func()
-	clipboardWriter      func(text string) error
-	quitRestoreOnce      sync.Once
-	configWriteMu    sync.Mutex
-	cloudSyncMu      sync.Mutex
-	deepLinkMu        sync.Mutex
-	pendingDeepLink   *cloud.DeepLinkImportRequest
+	cfg                    *config.Config
+	configPath             string
+	listenPort             string
+	listenAllowLAN         bool
+	router                 *router.Router
+	metrics                *metrics.Manager
+	mediaStore             *media.Store
+	scoreStore             *catalog.ScoreStore
+	scoreRemoteURL         string
+	scoreRemoteURLSet      bool
+	mcpHub                 *mcphub.Hub
+	cloud                  *cloud.Manager
+	telemetry              *telemetry.Client
+	appMode                string
+	upgradedFrom           string
+	uiLanguage             string
+	client                 *http.Client
+	adapters               map[string]adapter.UpstreamAdapter
+	paused                 bool
+	onLanguageChange       func(lang string)
+	onStopRequest          func()
+	onCloudLoginComplete   func()
+	clipboardWriter        func(text string) error
+	quitRestoreOnce        sync.Once
+	configWriteMu          sync.Mutex
+	cloudSyncMu            sync.Mutex
+	deepLinkMu             sync.Mutex
+	pendingDeepLink        *cloud.DeepLinkImportRequest
 	updateMu               sync.Mutex
 	updateCache            *UpdateCheckResult
 	updateAssets           []ReleaseAsset
@@ -96,9 +104,9 @@ type Server struct {
 	selfUpdater            *updater.Manager
 	updaterSupportOverride *updater.SupportInfo
 	onUpdateRestart        func()
-	proxyLimiter      *proxyRateLimiter
-	frozenBackoff     *frozenWallBackoff
-	mu                sync.RWMutex
+	proxyLimiter           *proxyRateLimiter
+	frozenBackoff          *frozenWallBackoff
+	mu                     sync.RWMutex
 }
 
 func (s *Server) SetConfigPath(path string) {
@@ -148,12 +156,23 @@ func (s *Server) AttachMetrics(m *metrics.Manager) {
 	s.metrics = m
 	c := s.cloud
 	tc := s.telemetry
+	cfg := s.cfg
 	s.mu.Unlock()
 	if c != nil && m != nil {
 		c.AttachDB(m.DB())
 	}
 	if tc != nil && m != nil {
 		tc.AttachDB(m.DB())
+	}
+	if m != nil && cfg != nil {
+		m.SetRetentionDays(cfg.EffectiveLogRetentionDays())
+		if days := cfg.EffectiveLogRetentionDays(); days > 0 {
+			go func(d int) {
+				if st := s.ensureMediaStore(); st != nil {
+					_ = st.PruneOlderThan(time.Duration(d) * 24 * time.Hour)
+				}
+			}(days)
+		}
 	}
 }
 
@@ -208,6 +227,15 @@ func NewServer(cfg *config.Config, r *router.Router, m *metrics.Manager, client 
 		frozenBackoff:  newFrozenWallBackoff(defaultFrozenWallDelay),
 	}
 	srv.telemetry = srv.newTelemetryClient()
+	if m != nil && cfg != nil {
+		if days := cfg.EffectiveLogRetentionDays(); days > 0 {
+			go func(d int) {
+				if st := srv.ensureMediaStore(); st != nil {
+					_ = st.PruneOlderThan(time.Duration(d) * 24 * time.Hour)
+				}
+			}(days)
+		}
+	}
 	return srv
 }
 
@@ -339,7 +367,9 @@ func isProxyInferenceOrModelEndpoint(p string) bool {
 		p == "/messages" ||
 		p == "/messages/count_tokens" ||
 		p == "/models" ||
-		strings.HasPrefix(p, "/models/")
+		strings.HasPrefix(p, "/models/") ||
+		p == "/mcp" ||
+		strings.HasPrefix(p, "/mcp/")
 }
 
 func (s *Server) Routes() http.Handler {
@@ -363,6 +393,53 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/models/", s.handleModels)
 	mux.HandleFunc("/api/models", s.handleModels)
 	mux.HandleFunc("/api/models/", s.handleModels)
+
+	// Multimodal generation & async task relay endpoints
+	mux.HandleFunc("/v1/images/generations", s.handleImageGenerations)
+	mux.HandleFunc("/api/playground/images", s.handleImageGenerations)
+	mux.HandleFunc("/v1/audio/speech", s.handleAudioSpeech)
+	mux.HandleFunc("/api/playground/audio/speech", s.handleAudioSpeech)
+	mux.HandleFunc("/v1/audio/transcriptions", s.handleAudioTranscriptions)
+	mux.HandleFunc("/api/playground/audio/transcriptions", s.handleAudioTranscriptions)
+	mux.HandleFunc("/v1/audio/music", s.handleAudioMusic)
+	mux.HandleFunc("/api/playground/audio/music", s.handleAudioMusic)
+	mux.HandleFunc("/v1/videos", s.handleVideos)
+	mux.HandleFunc("/v1/videos/", s.handleVideos)
+	mux.HandleFunc("/v1/video/generations", s.handleVideos)
+	mux.HandleFunc("/v1/video/generations/", s.handleVideos)
+	mux.HandleFunc("/api/playground/videos", s.handleVideos)
+	mux.HandleFunc("/api/playground/videos/", s.handleVideos)
+	mux.HandleFunc("/v1/tasks/", s.handleMediaTasks)
+	mux.HandleFunc("/api/playground/tasks/", s.handleMediaTasks)
+	mux.HandleFunc("/v1/media/", s.handleServeLocalMedia)
+	mux.HandleFunc("/api/media/", s.handleServeLocalMedia)
+	mux.HandleFunc("/api/media-tasks", s.handleAPIMediaTasksList)
+
+	// Built-in Streamable HTTP MCP server & agent MCP config endpoints
+	mux.HandleFunc("/mcp", s.handleMCP)
+	mux.HandleFunc("/mcp/lapwing", s.handleMCP)
+	mux.HandleFunc("/api/mcp/rpc", s.handleMCP)
+	mux.HandleFunc("/api/agents/mcp/status", s.handleAPIMCPAgentStatus)
+	mux.HandleFunc("/api/agents/mcp/apply", s.handleAPIMCPAgentApply)
+	mux.HandleFunc("/api/agents/mcp/remove", s.handleAPIMCPAgentRemove)
+	mux.HandleFunc("/mcp/hub", s.handleMCPHub)
+	mux.HandleFunc("/api/mcp/library", s.handleAPIMCPLibrary)
+	mux.HandleFunc("/api/mcp/library/delete", s.handleAPIMCPLibraryDelete)
+	mux.HandleFunc("/api/mcp/library/toggle", s.handleAPIMCPLibraryToggle)
+	mux.HandleFunc("/api/mcp/library/sync", s.handleAPIMCPLibrarySync)
+	mux.HandleFunc("/api/mcp/library/resolve", s.handleAPIMCPLibraryResolve)
+	mux.HandleFunc("/api/mcp/library/import", s.handleAPIMCPLibraryImport)
+	mux.HandleFunc("/api/mcp/library/add-hub", s.handleAPIMCPLibraryAddHub)
+	mux.HandleFunc("/api/mcp/templates", s.handleAPIMCPTemplates)
+	mux.HandleFunc("/api/mcp/registry/search", s.handleAPIMCPRegistrySearch)
+	mux.HandleFunc("/api/skills", s.handleAPISkills)
+	mux.HandleFunc("/api/skills/toggle", s.handleAPISkillsToggle)
+	mux.HandleFunc("/api/skills/relink", s.handleAPISkillsRelink)
+	mux.HandleFunc("/api/skills/search", s.handleAPISkillsSearch)
+	mux.HandleFunc("/api/skills/preview", s.handleAPISkillsPreview)
+	mux.HandleFunc("/api/skills/install", s.handleAPISkillsInstall)
+	mux.HandleFunc("/api/skills/update", s.handleAPISkillsUpdate)
+	mux.HandleFunc("/api/skills/uninstall", s.handleAPISkillsUninstall)
 
 	mux.HandleFunc("/dashboard", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusFound)
@@ -400,6 +477,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/providers/fetch-models", s.handleAPIFetchModels)
 	mux.HandleFunc("/api/providers/models/status", s.handleAPIProviderModelsStatus)
 	mux.HandleFunc("/api/models/test", s.handleAPIModelTest)
+	mux.HandleFunc("/api/models/scores", s.handleAPIModelScores)
 	mux.HandleFunc("/api/ui/settings", s.handleAPIUISettings)
 	mux.HandleFunc("/api/telemetry/preview", s.handleAPITelemetryPreview)
 	mux.HandleFunc("/api/telemetry/reset-id", s.handleAPITelemetryResetID)
@@ -504,6 +582,7 @@ func (s *Server) Routes() http.Handler {
 		rewriteRequestPath(r)
 
 		isProxyEndpoint := isProxyInferenceOrModelEndpoint(r.URL.Path)
+		isMCPEndpoint := r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/")
 		isAdminOrDashboard := !isProxyEndpoint
 
 		s.mu.RLock()
@@ -525,8 +604,9 @@ func (s *Server) Routes() http.Handler {
 		if origin := r.Header.Get("Origin"); origin != "" {
 			originAllowLAN := isProxyEndpoint && listenAllowLAN
 			originAllowed := false
-			if isAdminOrDashboard {
-				originAllowed = isAllowedAdminOrigin(origin, r.Host, false)
+			if isAdminOrDashboard || isMCPEndpoint {
+				// MCP endpoints execute privileged local tools/upstream calls: block arbitrary cross-port localhost origins.
+				originAllowed = isAllowedAdminOrigin(origin, r.Host, isMCPEndpoint && listenAllowLAN)
 			} else {
 				originAllowed = isAllowedProxyOrigin(origin, r.Host, originAllowLAN)
 			}
@@ -547,16 +627,16 @@ func (s *Server) Routes() http.Handler {
 			}
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, x-goog-api-key, anthropic-version, anthropic-beta, x-opencode-session, X-Target-Provider, X-Provider, X-Gateway-Provider, X-Codex-Version, X-No-Fallback, X-Test")
-		w.Header().Set("Access-Control-Expose-Headers", "X-Provider, X-Gateway-Upstream, X-Gateway-Model, X-Request-ID, Retry-After")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, x-goog-api-key, anthropic-version, anthropic-beta, x-opencode-session, X-Target-Provider, X-Provider, X-Gateway-Provider, X-Codex-Version, X-No-Fallback, X-Test, Mcp-Session-Id, MCP-Protocol-Version, Accept")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Provider, X-Gateway-Upstream, X-Gateway-Model, X-Request-ID, Retry-After, Mcp-Session-Id")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
 
-		// Block DNS rebinding on admin and dashboard routes.
-		if isAdminOrDashboard {
-			if !isAllowedHostHeader(r.Host, false) {
+		// Block DNS rebinding on admin/dashboard routes and local MCP endpoints (per MCP Streamable HTTP spec).
+		if isAdminOrDashboard || isMCPEndpoint {
+			if !isAllowedHostHeader(r.Host, isMCPEndpoint && listenAllowLAN) {
 				writeJSONError(w, http.StatusForbidden, "forbidden host header (DNS rebinding protection)")
 				return
 			}
@@ -589,7 +669,8 @@ func isLoopback(remoteAddr string) bool {
 	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		host = h
 	}
-	if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+	host = strings.TrimRight(strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]"), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "127.0.0.1" || host == "::1" {
 		return true
 	}
 	ip := net.ParseIP(host)
@@ -1195,7 +1276,15 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, m := range prov.Models {
 			health, hasHealth := prov.ModelStatus[m]
-			effAvail := provActive && isProviderModelVerifiedAvailable(prov, m)
+			var effAvail bool
+			if config.IsSupportedMultimodalModelName(m) {
+				// Multimodal models (image/TTS/STT/music/video) are skipped by chat health
+				// probes; treat them as available whenever the provider is active and the
+				// model is not explicitly disabled.
+				effAvail = provActive && !(hasHealth && health.IsServingDisabledForModel(m))
+			} else {
+				effAvail = provActive && isProviderModelVerifiedAvailable(prov, m)
+			}
 			if !showAll && !effAvail {
 				continue
 			}
@@ -1246,6 +1335,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		if len(displayProvs) == 1 && displayProvs[0] == agg.firstProvName {
 			desc = fmt.Sprintf("[%s] Provider: %s", agg.firstProvType, agg.firstProvName)
 		}
+		modality := string(config.DetectModelModality(agg.id))
 		entry := map[string]interface{}{
 			"id":                    agg.id,
 			"object":                "model",
@@ -1261,6 +1351,8 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			"root":                  agg.id,
 			"description":           desc,
 			"available":             isAvail,
+			"modality":              modality,
+			"modalities":            []string{modality},
 		}
 		lat := agg.anyLatency
 		if isAvail {
@@ -1449,9 +1541,11 @@ func collectAvailableModelNames(cfg *config.Config) []string {
 	}
 	seen := make(map[string]bool)
 	var models []string
-	// Include enabled custom virtual routes first so connected agents can address them directly.
+	// Include enabled chat-capable custom virtual routes first so connected coding
+	// agents can address them directly without polluting chat catalogs with
+	// purely multimodal (image/audio/video) routes.
 	for _, ri := range evaluateRoutesStatus(cfg) {
-		if ri.Builtin || !ri.Enabled || !ri.Available {
+		if ri.Builtin || !ri.Enabled || !ri.Available || !routeSupportsChatModality(ri) {
 			continue
 		}
 		id := strings.TrimSpace(ri.ID)
@@ -1480,7 +1574,7 @@ func collectAvailableModelNames(cfg *config.Config) []string {
 }
 
 func collectProviderAvailableModels(src *config.ProviderConfig) []string {
-	if src == nil {
+	if src == nil || adapter.IsMediaOnlyProviderType(src.Type) {
 		return nil
 	}
 	var availModels []string
@@ -2035,7 +2129,8 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		for _, m := range p.Models {
-			if config.IsChatCapableModelName(m) && isProviderModelVerifiedAvailable(p, m) {
+			if (config.IsChatCapableModelName(m) && isProviderModelVerifiedAvailable(p, m)) ||
+				(config.IsSupportedMultimodalModelName(m) && !isProviderModelDisabled(p, m)) {
 				availModelsCount++
 				uniqueModels[m] = true
 			}
@@ -2099,6 +2194,7 @@ func (s *Server) handleAPILogs(w http.ResponseWriter, r *http.Request) {
 	modelFilter := q.Get("model")
 	statusFilter := q.Get("status")
 	statusCodeFilter := q.Get("status_code")
+	modalityFilter := q.Get("modality")
 	timeRange := q.Get("range")
 	if timeRange == "" {
 		timeRange = q.Get("time_range")
@@ -2108,7 +2204,7 @@ func (s *Server) handleAPILogs(w http.ResponseWriter, r *http.Request) {
 		keyword = q.Get("q")
 	}
 
-	result := s.metrics.QueryLogsWithStatusCode(page, pageSize, clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, timeRange, keyword)
+	result := s.metrics.QueryLogsWithFilters(page, pageSize, clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, modalityFilter, timeRange, keyword)
 	_ = json.NewEncoder(w).Encode(result)
 }
 
@@ -2128,6 +2224,7 @@ func (s *Server) handleAPILogsAnalytics(w http.ResponseWriter, r *http.Request) 
 	modelFilter := q.Get("model")
 	statusFilter := q.Get("status")
 	statusCodeFilter := q.Get("status_code")
+	modalityFilter := q.Get("modality")
 	timeRange := q.Get("range")
 	if timeRange == "" {
 		timeRange = q.Get("time_range")
@@ -2137,7 +2234,7 @@ func (s *Server) handleAPILogsAnalytics(w http.ResponseWriter, r *http.Request) 
 		keyword = q.Get("q")
 	}
 
-	result := s.metrics.QueryLogsAnalytics(clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, timeRange, keyword)
+	result := s.metrics.QueryLogsAnalytics(clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, timeRange, keyword, modalityFilter)
 	_ = json.NewEncoder(w).Encode(result)
 }
 
@@ -2237,6 +2334,14 @@ func normalizeProviderBaseURL(provType, baseURL string) string {
 			u = "https://aiplatform.googleapis.com"
 		case "anthropic", "anthropic_messages", "anthropic_compatible":
 			u = "https://api.anthropic.com"
+		case "fal", "fal_ai":
+			u = "https://queue.fal.run"
+		case "kie", "kie_ai":
+			u = "https://api.kie.ai"
+		case "replicate":
+			u = "https://api.replicate.com/v1"
+		case "seeapi", "see_api":
+			u = "https://api.seeapi.com/v1"
 		default:
 			u = "https://api.openai.com/v1"
 		}
@@ -2531,7 +2636,12 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 			days := cfgSnapshot.EffectiveLogRetentionDays()
 			s.metrics.SetRetentionDays(days)
 			if days > 0 {
-				go func(d int) { _, _ = s.metrics.PruneOldLogs(d) }(days)
+				go func(d int) {
+					_, _ = s.metrics.PruneOldLogs(d)
+					if st := s.ensureMediaStore(); st != nil {
+						_ = st.PruneOlderThan(time.Duration(d) * 24 * time.Hour)
+					}
+				}(days)
 			}
 		}
 
@@ -2863,8 +2973,9 @@ func pickProviderTestCandidates(prov *config.ProviderConfig, limit int) []string
 		return []string{"gemini-3.8-flash"}
 	}
 
-	var verifiedChat []string
+	var healthyChat []string
 	var untestedChat []string
+	var failedChat []string
 
 	for _, m := range prov.Models {
 		var st config.ModelHealth
@@ -2872,23 +2983,43 @@ func pickProviderTestCandidates(prov *config.ProviderConfig, limit int) []string
 		if prov.ModelStatus != nil {
 			st, hasStatus = prov.ModelStatus[m]
 		}
-		if hasStatus && st.IsServingDisabled() {
+		if hasStatus && (st.Disabled || (!st.Available && (strings.TrimSpace(st.Error) == "" || strings.HasPrefix(strings.TrimSpace(st.Error), "cloud_deprecated:")))) {
 			continue
 		}
 		isChat, _, _ := classifyModel(m)
 		if !isChat {
 			continue
 		}
-		if hasStatus && (st.UpdatedAt > 0 || st.LatencyMs > 0) {
-			verifiedChat = append(verifiedChat, m)
+		if hasStatus && st.Available && (st.UpdatedAt > 0 || st.LatencyMs > 0) {
+			healthyChat = append(healthyChat, m)
+		} else if hasStatus && !st.Available && (st.UpdatedAt > 0 || st.Error != "") {
+			failedChat = append(failedChat, m)
 		} else {
 			untestedChat = append(untestedChat, m)
 		}
 	}
 
-	ordered := make([]string, 0, len(verifiedChat)+len(untestedChat))
-	ordered = append(ordered, verifiedChat...)
+	// Prefer the fastest proven-healthy chat models first so provider connection tests
+	// succeed quickly instead of re-probing slow or previously-failed models.
+	sort.SliceStable(healthyChat, func(i, j int) bool {
+		li := prov.ModelStatus[healthyChat[i]].LatencyMs
+		lj := prov.ModelStatus[healthyChat[j]].LatencyMs
+		if li <= 0 && lj <= 0 {
+			return false
+		}
+		if li <= 0 {
+			return false
+		}
+		if lj <= 0 {
+			return true
+		}
+		return li < lj
+	})
+
+	ordered := make([]string, 0, len(healthyChat)+len(untestedChat)+len(failedChat))
+	ordered = append(ordered, healthyChat...)
 	ordered = append(ordered, untestedChat...)
+	ordered = append(ordered, failedChat...)
 	if len(ordered) > limit {
 		return ordered[:limit]
 	}
@@ -2920,6 +3051,17 @@ func isModelNotFoundProbeError(err error) bool {
 		strings.Contains(msg, "http 410") ||
 		strings.Contains(msg, "not_found") ||
 		strings.Contains(msg, "model_not_found")
+}
+
+func isTransientEOFProbeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return !strings.Contains(lower, "http ") && (strings.HasSuffix(lower, ": eof") || strings.Contains(lower, "unexpected eof") || strings.Contains(lower, "connection reset by peer"))
 }
 
 func isTimeoutProbeError(err error) bool {
@@ -2962,12 +3104,25 @@ func providerHasNoAvailableModels(p config.ProviderConfig) bool {
 	enabledChat := 0
 	testedEnabledChat := 0
 	testedEnabledAll := 0
+	enabledMultimodal := 0
 	for _, m := range p.Models {
 		st, hasStatus := p.ModelStatus[m]
 		if hasStatus && st.IsVerifiedHealthyAndEnabled() {
 			return false
 		}
 		if hasStatus && st.Disabled {
+			continue
+		}
+		// Supported multimodal models (image, TTS, STT, music, video) are served
+		// directly without chat probes. When a provider has no enabled chat models
+		// (e.g. fal/kie/replicate or a media-only selection), active multimodal
+		// models keep the provider alive.
+		if config.IsSupportedMultimodalModelName(m) {
+			if hasStatus && st.IsServingDisabledForModel(m) {
+				continue
+			}
+			enabledTotal++
+			enabledMultimodal++
 			continue
 		}
 		enabledTotal++
@@ -2988,6 +3143,9 @@ func providerHasNoAvailableModels(p config.ProviderConfig) bool {
 	}
 	if enabledChat > 0 {
 		return testedEnabledChat == enabledChat
+	}
+	if enabledMultimodal > 0 {
+		return false
 	}
 	return testedEnabledAll == enabledTotal
 }
@@ -3195,16 +3353,33 @@ func (s *Server) replaceProviderModels(providerName string, fetched []string, fe
 				oldSet[trimmed] = true
 			}
 		}
-		for _, m := range nextModels {
+		// Preserve existing enabled supported multimodal models that the upstream
+		// chat models endpoint may not return (e.g. Imagen/Veo/Lyria/custom media IDs).
+		mergedModels := append([]string(nil), nextModels...)
+		mergedSet := make(map[string]bool, len(nextSet)+len(nextCfg.Providers[i].Models))
+		for k, v := range nextSet {
+			mergedSet[k] = v
+		}
+		for _, oldM := range nextCfg.Providers[i].Models {
+			trimmed := strings.TrimSpace(oldM)
+			if trimmed == "" || mergedSet[trimmed] {
+				continue
+			}
+			if config.IsSupportedMultimodalModelName(trimmed) && !isProviderModelDisabled(nextCfg.Providers[i], trimmed) {
+				mergedSet[trimmed] = true
+				mergedModels = append(mergedModels, trimmed)
+			}
+		}
+		for _, m := range mergedModels {
 			if !oldSet[m] {
 				addedCount++
 			}
 		}
-		nextCfg.Providers[i].Models = nextModels
+		nextCfg.Providers[i].Models = mergedModels
 		if nextCfg.Providers[i].ModelStatus != nil {
 			kept := make(map[string]config.ModelHealth, len(nextCfg.Providers[i].ModelStatus))
 			for m, st := range nextCfg.Providers[i].ModelStatus {
-				if nextSet[m] {
+				if mergedSet[m] {
 					kept[m] = st
 				}
 			}
@@ -3294,6 +3469,80 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "Provider not found")
 		return
 	}
+	// Dedicated multimodal providers (fal/kie/replicate/seeapi) or providers whose
+	// only enabled models are supported multimodal models cannot be verified with a
+	// chat completion ping — return a non-error skipped status without marking them
+	// degraded in metrics.
+	hasEnabledChat := false
+	hasEnabledMultimodal := false
+	for _, m := range targetProv.Models {
+		if config.IsSupportedMultimodalModelName(m) {
+			if !isProviderModelDisabled(*targetProv, m) {
+				hasEnabledMultimodal = true
+			}
+		} else if isChat, _, _ := classifyModel(m); isChat {
+			// Match pickProviderTestCandidates: a previously failed chat probe
+			// (Available: false, Error != "") is still enabled for re-testing, whereas
+			// explicitly Disabled / cloud_deprecated / legacy empty-error entries are not.
+			if st, ok := config.LookupModelStatus(targetProv.ModelStatus, m); ok {
+				if st.Disabled {
+					continue
+				}
+				if !st.Available && (strings.HasPrefix(strings.TrimSpace(st.Error), "cloud_deprecated:") || strings.TrimSpace(st.Error) == "") {
+					continue
+				}
+			}
+			hasEnabledChat = true
+		}
+	}
+	if adapter.IsMediaOnlyProviderType(targetProv.Type) || (!hasEnabledChat && hasEnabledMultimodal) {
+		if !targetProv.HasRequiredCredentials() {
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"provider":          provName,
+				"model":             "",
+				"status":            "error",
+				"latency_ms":        0,
+				"error":             "Missing required API key or credentials",
+				"updated_at":        time.Now().Unix(),
+				"provider_disabled": false,
+			})
+			return
+		}
+		latencyMs, authErr := s.probeReadOnlyProviderAuth(r.Context(), *targetProv)
+		if authErr != "" {
+			if s.metrics != nil {
+				s.metrics.RecordProbeStatus(provName, time.Duration(latencyMs)*time.Millisecond, errors.New(authErr))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"provider":             provName,
+				"model":                "",
+				"status":               "error",
+				"latency_ms":           latencyMs,
+				"error":                authErr,
+				"updated_at":           time.Now().Unix(),
+				"provider_disabled":    false,
+				"supported_multimodal": true,
+			})
+			return
+		}
+		if s.metrics != nil {
+			s.metrics.RecordProbeStatus(provName, time.Duration(latencyMs)*time.Millisecond, nil)
+		}
+		if s.router != nil {
+			s.router.UnfreezeProvider(provName)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"provider":             provName,
+			"model":                "",
+			"status":               "healthy",
+			"latency_ms":           latencyMs,
+			"error":                "",
+			"updated_at":           time.Now().Unix(),
+			"provider_disabled":    false,
+			"supported_multimodal": true,
+		})
+		return
+	}
 	adp, exists := s.adapters[targetProv.Type]
 	if !exists {
 		adp = &adapter.OpenAICompatibleAdapter{}
@@ -3337,7 +3586,7 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 		status = "error"
 		errMsg = formatProbeError(redacted, providerTestProbeTimeout)
 		updatedAt, _ = s.recordProviderModelProbe(provName, testModel, false, dur.Milliseconds(), errMsg, false)
-		return false, isModelNotFoundProbeError(redacted), isTimeoutProbeError(redacted)
+		return false, isModelNotFoundProbeError(redacted), isTimeoutProbeError(redacted) || isTransientEOFProbeError(redacted)
 	}
 
 	canAutoFetch := !isVertexStaticModelProvider(targetProv.Type) &&
@@ -3460,35 +3709,7 @@ func (s *Server) handleAPIProviderTest(w http.ResponseWriter, r *http.Request) {
 
 // classifyModel identifies non-chat models so text health probes skip audio, image, and embedding endpoints.
 func classifyModel(name string) (isChat bool, category string, note string) {
-	nl := strings.ToLower(name)
-	if strings.Contains(nl, "transcribe") || strings.Contains(nl, "whisper") || strings.Contains(nl, "voxtral") {
-		return false, "audio_transcribe", "Audio transcription model (requires audio input)"
-	}
-	if strings.Contains(nl, "-tts") || strings.Contains(nl, "tts-preview") {
-		return false, "tts", "Text-to-speech model (outputs audio)"
-	}
-	if strings.Contains(nl, "lyria") {
-		return false, "music", "Audio/music generation model"
-	}
-	if strings.Contains(nl, "robotics") {
-		return false, "robotics", "Robotics action control model"
-	}
-	if strings.Contains(nl, "computer-use") {
-		return false, "computer_use", "Computer-use control model"
-	}
-	if strings.Contains(nl, "-video") || strings.Contains(nl, "video-") || strings.Contains(nl, "/video") {
-		return false, "video_gen", "Video generation model"
-	}
-	if strings.Contains(nl, "image") || strings.Contains(nl, "banana") || strings.Contains(nl, "imagen") {
-		return false, "image_gen", "Image generation model"
-	}
-	if strings.Contains(nl, "embedding") || strings.Contains(nl, "nv-embed") || strings.Contains(nl, "nvclip") {
-		return false, "embedding", "Embedding/vision-encoder model"
-	}
-	if strings.Contains(nl, "rerank") {
-		return false, "rerank", "Reranking model"
-	}
-	return true, "chat", "General chat/multimodal reasoning model"
+	return config.ModelCategoryInfo(name)
 }
 
 func (s *Server) handleAPIProviderSecret(w http.ResponseWriter, r *http.Request) {
@@ -3557,14 +3778,14 @@ func (s *Server) handleAPIModelTest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		ProjectID       *string `json:"project_id"`
-		Location        *string `json:"location"`
-		Provider        string  `json:"provider"`
-		Type            string  `json:"type"`
-		AuthType        string  `json:"auth_type"`
-		BaseURL         string  `json:"base_url"`
-		APIKey          string  `json:"api_key"`
-		CredentialsJSON string  `json:"credentials_json"`
+		ProjectID        *string `json:"project_id"`
+		Location         *string `json:"location"`
+		Provider         string  `json:"provider"`
+		Type             string  `json:"type"`
+		AuthType         string  `json:"auth_type"`
+		BaseURL          string  `json:"base_url"`
+		APIKey           string  `json:"api_key"`
+		CredentialsJSON  string  `json:"credentials_json"`
 		Model            string  `json:"model"`
 		Persist          bool    `json:"persist"`
 		DeferAutoDisable bool    `json:"defer_auto_disable"`
@@ -3583,11 +3804,12 @@ func (s *Server) handleAPIModelTest(w http.ResponseWriter, r *http.Request) {
 	isChat, cat, note := classifyModel(testModel)
 	if !isChat {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"model":      testModel,
-			"status":     "skipped",
-			"latency_ms": 0,
-			"error":      note,
-			"category":   cat,
+			"model":                testModel,
+			"status":               "skipped",
+			"latency_ms":           0,
+			"error":                note,
+			"category":             cat,
+			"supported_multimodal": config.IsSupportedMultimodalModelName(testModel),
 		})
 		return
 	}
@@ -3650,6 +3872,18 @@ func (s *Server) handleAPIModelTest(w http.ResponseWriter, r *http.Request) {
 
 	if provCfg.Type == "" {
 		provCfg.Type = "openai_chat"
+	}
+	if adapter.IsMediaOnlyProviderType(provCfg.Type) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"model":                testModel,
+			"status":               "skipped",
+			"category":             string(config.DetectModelModality(testModel)),
+			"supported_multimodal": true,
+			"note":                 "Dedicated multimodal provider — test directly in Playground instead of chat probe",
+			"latency_ms":           0,
+			"updated_at":           time.Now().Unix(),
+		})
+		return
 	}
 
 	// Use the same router execution as playground, with an isolated provider
@@ -3881,7 +4115,7 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 				supportsGenerate = true
 			} else {
 				for _, method := range m.SupportedGenerationMethods {
-					if method == "generateContent" {
+					if method == "generateContent" || method == "predict" || method == "predictLongRunning" {
 						supportsGenerate = true
 						break
 					}
@@ -3962,11 +4196,23 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 		return models, http.StatusOK, ""
 	}
 
+	if provType == "fal" || provType == "fal_ai" {
+		return s.fetchFalUpstreamModels(parentCtx, baseURL, apiKey, 100, 2, false)
+	}
+	if provType == "kie" || provType == "kie_ai" {
+		return s.fetchKieUpstreamModels(parentCtx, baseURL, apiKey, false)
+	}
+	if provType == "replicate" {
+		return s.fetchReplicateUpstreamModels(parentCtx, baseURL, apiKey, 3, false)
+	}
+
 	if baseURL == "" {
 		if provType == "openrouter" {
 			baseURL = "https://openrouter.ai/api/v1"
 		} else if provType == "nvidia" {
 			baseURL = "https://integrate.api.nvidia.com/v1"
+		} else if provType == "seeapi" || provType == "see_api" {
+			baseURL = defaultSeeAPIEndpoint
 		} else {
 			baseURL = "https://api.openai.com/v1"
 		}
@@ -3987,6 +4233,9 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 	}
 
 	targetURL := baseURL + "/models"
+	if provType == "seeapi" || provType == "see_api" {
+		targetURL = resolveSeeAPIModelsURL(baseURL)
+	}
 
 	if apiKey == "" && !config.IsLocalNoAuthEndpoint(baseURL) {
 		return nil, http.StatusBadRequest, "API key is required to fetch models"

@@ -41,19 +41,76 @@ type RouteStatusItem struct {
 	TotalTargets      int                 `json:"total_targets"`
 	PoolProviders     int                 `json:"pool_providers,omitempty"`
 	PoolModels        int                 `json:"pool_models,omitempty"`
+	Modality          string              `json:"modality,omitempty"`
+	Modalities        []string            `json:"modalities,omitempty"`
 	Targets           []RouteTargetStatus `json:"targets"`
+}
+
+// MediaPoolStatus summarizes the live built-in "auto" pool for a single
+// multimodal output modality (image, audio_tts, audio_stt, music, video).
+type MediaPoolStatus struct {
+	Modality        string              `json:"modality"`
+	Endpoint        string              `json:"endpoint"`
+	AvailableModels int                 `json:"available_models"`
+	PoolProviders   int                 `json:"pool_providers"`
+	Targets         []RouteTargetStatus `json:"targets"`
+}
+
+func inferRouteModalities(isAuto bool, strategy string, targets []RouteTargetStatus) (string, []string) {
+	if isAuto && strategy == config.RouteStrategyAutoPool {
+		return string(config.ModalityChat), []string{string(config.ModalityChat)}
+	}
+	collect := func(onlyEnabled bool) []string {
+		seen := make(map[string]bool)
+		out := make([]string, 0, len(targets))
+		for _, t := range targets {
+			if onlyEnabled && !t.Enabled {
+				continue
+			}
+			m := strings.TrimSpace(t.Model)
+			if m == "" {
+				continue
+			}
+			mod := string(config.DetectModelModality(m))
+			if !seen[mod] {
+				seen[mod] = true
+				out = append(out, mod)
+			}
+		}
+		return out
+	}
+	mods := collect(true)
+	if len(mods) == 0 {
+		mods = collect(false)
+	}
+	if len(mods) == 0 {
+		return string(config.ModalityChat), []string{string(config.ModalityChat)}
+	}
+	return mods[0], mods
+}
+
+func routeSupportsChatModality(ri RouteStatusItem) bool {
+	if len(ri.Modalities) == 0 {
+		return ri.Modality == "" || ri.Modality == string(config.ModalityChat)
+	}
+	for _, m := range ri.Modalities {
+		if m == string(config.ModalityChat) {
+			return true
+		}
+	}
+	return false
 }
 
 func isProviderModelDisabled(p config.ProviderConfig, modelName string) bool {
 	if p.ModelStatus == nil {
 		return false
 	}
-	if st, ok := p.ModelStatus[modelName]; ok && st.IsServingDisabled() {
+	if st, ok := p.ModelStatus[modelName]; ok && st.IsServingDisabledForModel(modelName) {
 		return true
 	}
 	clean := adapter.NormalizeModel(modelName)
 	for k, st := range p.ModelStatus {
-		if st.IsServingDisabled() && (strings.EqualFold(k, modelName) || adapter.NormalizeModel(k) == clean) {
+		if st.IsServingDisabledForModel(modelName) && (strings.EqualFold(k, modelName) || adapter.NormalizeModel(k) == clean) {
 			return true
 		}
 	}
@@ -145,7 +202,7 @@ func evaluateRoutesStatusWithFrozen(cfg *config.Config, autoPool []router.AutoPo
 				p, exists := providerByLower[strings.ToLower(t.Provider)]
 				if !exists {
 					ts.Reason = "provider_missing"
-				} else if !activeSet[strings.ToLower(p.Name)] {
+				} else if !activeSet[strings.ToLower(p.Name)] || !p.HasRequiredCredentials() {
 					ts.Reason = "provider_inactive"
 				} else if isProviderModelDisabled(p, t.Model) {
 					ts.Reason = "model_disabled"
@@ -168,7 +225,7 @@ func evaluateRoutesStatusWithFrozen(cfg *config.Config, autoPool []router.AutoPo
 				var minFrozen router.FrozenProviderStatus
 				hasMinFrozen := false
 				for _, p := range cfg.Providers {
-					if !activeSet[strings.ToLower(p.Name)] {
+					if !activeSet[strings.ToLower(p.Name)] || !p.HasRequiredCredentials() {
 						continue
 					}
 					if ok, exact := providerOffersModel(p, t.Model); ok && !isProviderModelDisabled(p, exact) {
@@ -278,6 +335,7 @@ func evaluateRoutesStatusWithFrozen(cfg *config.Config, autoPool []router.AutoPo
 			}
 		}
 
+		primaryMod, mods := inferRouteModalities(isAuto, strategy, targetStatuses)
 		items = append(items, RouteStatusItem{
 			ID:                rc.ID,
 			Description:       rc.Description,
@@ -293,6 +351,8 @@ func evaluateRoutesStatusWithFrozen(cfg *config.Config, autoPool []router.AutoPo
 			TotalTargets:      len(targetStatuses),
 			PoolProviders:     poolProviders,
 			PoolModels:        poolModels,
+			Modality:          primaryMod,
+			Modalities:        mods,
 			Targets:           targetStatuses,
 		})
 	}
@@ -364,6 +424,12 @@ func buildRouteModelEntry(item RouteStatusItem, now int64, activeProviders []str
 		ownedBy = "gateway"
 	}
 
+	routeModality := item.Modality
+	routeModalities := item.Modalities
+	if routeModality == "" || len(routeModalities) == 0 {
+		routeModality, routeModalities = inferRouteModalities(item.Builtin, item.Strategy, item.Targets)
+	}
+
 	entry := map[string]interface{}{
 		"id":              item.ID,
 		"object":          "model",
@@ -380,6 +446,8 @@ func buildRouteModelEntry(item RouteStatusItem, now int64, activeProviders []str
 		"is_route":        true,
 		"route_strategy":  item.Strategy,
 		"overrides_model": item.OverridesModel,
+		"modality":        routeModality,
+		"modalities":      routeModalities,
 	}
 	if item.Builtin {
 		entry["is_auto"] = true
@@ -418,6 +486,64 @@ func (s *Server) currentRoutesStatus(cfg *config.Config) []RouteStatusItem {
 	return evaluateRoutesStatusWithFrozen(cfg, pool, frozen)
 }
 
+func (s *Server) currentMediaPools(cfg *config.Config) map[string]MediaPoolStatus {
+	specs := []struct {
+		mod      config.ModelModality
+		endpoint string
+	}{
+		{config.ModalityImage, "/v1/images/generations"},
+		{config.ModalityAudioTTS, "/v1/audio/speech"},
+		{config.ModalityAudioSTT, "/v1/audio/transcriptions"},
+		{config.ModalityMusic, "/v1/audio/music"},
+		{config.ModalityVideo, "/v1/videos"},
+	}
+
+	frozenByLower := make(map[string]router.FrozenProviderStatus)
+	for _, fp := range s.frozenProviders() {
+		frozenByLower[strings.ToLower(strings.TrimSpace(fp.Provider))] = fp
+	}
+
+	pools := make(map[string]MediaPoolStatus, len(specs))
+	for _, sp := range specs {
+		var cands []router.AutoPoolCandidate
+		if s.router != nil {
+			cands = s.router.ListMediaAutoPool(sp.mod)
+		}
+		targets := make([]RouteTargetStatus, 0, len(cands))
+		provSeen := make(map[string]bool)
+		availCount := 0
+		for _, c := range cands {
+			ts := RouteTargetStatus{
+				Provider:         c.Provider,
+				Model:            c.Model,
+				Enabled:          true,
+				Available:        true,
+				MatchedProviders: []string{c.Provider},
+			}
+			if fp, isFrozen := frozenByLower[strings.ToLower(strings.TrimSpace(c.Provider))]; isFrozen {
+				ts.Available = false
+				ts.Reason = "frozen"
+				ts.Frozen = true
+				ts.FrozenRemainingMs = fp.RemainingMs
+				ts.FrozenUntilUnixMs = fp.UntilUnixMs
+				ts.FrozenReason = fp.Reason
+			} else {
+				availCount++
+				provSeen[strings.ToLower(c.Provider)] = true
+			}
+			targets = append(targets, ts)
+		}
+		pools[string(sp.mod)] = MediaPoolStatus{
+			Modality:        string(sp.mod),
+			Endpoint:        sp.endpoint,
+			AvailableModels: availCount,
+			PoolProviders:   len(provSeen),
+			Targets:         targets,
+		}
+	}
+	return pools
+}
+
 func (s *Server) handleAPIRoutes(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -426,6 +552,7 @@ func (s *Server) handleAPIRoutes(w http.ResponseWriter, r *http.Request) {
 		cfg := s.GetConfig()
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"routes":           s.currentRoutesStatus(cfg),
+			"media_pools":      s.currentMediaPools(cfg),
 			"frozen_providers": s.frozenProviders(),
 		})
 		return

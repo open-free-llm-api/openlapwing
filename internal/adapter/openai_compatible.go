@@ -30,6 +30,27 @@ func IsGroqGPTOSS(baseURL, targetModel string) bool {
 	return host == "api.groq.com" || strings.HasSuffix(host, ".groq.com")
 }
 
+func resolveProviderChatBaseURL(prov config.ProviderConfig) string {
+	pt := strings.ToLower(strings.TrimSpace(prov.Type))
+	if pt == "seeapi" || pt == "see_api" {
+		u := strings.TrimRight(strings.TrimSpace(prov.BaseURL), "/")
+		if u == "" {
+			return defaultSeeAPIBaseURL
+		}
+		if strings.HasSuffix(u, "/chat/completions") {
+			return u
+		}
+		u = strings.TrimSuffix(u, "/responses")
+		u = strings.TrimSuffix(u, "/generations")
+		u = strings.TrimRight(u, "/")
+		if !strings.HasSuffix(strings.ToLower(u), "/v1") {
+			u += "/v1"
+		}
+		return u
+	}
+	return prov.BaseURL
+}
+
 func resolveChatCompletionsURL(baseURL string) string {
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
@@ -467,7 +488,7 @@ func buildOpenAIChatPayloadWithTarget(providerName, baseURL, targetModel string,
 }
 
 func (a *OpenAICompatibleAdapter) Execute(ctx context.Context, client *http.Client, prov config.ProviderConfig, targetModel string, req model.CodexRequest) (*model.ModelResult, error) {
-	targetURL := resolveChatCompletionsURL(prov.BaseURL)
+	targetURL := resolveChatCompletionsURL(resolveProviderChatBaseURL(prov))
 
 	payload, nameMap := buildOpenAIChatPayloadWithTarget(prov.Name, prov.BaseURL, targetModel, req, false)
 	bodyBytes, err := json.Marshal(payload)
@@ -515,9 +536,9 @@ func (a *OpenAICompatibleAdapter) Execute(ctx context.Context, client *http.Clie
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
-			PromptTokens            int `json:"prompt_tokens"`
-			CompletionTokens        int `json:"completion_tokens"`
-			PromptTokensDetails     struct {
+			PromptTokens        int `json:"prompt_tokens"`
+			CompletionTokens    int `json:"completion_tokens"`
+			PromptTokensDetails struct {
 				CachedTokens int `json:"cached_tokens"`
 			} `json:"prompt_tokens_details"`
 			CompletionTokensDetails struct {
@@ -579,7 +600,7 @@ func (a *OpenAICompatibleAdapter) Execute(ctx context.Context, client *http.Clie
 }
 
 func (a *OpenAICompatibleAdapter) ExecuteStream(ctx context.Context, client *http.Client, prov config.ProviderConfig, targetModel string, req model.CodexRequest, onChunk func(chunk model.StreamChunk) error) (*model.ModelResult, error) {
-	targetURL := resolveChatCompletionsURL(prov.BaseURL)
+	targetURL := resolveChatCompletionsURL(resolveProviderChatBaseURL(prov))
 
 	payload, nameMap := buildOpenAIChatPayloadWithTarget(prov.Name, prov.BaseURL, targetModel, req, true)
 	bodyBytes, err := json.Marshal(payload)
@@ -644,9 +665,9 @@ func (a *OpenAICompatibleAdapter) ExecuteStream(ctx context.Context, client *htt
 				} `json:"delta"`
 			} `json:"choices"`
 			Usage *struct {
-				PromptTokens            int `json:"prompt_tokens"`
-				CompletionTokens        int `json:"completion_tokens"`
-				PromptTokensDetails     struct {
+				PromptTokens        int `json:"prompt_tokens"`
+				CompletionTokens    int `json:"completion_tokens"`
+				PromptTokensDetails struct {
 					CachedTokens int `json:"cached_tokens"`
 				} `json:"prompt_tokens_details"`
 				CompletionTokensDetails struct {

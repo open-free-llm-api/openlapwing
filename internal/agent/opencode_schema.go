@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/open-free-llm-api/lapwing/internal/config"
 )
 
 const (
@@ -57,7 +59,11 @@ func detectOpenCodeMajorVersionLive() int {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, cliPath, "--version").CombinedOutput()
+	cmd := exec.CommandContext(ctx, cliPath, "--version")
+	if hostEnv := config.HostCommandEnv(); hostEnv != nil {
+		cmd.Env = hostEnv
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil && len(out) == 0 {
 		return 0
 	}

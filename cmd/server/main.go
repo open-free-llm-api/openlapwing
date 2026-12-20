@@ -31,6 +31,12 @@ func main() {
 		case "version":
 			fmt.Printf("OpenLapwing v%s (%s/%s)\n", server.FullVersion(), runtime.GOOS, runtime.GOARCH)
 			return
+		case "mcp":
+			if err := runMCPBridge(os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "MCP bridge failed: %v\n", err)
+				os.Exit(1)
+			}
+			return
 		}
 	}
 

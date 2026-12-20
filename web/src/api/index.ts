@@ -99,6 +99,74 @@ export interface LogItem {
   error_msg?: string
   error_message?: string
   attempts?: AttemptRecord[]
+  modality?: string
+  media_count?: number
+  task_id?: string
+}
+
+export interface MediaTask {
+  id: string
+  object?: string
+  modality: string
+  provider: string
+  model: string
+  upstream_task_id?: string
+  status: 'queued' | 'in_progress' | 'completed' | 'failed' | string
+  progress: number
+  prompt_summary?: string
+  output_url?: string
+  video_url?: string
+  audio_url?: string
+  image_url?: string
+  content_url?: string
+  local_media_id?: string
+  mime_type?: string
+  error?: string
+  created_at: number
+  updated_at: number
+  completed_at?: number
+  expires_at?: number
+}
+
+export interface ImageGenResult {
+  created: number
+  data: { url?: string; b64_json?: string; mime_type?: string; revised_prompt?: string }[]
+  model?: string
+  provider_used?: string
+  executed_model?: string
+  task?: MediaTask
+}
+
+export interface MusicGenResult {
+  b64_json?: string
+  audio_url?: string
+  content_type?: string
+  format?: string
+  provider_used?: string
+  executed_model?: string
+  task?: MediaTask
+}
+
+export interface MCPToolDefinition {
+  name: string
+  description: string
+  inputSchema: Record<string, any>
+}
+
+export interface MCPAgentStatus {
+  id: string
+  name: string
+  config_path: string
+  supported: boolean
+  configured: boolean
+  url?: string
+}
+
+export interface MCPAgentStatusResponse {
+  endpoint: string
+  has_api_key: boolean
+  tools: MCPToolDefinition[]
+  agents: MCPAgentStatus[]
 }
 
 export interface LogsResponse {
@@ -290,6 +358,16 @@ export interface RouteStatusItem {
   total_targets: number
   pool_providers?: number
   pool_models?: number
+  modality?: string
+  modalities?: string[]
+  targets: RouteTargetStatus[]
+}
+
+export interface MediaPoolStatus {
+  modality: string
+  endpoint: string
+  available_models: number
+  pool_providers: number
   targets: RouteTargetStatus[]
 }
 
@@ -435,6 +513,28 @@ export interface ConfigOnlyInspection {
   backup_exists?: boolean
 }
 
+export interface ModelScoreEntry {
+  name?: string
+  aa_intelligence?: number
+  aa_coding?: number
+  aa_agentic?: number
+  aa_engineering?: number
+  aa_speed?: number
+  aa_ttft?: number
+  tier?: 'S' | 'A' | 'B' | 'C' | string
+  categories?: string[]
+  context?: number
+  free?: boolean
+  freellm_path?: string
+}
+
+export interface ModelScoresResponse {
+  version: string
+  source: string
+  model_count: number
+  scores: Record<string, ModelScoreEntry>
+}
+
 export interface ModelItem {
   id: string
   object: string
@@ -451,6 +551,8 @@ export interface ModelItem {
   is_route?: boolean
   route_strategy?: string
   overrides_model?: boolean
+  modality?: string
+  modalities?: string[]
 }
 
 export interface BackupExportResponse {
@@ -914,8 +1016,20 @@ export const api = {
 
   // 03 Models & Routes
   getModels: (all = false) => request<{ data: ModelItem[] }>(`/api/models${all ? '?all=true' : ''}`),
+  getModelScores: (models?: string[]) => {
+    if (models && models.length > 0) {
+      const params = new URLSearchParams()
+      params.set('models', models.slice(0, 500).join(','))
+      return request<ModelScoresResponse>(`/api/models/scores?${params.toString()}`)
+    }
+    return request<ModelScoresResponse>('/api/models/scores')
+  },
   getRoutes: () =>
-    request<{ routes: RouteStatusItem[]; frozen_providers?: FrozenProviderStatus[] }>('/api/routes'),
+    request<{
+      routes: RouteStatusItem[]
+      media_pools?: Record<string, MediaPoolStatus>
+      frozen_providers?: FrozenProviderStatus[]
+    }>('/api/routes'),
   unfreezeProvider: (provider: string) =>
     request<{ status: string; was_frozen: boolean; unfrozen_count?: number; frozen_providers?: FrozenProviderStatus[] }>(
       '/api/providers/unfreeze',
@@ -1037,7 +1151,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ kind, mode, ids }),
     }),
-  cloudPreferences: (auto_sync: boolean) => request<CloudSession>('/api/cloud/preferences', { method: 'POST', body: JSON.stringify({auto_sync}) }),
+  cloudPreferences: (auto_sync: boolean) => request<CloudSession>('/api/cloud/preferences', { method: 'POST', body: JSON.stringify({ auto_sync }) }),
   getPendingDeepLink: () => request<{ pending: DeepLinkPending | null }>('/api/cloud/deeplink/pending'),
   confirmDeepLink: (id: string, apiKey?: string, accountId?: string) =>
     request<{ success: boolean; name: string }>('/api/cloud/deeplink/confirm', {
@@ -1045,5 +1159,375 @@ export const api = {
       body: JSON.stringify({ id, api_key: apiKey || '', ...(accountId ? { account_id: accountId } : {}) }),
     }),
   dismissDeepLink: () => request<{ success: boolean }>('/api/cloud/deeplink/dismiss', { method: 'POST' }),
+
+  // 07 Multimodal Generation & Async Tasks
+  playgroundGenerateImages: (payload: Record<string, any>) =>
+    request<ImageGenResult>('/api/playground/images', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  playgroundGenerateSpeech: async (payload: Record<string, any>) => {
+    const resp = await fetch('/api/playground/audio/speech', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!resp.ok) {
+      let msg = `HTTP ${resp.status}`
+      try {
+        const j = await resp.json()
+        msg = j?.error?.message || j?.error || msg
+      } catch {
+        // ignore
+      }
+      throw new Error(msg)
+    }
+    const provider = resp.headers.get('X-Provider') || ''
+    const model = resp.headers.get('X-Gateway-Model') || ''
+    const ct = resp.headers.get('Content-Type') || ''
+    if (ct.includes('application/json')) {
+      const json = await resp.json()
+      return { provider, model, task: json.task as MediaTask | undefined, audio_url: json.audio_url as string | undefined }
+    }
+    const blob = await resp.blob()
+    return { provider, model, blob }
+  },
+  playgroundTranscribeAudio: async (formData: FormData) => {
+    const resp = await fetch('/api/playground/audio/transcriptions', {
+      method: 'POST',
+      body: formData,
+    })
+    const ct = (resp.headers.get('Content-Type') || '').toLowerCase()
+    if (!ct.includes('application/json')) {
+      const text = await resp.text()
+      if (!resp.ok) {
+        throw new Error(text.trim() || `HTTP ${resp.status}`)
+      }
+      return {
+        text,
+        provider_used: resp.headers.get('X-Provider') || '',
+        executed_model: resp.headers.get('X-Gateway-Model') || '',
+      }
+    }
+    const json = await resp.json().catch(() => ({}))
+    if (!resp.ok) {
+      throw new Error(json?.error?.message || json?.error || `HTTP ${resp.status}`)
+    }
+    return json as { text: string; language?: string; provider_used?: string; executed_model?: string }
+  },
+  playgroundGenerateMusic: (payload: Record<string, any>) =>
+    request<MusicGenResult>('/api/playground/audio/music', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  playgroundCreateVideo: (payload: Record<string, any>) =>
+    request<MediaTask>('/api/playground/videos', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getPlaygroundTask: (taskId: string) =>
+    request<MediaTask>(`/api/playground/tasks/${encodeURIComponent(taskId)}`),
+  listMediaTasks: (modality?: string, limit = 20) =>
+    request<{ items: MediaTask[]; total: number }>(
+      `/api/media-tasks?limit=${encodeURIComponent(String(limit))}${modality ? `&modality=${encodeURIComponent(modality)}` : ''}`
+    ),
+
+  // 08 Built-in MCP Server & Agent Integration
+  getMCPStatus: () => request<MCPAgentStatusResponse>('/api/agents/mcp/status'),
+  applyAgentMCP: (agent_id: string) =>
+    request<{ ok: boolean; agent_id: string; endpoint: string; agents: MCPAgentStatus[] }>('/api/agents/mcp/apply', {
+      method: 'POST',
+      body: JSON.stringify({ agent_id }),
+    }),
+  removeAgentMCP: (agent_id: string) =>
+    request<{ ok: boolean; agent_id: string; agents: MCPAgentStatus[] }>('/api/agents/mcp/remove', {
+      method: 'POST',
+      body: JSON.stringify({ agent_id }),
+    }),
+  callMCPRPC: (method: string, params?: Record<string, any>) =>
+    request<any>('/api/mcp/rpc', {
+      method: 'POST',
+      body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params }),
+    }),
+
+  // 09 Local MCP library (CC Switch / Magpie style matrix)
+  getMCPLibrary: () => request<MCPLibraryView>('/api/mcp/library'),
+  saveMCPLibraryServer: (server: MCPLibraryServer) =>
+    request<{ ok: boolean; name: string; results: MCPApplyResult[] }>('/api/mcp/library', {
+      method: 'POST',
+      body: JSON.stringify(server),
+    }),
+  deleteMCPLibraryServer: (name: string) =>
+    request<{ ok: boolean; results: MCPApplyResult[] }>('/api/mcp/library/delete', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  toggleMCPLibraryServer: (name: string, agent_id: string, enabled: boolean, force = false) =>
+    request<{ ok: boolean }>('/api/mcp/library/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ name, agent_id, enabled, force }),
+    }),
+  syncMCPLibrary: () =>
+    request<{ ok: boolean; failed: number; conflicts?: number; results: MCPApplyResult[] }>('/api/mcp/library/sync', {
+      method: 'POST',
+      body: '{}',
+    }),
+  importMCPLibrary: (payload: { agent_id?: string; text?: string; dry_run?: boolean; agents?: string[] }) =>
+    request<{ ok: boolean; imported?: string[]; skipped: string[]; preview?: MCPLibraryServer[] }>('/api/mcp/library/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resolveMCPLibrary: (name: string, agent_id: string, prefer: 'library' | 'agent') =>
+    request<{ ok: boolean }>('/api/mcp/library/resolve', {
+      method: 'POST',
+      body: JSON.stringify({ name, agent_id, prefer }),
+    }),
+  getSkills: () => request<SkillsView>('/api/skills'),
+  toggleSkill: (name: string, agent_id: string, enabled: boolean, confirm = false) =>
+    request<{ ok: boolean }>('/api/skills/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ name, agent_id, enabled, confirm }),
+    }),
+  relinkSkill: (name: string, agent_id: string) =>
+    request<{ ok: boolean }>('/api/skills/relink', {
+      method: 'POST',
+      body: JSON.stringify({ name, agent_id }),
+    }),
+  searchSkillsRegistry: (q: string) =>
+    request<{ skills: SkillSearchHit[] }>(`/api/skills/search?q=${encodeURIComponent(q)}&limit=20`),
+  previewSkills: (payload: { source_type: 'github' | 'local'; input: string }) =>
+    request<SkillsPreviewResponse>('/api/skills/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  previewSkillsZip: async (file: File): Promise<SkillsPreviewResponse> => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await fetch('/api/skills/preview', { method: 'POST', body: fd })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+    return data as SkillsPreviewResponse
+  },
+  installSkills: (payload: {
+    source_type: 'github' | 'local'
+    input: string
+    selected?: string[]
+    agents: string[]
+    overwrite?: boolean
+  }) =>
+    request<SkillInstallResult>('/api/skills/install', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  installSkillsZip: async (
+    file: File,
+    selected: string[],
+    agents: string[],
+    overwrite = false
+  ): Promise<SkillInstallResult> => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('selected', JSON.stringify(selected))
+    fd.append('agents', JSON.stringify(agents))
+    fd.append('overwrite', String(overwrite))
+    const res = await fetch('/api/skills/install', { method: 'POST', body: fd })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+    return data as SkillInstallResult
+  },
+  updateLapwingSkill: (name: string) =>
+    request<{ ok: boolean; name: string }>('/api/skills/update', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  uninstallLapwingSkill: (name: string) =>
+    request<{ ok: boolean; name: string }>('/api/skills/uninstall', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  getMCPTemplates: () => request<MCPTemplatesResponse>('/api/mcp/templates'),
+  searchMCPRegistry: (q: string) =>
+    request<{ servers: MCPRegistryHit[] }>(`/api/mcp/registry/search?q=${encodeURIComponent(q)}&limit=20`),
+  addMCPHubToLibrary: () =>
+    request<{ ok: boolean; name: string; existed?: boolean }>('/api/mcp/library/add-hub', {
+      method: 'POST',
+      body: '{}',
+    }),
 }
 
+export interface MCPLibraryServer {
+  name: string
+  transport: 'stdio' | 'http'
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  url?: string
+  headers?: Record<string, string>
+  description?: string
+  agents?: Record<string, boolean>
+  hub_enabled: boolean
+  created_at?: number
+  updated_at?: number
+}
+
+export interface MCPAgentSpecPreview {
+  name?: string
+  transport?: 'stdio' | 'http' | string
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  url?: string
+  headers?: Record<string, string>
+}
+
+export interface MCPLibraryCell {
+  desired: boolean
+  actual: boolean
+  in_sync: boolean
+  error?: string
+  conflict?: boolean
+  actual_spec?: MCPAgentSpecPreview
+}
+
+export interface MCPLibraryRow {
+  server: MCPLibraryServer
+  cells: Record<string, MCPLibraryCell>
+  hub_supported: boolean
+}
+
+export interface MCPLibraryView {
+  agents: { id: string; name: string; config_path: string; detected?: boolean; config_mtime?: number }[]
+  builtin?: { name: string; endpoint: string; cells: Record<string, MCPLibraryCell> }
+  servers: MCPLibraryRow[]
+  unmanaged: { agent_id: string; server: MCPLibraryServer }[]
+  read_errors: Record<string, string>
+  hub_endpoint: string
+  builtin_endpoint: string
+  has_api_key: boolean
+}
+
+export interface MCPApplyResult {
+  name: string
+  agent_id: string
+  ok: boolean
+  error?: string
+  conflict?: boolean
+}
+
+
+export interface SkillCell {
+  present: boolean
+  kind?: 'symlink' | 'dir'
+  target?: string
+  broken?: boolean
+  path?: string
+  is_source?: boolean
+  is_copy?: boolean
+  dependents?: string[]
+}
+
+export interface SkillOrigin {
+  type: 'github' | 'zip' | 'local' | string
+  repo?: string
+  ref?: string
+  subpath?: string
+  local_path?: string
+  installed_at?: number
+  updated_at?: number
+}
+
+export interface SkillInfo {
+  name: string
+  description?: string
+  source?: string
+  managed_by?: 'cc-switch' | 'lapwing' | ''
+  builtin?: boolean
+  origin?: SkillOrigin
+  cells: Record<string, SkillCell>
+}
+
+export interface SkillsView {
+  agents: { id: string; name: string; dir: string; detected: boolean }[]
+  skills: SkillInfo[]
+  builtin_skill_name?: string
+  builtin_skill_content?: string
+}
+
+export interface DiscoveredSkill {
+  name: string
+  description?: string
+  subpath: string
+  file_count: number
+  already_installed: boolean
+}
+
+export interface SkillsPreviewResponse {
+  source_type: 'github' | 'local' | 'zip'
+  repo?: string
+  ref?: string
+  skills: DiscoveredSkill[]
+}
+
+export interface SkillSearchHit {
+  id: string
+  name: string
+  source: string
+  skill_id: string
+  installs: number
+  installable: boolean
+}
+
+export interface SkillInstallResult {
+  ok: boolean
+  installed: string[]
+  skipped: string[]
+  agent_errors?: Record<string, string>
+}
+
+export interface MCPTemplateFieldHint {
+  key: string
+  placeholder?: string
+  description?: string
+  required?: boolean
+  secret?: boolean
+}
+
+export interface MCPTemplate {
+  id: string
+  name: string
+  title: string
+  description: string
+  docs_url?: string
+  transport: 'stdio' | 'http'
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  url?: string
+  headers?: Record<string, string>
+  runtime?: string
+  env_hints?: MCPTemplateFieldHint[]
+}
+
+export interface MCPTemplatesResponse {
+  templates: MCPTemplate[]
+  runtimes: Record<string, boolean>
+}
+
+export interface MCPRegistryHit {
+  registry_name: string
+  suggested_name: string
+  title?: string
+  description?: string
+  version?: string
+  repository_url?: string
+  website_url?: string
+  runtime?: string
+  transport: 'stdio' | 'http'
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  url?: string
+  headers?: Record<string, string>
+  env_hints?: MCPTemplateFieldHint[]
+  header_hints?: MCPTemplateFieldHint[]
+}

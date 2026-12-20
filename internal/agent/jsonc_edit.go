@@ -92,10 +92,10 @@ func maskJSONCInPlace(src []byte) []byte {
 }
 
 type jsonMemberSpan struct {
-	key        string
-	keyStart   int
-	valStart   int
-	valEnd     int
+	key       string
+	keyStart  int
+	valStart  int
+	valEnd    int
 	commaPos  int // comma following this value, or -1
 	prevComma int // comma preceding this key, or -1
 }
@@ -576,6 +576,8 @@ func expandMemberLineBounds(raw []byte, minBound, maxBound, start, end int) (int
 	return start, i
 }
 
+var errJSONCFieldIsNull = fmt.Errorf("JSONC field is null")
+
 func findNestedObjectOffset(raw []byte, path ...string) (int, bool, error) {
 	masked := maskJSONCInPlace(raw)
 	curOffset := 0
@@ -592,6 +594,9 @@ func findNestedObjectOffset(raw []byte, path ...string) (int, bool, error) {
 					curOffset = vPos
 					found = true
 					break
+				}
+				if vPos+4 <= len(masked) && bytes.Equal(masked[vPos:vPos+4], []byte("null")) {
+					return -1, false, fmt.Errorf("field %q: %w", seg, errJSONCFieldIsNull)
 				}
 				return -1, false, fmt.Errorf("field %q is not a JSON object", seg)
 			}
@@ -639,7 +644,11 @@ func setJSONCPath(raw []byte, val interface{}, path ...string) ([]byte, error) {
 		}
 		_, childExists, childErr := findNestedObjectOffset(body, path[:depth+1]...)
 		if childErr != nil {
-			// Replace non-object or null child with an empty object.
+			// Initialize explicit null parents to an empty object, but fail closed on
+			// non-object types (arrays/strings/numbers/booleans) so user data is never clobbered.
+			if !strings.Contains(childErr.Error(), errJSONCFieldIsNull.Error()) {
+				return nil, childErr
+			}
 			body, err = setJSONCMemberAtObject(body, parentOff, childKey, map[string]interface{}{})
 			if err != nil {
 				return nil, err

@@ -402,8 +402,64 @@ export const getClientIcon = (clientName: string, className = 'w-4 h-4 shrink-0'
   )
 }
 
+export const FalIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="2" y="2" width="20" height="20" rx="5" fill="#18181B" />
+    <path d="M8 7h8v2.5h-5.2v2.1H15v2.4h-4.2V18H8V7Z" fill="#FAFAFA" />
+  </svg>
+)
+
+export const KieIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="2" y="2" width="20" height="20" rx="5" fill="#4F46E5" />
+    <path d="M8 6.5h2.7v5l4.4-5h3.2l-4.9 5.3L18.6 17.5h-3.3l-3.9-4.5-.7.8v3.7H8v-11Z" fill="#FFFFFF" />
+  </svg>
+)
+
+export const ReplicateIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="2" y="2" width="20" height="20" rx="5" fill="#111827" />
+    <path d="M6.5 6.5h11v2.2h-8.6v8.8H6.5V6.5Zm4.2 4h6.8v2.1h-4.6v4.9h-2.2v-7Zm4.1 3.9h2.7v3.1h-2.7v-3.1Z" fill="#FFFFFF" />
+  </svg>
+)
+
+export const SeeApiIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="2" y="2" width="20" height="20" rx="5" fill="#0EA5E9" />
+    <path d="M12 7.5c-3.1 0-5.6 2-6.7 4.5 1.1 2.5 3.6 4.5 6.7 4.5s5.6-2 6.7-4.5c-1.1-2.5-3.6-4.5-6.7-4.5Zm0 7.1a2.6 2.6 0 1 1 0-5.2 2.6 2.6 0 0 1 0 5.2Z" fill="#FFFFFF" />
+    <circle cx="12" cy="12" r="1.2" fill="#0EA5E9" />
+  </svg>
+)
+
+export const MistralIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="1.5" y="4.5" width="6" height="3" fill="#FFD800" />
+    <rect x="16.5" y="4.5" width="6" height="3" fill="#FFD800" />
+    <rect x="1.5" y="7.5" width="9" height="3" fill="#FFAF00" />
+    <rect x="13.5" y="7.5" width="9" height="3" fill="#FFAF00" />
+    <rect x="1.5" y="10.5" width="21" height="3" fill="#FF8205" />
+    <rect x="1.5" y="13.5" width="6" height="3" fill="#FA500F" />
+    <rect x="10.5" y="13.5" width="3" height="3" fill="#FA500F" />
+    <rect x="16.5" y="13.5" width="6" height="3" fill="#FA500F" />
+    <rect x="1.5" y="16.5" width="9" height="3" fill="#E10500" />
+    <rect x="13.5" y="16.5" width="9" height="3" fill="#E10500" />
+  </svg>
+)
+
 export const getProviderIcon = (id: string, className = 'w-4 h-4 shrink-0') => {
   const lower = id?.toLowerCase() || ''
+  if (lower.includes('seeapi') || lower.includes('see-api') || lower.includes('see_api')) {
+    return <SeeApiIcon className={className} />
+  }
+  if (lower.includes('replicate')) {
+    return <ReplicateIcon className={className} />
+  }
+  if (lower === 'fal' || lower.includes('fal-') || lower.includes('fal_') || lower.includes('fal.ai') || lower.includes('fal.run')) {
+    return <FalIcon className={className} />
+  }
+  if (lower === 'kie' || lower.includes('kie-') || lower.includes('kie_') || lower.includes('kie.ai')) {
+    return <KieIcon className={className} />
+  }
   if (lower.includes('gcp') || lower.includes('vertex')) {
     return <GcpIcon className={className} />
   }
@@ -430,6 +486,9 @@ export const getProviderIcon = (id: string, className = 'w-4 h-4 shrink-0') => {
   }
   if (lower.includes('groq')) {
     return <GroqIcon className={className} />
+  }
+  if (lower.includes('mistral')) {
+    return <MistralIcon className={className} />
   }
   if (lower.includes('openai')) {
     return <OpenAIIcon className={className} />

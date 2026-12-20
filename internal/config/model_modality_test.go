@@ -1,0 +1,110 @@
+package config
+
+import "testing"
+
+func TestDetectModelModality(t *testing.T) {
+	cases := []struct {
+		model string
+		want  ModelModality
+	}{
+		{"", ModalityChat},
+		{"   ", ModalityChat},
+		{"gpt-4o-mini", ModalityChat},
+		{"claude-3-7-sonnet", ModalityChat},
+		{"gemini-2.5-pro", ModalityChat},
+		{"google/gemini-2.5-flash", ModalityChat},
+		{"gpt-image-2", ModalityImage},
+		{"GPT-IMAGE-1", ModalityImage},
+		{"dall-e-3", ModalityImage},
+		{"dalle-mini", ModalityImage},
+		{"fal-ai/flux/dev", ModalityImage},
+		{"fal-ai/flux-kontext-pro", ModalityImage},
+		{"imagen-3.0-generate-002", ModalityImage},
+		{"models/imagen-4.0-fast-generate-001", ModalityImage},
+		{"gemini-2.5-flash-image-preview", ModalityImage},
+		{"seedream-3.0", ModalityImage},
+		{"ideogram-v3", ModalityImage},
+		{"recraft-v3", ModalityImage},
+		{"hidream-i1-full", ModalityImage},
+		{"sdxl-turbo", ModalityImage},
+		{"stable-diffusion-3.5", ModalityImage},
+		{"z-image-turbo", ModalityImage},
+		{"tts-1-hd", ModalityAudioTTS},
+		{"tts-1", ModalityAudioTTS},
+		{"gpt-4o-mini-tts", ModalityAudioTTS},
+		{"gemini-2.5-flash-preview-tts", ModalityAudioTTS},
+		{"fal-ai/kokoro/american-english", ModalityAudioTTS},
+		{"tts/kokoro", ModalityAudioTTS},
+		{"chatterbox-tts", ModalityAudioTTS},
+		{"playai-tts", ModalityAudioTTS},
+		{"voxtral-mini-tts-2603", ModalityAudioTTS},
+		{"voxtral-mini-tts-latest", ModalityAudioTTS},
+		{"whisper-large-v3-turbo", ModalityAudioSTT},
+		{"gpt-4o-transcribe", ModalityAudioSTT},
+		{"Voxtral-Mini-3B-2507", ModalityAudioSTT},
+		{"mistral-embed", ModalityEmbedding},
+		{"mistral-ocr-latest", ModalityOther},
+		{"mistral-moderation-2603", ModalityOther},
+		{"nvidia/ai-synthetic-image-detector", ModalityOther},
+		{"nvidia/ai-synthetic-video-detector", ModalityOther},
+		{"lyria-002", ModalityMusic},
+		{"suno-v4_5", ModalityMusic},
+		{"suno-v5", ModalityMusic},
+		{"musicgen-large", ModalityMusic},
+		{"stable-audio-open", ModalityMusic},
+		{"fal-ai/music-gen", ModalityMusic},
+		{"veo-3.0-generate-preview", ModalityVideo},
+		{"veo3", ModalityVideo},
+		{"veo", ModalityVideo},
+		{"sora", ModalityVideo},
+		{"sora-2", ModalityVideo},
+		{"kling-v3-standard-image-to-video", ModalityVideo},
+		{"minimax-h3-max-image-to-video", ModalityVideo},
+		{"seedance-1-pro", ModalityVideo},
+		{"wan2.1-i2v", ModalityVideo},
+		{"ltx-video", ModalityVideo},
+		{"hunyuan-video", ModalityVideo},
+		{"runway-gen4", ModalityVideo},
+		{"vidu-q1", ModalityVideo},
+		{"hailuo-02", ModalityVideo},
+		{"agnes-video-2.5-flash", ModalityVideo},
+		{"nvidia/nvclip", ModalityEmbedding},
+		{"text-embedding-3-large", ModalityEmbedding},
+		{"nvidia/llama-3.2-nv-rerankqa-1b-v2", ModalityRerank},
+		{"gemini-robotics-er-1.5", ModalityRobotics},
+		{"computer-use-preview", ModalityComputerUse},
+		// Regression guards against short-token substring false positives
+		{"thinkingmachines/inkling-2-small", ModalityChat},
+		{"thinkingmachines/inkling-2-small:free", ModalityChat},
+		{"thinkingmachines/inkling-small", ModalityChat},
+		{"gpt-4o-audio-preview", ModalityChat},
+		{"individual-assistant", ModalityChat},
+		{"influx-chat", ModalityChat},
+		{"fal-ai/kling-video/v2/master", ModalityVideo},
+		{"org:udio-v1.5", ModalityMusic},
+		{"org/wan/2.1", ModalityVideo},
+	}
+	for _, tc := range cases {
+		got := DetectModelModality(tc.model)
+		if got != tc.want {
+			t.Errorf("DetectModelModality(%q) = %q, want %q", tc.model, got, tc.want)
+		}
+		if !ModalityMatches(tc.model, tc.want) {
+			t.Errorf("ModalityMatches(%q, %q) = false, want true", tc.model, tc.want)
+		}
+		if !ModalityMatches(tc.model, "") {
+			t.Errorf("ModalityMatches(%q, \"\") = false, want true", tc.model)
+		}
+		wantChat := tc.want == ModalityChat
+		isChat, cat, note := ModelCategoryInfo(tc.model)
+		if isChat != wantChat || cat == "" || note == "" {
+			t.Errorf("ModelCategoryInfo(%q) = (%v, %q, %q), want isChat=%v", tc.model, isChat, cat, note, wantChat)
+		}
+		if gotChat := IsChatCapableModelName(tc.model); gotChat != wantChat && tc.model != "" && tc.model != "   " {
+			t.Errorf("IsChatCapableModelName(%q) = %v, want %v", tc.model, gotChat, wantChat)
+		}
+	}
+	if IsChatCapableModelName("") || IsChatCapableModelName("   ") {
+		t.Fatalf("empty/whitespace model name must not be chat-capable")
+	}
+}

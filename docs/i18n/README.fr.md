@@ -29,6 +29,21 @@ pour piloter **Claude Code, Codex, OpenCode, Pi, Antigravity CLI, Hermes Agent e
 - **Claude Sonnet / Opus et Gemini dans OpenAI Codex CLI** — pont bidirectionnel `/v1/responses` et patch non destructif de `~/.codex/config.toml` ([guide](https://openlapwing.org/guides/codex-cli-claude-gemini/)).
 - **Agrégation de toutes vos API LLM avec failover 429** — pool auto intelligent, chaînes `P1 → P3` et cache de prompts persistant ([guide](https://openlapwing.org/guides/aggregate-llm-apis-429-failover/)).
 - **API officielles uniquement — zéro risque de ban** — aucun détournement d'abonnement OAuth, zéro polling en arrière-plan, secrets stockés uniquement dans SQLite local (`~/.lapwing/gateway.db`, permissions `0600`).
+- **Génération multimodale unifiée (Image, Audio, Musique & Vidéo)** — proxy local pour `/v1/images/generations`, `/v1/audio/speech` (TTS), `/v1/audio/transcriptions` (STT), `/v1/audio/music` et les tâches vidéo asynchrones (`/v1/videos`, `/v1/tasks/{id}`, `/v1/tasks/{id}/content` avec cache local dans `~/.lapwing/media/`), avec pools `auto` et routes de failover isolées par modalité (`Texte / Image / Audio / Vidéo`). Compatible avec OpenAI, Google AI Studio / Vertex AI (Imagen, Gemini Image/TTS, Lyria 3, Veo), **`SeeAPI`** (chat + multimodal), **`fal.ai`**, **`kie.ai`** et **`Replicate`**.
+- **Serveur MCP intégré et bibliothèque MCP** — expose `list_models`, `generate_image`, `generate_speech`, `transcribe_audio`, `generate_music`, `generate_video` et `get_media_task` sur `http://127.0.0.1:8399/mcp` (et `lapwing mcp` en stdio). Sur la page **MCP**, activez `lapwing` ou ajoutez vos serveurs via des modèles officiels, le **Registry MCP officiel** ou en collant JSON/TOML/`npx`/`uvx`/`claude mcp add`/`codex mcp add` (avec aperçu instantané) dans une matrice serveur × agent pour 7 agents.
+- **Gestion, Skill intégré `lapwing-multimodal` et installation des Skills** — la page **Skills** épingle le Skill intégré **`lapwing-multimodal`**, détecte les skills existants dans 7 agents (en coexistant avec CC Switch), permet d'en installer depuis **skills.sh**, **GitHub** ou un **dossier local / `.zip`** dans `~/.lapwing/skills/` (avec mise à jour et désinstallation sauvegardée) et les active par lien symbolique sans duplication.
+
+## Multimodal & MCP : démarrage rapide
+
+1. Ajoutez une clé dans **Providers** (OpenAI, Gemini/Vertex, `SeeAPI`, `fal.ai`, `kie.ai` ou `Replicate`, avec récupération officielle des modèles et préréglages).
+2. Testez dans **Playground** (`Image`, `Audio → TTS/STT/Music`, `Video`, `MCP`) ou filtrez par modalité dans **Models**, **Routes** et **Logs**.
+3. Sur **MCP** / **Skills**, cochez `lapwing` ou `lapwing-multimodal` pour votre agent (ouvrez ensuite une nouvelle session), ou copiez ce snippet :
+
+```json
+{ "mcpServers": { "lapwing": { "type": "http", "url": "http://127.0.0.1:8399/mcp" } } }
+```
+
+*(Clients stdio hérités : `"command": "lapwing", "args": ["mcp", "--url", "http://127.0.0.1:8399/mcp"]`.)*
 
 ## Installation rapide
 

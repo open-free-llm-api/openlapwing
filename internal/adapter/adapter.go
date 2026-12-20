@@ -375,6 +375,8 @@ func NewRegistry() map[string]UpstreamAdapter {
 		"openai_responses":     openaiResp,
 		"openrouter":           openai,
 		"nvidia":               openai,
+		"seeapi":               openai,
+		"see_api":              openai,
 		"anthropic":            anthropic,
 		"anthropic_messages":   anthropic,
 		"anthropic_compatible": anthropic,

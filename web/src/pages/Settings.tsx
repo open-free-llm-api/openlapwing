@@ -342,7 +342,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setProxyTestResult(null)
     try {
       const res = await api.testProxy(proxyUrl)
-      const hasRawZh = !i18n.language.startsWith('zh') && /[\u4e00-\u9fff]/.test(res.message || '')
+      const hasRawZh = normalizeLanguage(i18n.language) !== 'zh' && /[\u4e00-\u9fff]/.test(res.message || '')
       const msg =
         !hasRawZh && res.message
           ? res.message
@@ -632,7 +632,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         await loadConfig()
         await onConfigSaved?.()
         if (res.restart_required) {
-          const hasRawZh = !i18n.language.startsWith('zh') && /[\u4e00-\u9fff]/.test(res.message || '')
+          const hasRawZh = normalizeLanguage(i18n.language) !== 'zh' && /[\u4e00-\u9fff]/.test(res.message || '')
           msg = (!hasRawZh && res.message) || t('settings.restart_required_msg')
           timeoutMs = 5000
         }
@@ -676,7 +676,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setConfig(updated)
       await onConfigSaved?.()
       if (res.restart_required) {
-        const hasRawZh = !i18n.language.startsWith('zh') && /[\u4e00-\u9fff]/.test(res.message || '')
+        const hasRawZh = normalizeLanguage(i18n.language) !== 'zh' && /[\u4e00-\u9fff]/.test(res.message || '')
         const msg = (!hasRawZh && res.message) || t('settings.restart_required_msg')
         notify(msg, 'info')
       } else {

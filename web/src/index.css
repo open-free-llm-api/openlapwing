@@ -158,6 +158,72 @@ code,
   -webkit-user-select: text;
 }
 
+/* macOS HIG restrained numeric transition (SwiftUI .contentTransition(.numericText()) feel) */
+@keyframes lapwing-num-up {
+  0% {
+    opacity: 0.25;
+    transform: translateY(38%);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes lapwing-num-down {
+  0% {
+    opacity: 0.25;
+    transform: translateY(-38%);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes lapwing-pill-settle-up {
+  0% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-emerald-500) 28%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes lapwing-pill-settle-down {
+  0% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-amber-500) 24%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.lapwing-num-tick-up {
+  animation: lapwing-num-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.lapwing-num-tick-down {
+  animation: lapwing-num-down 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.lapwing-pill-settle-up {
+  animation: lapwing-pill-settle-up 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.lapwing-pill-settle-down {
+  animation: lapwing-pill-settle-down 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lapwing-num-tick-up,
+  .lapwing-num-tick-down,
+  .lapwing-pill-settle-up,
+  .lapwing-pill-settle-down {
+    animation: none;
+  }
+}
+
 img,
 svg {
   -webkit-user-drag: none;

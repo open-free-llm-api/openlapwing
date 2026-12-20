@@ -5,6 +5,8 @@ import {
   Box,
   GitBranch,
   Terminal,
+  Plug,
+  Sparkles,
   FileText,
   PlayCircle,
   Settings,
@@ -15,7 +17,7 @@ import { useTranslation } from 'react-i18next'
 import { CloudSession } from '../api'
 import { CloudAccountMenu } from './CloudAccountMenu'
 
-export type TabType = 'overview' | 'providers' | 'models' | 'routes' | 'agents' | 'logs' | 'playground' | 'settings'
+export type TabType = 'overview' | 'providers' | 'models' | 'routes' | 'agents' | 'mcp' | 'skills' | 'logs' | 'playground' | 'settings'
 
 interface SidebarProps {
   currentTab: TabType
@@ -77,6 +79,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'models', labelKey: 'nav.models', shortKey: 'nav.short_models', icon: Box },
     { id: 'routes', labelKey: 'nav.routes', shortKey: 'nav.short_routes', icon: GitBranch },
     { id: 'agents', labelKey: 'nav.agents', shortKey: 'nav.short_agents', icon: Terminal },
+    { id: 'mcp', labelKey: 'nav.mcp', shortKey: 'nav.short_mcp', icon: Plug },
+    { id: 'skills', labelKey: 'nav.skills', shortKey: 'nav.short_skills', icon: Sparkles },
     { id: 'logs', labelKey: 'nav.logs', shortKey: 'nav.short_logs', icon: FileText },
     { id: 'playground', labelKey: 'nav.playground', shortKey: 'nav.short_playground', icon: PlayCircle },
     { id: 'settings', labelKey: 'nav.settings', shortKey: 'nav.short_settings', icon: Settings },

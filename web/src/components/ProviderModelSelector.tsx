@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpDown,
+  ArrowUpRight,
   Check,
   ChevronDown,
   Copy,
@@ -18,6 +19,8 @@ import {
 import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
 import { Checkbox } from './Checkbox'
+import { ModelScoreBadge, getScoreSortValue } from './ModelScoreBadge'
+import type { ModelScoreEntry } from '../api'
 import { copyToClipboard } from '../utils/clipboard'
 
 export interface ModelCategoryInfo {
@@ -25,80 +28,91 @@ export interface ModelCategoryInfo {
   label: string
   badge: string
   isChat: boolean
+  /** True for modalities actively served by Lapwing's multimodal proxy (image/TTS/STT/music/video). */
+  isSupportedMultimodal: boolean
   desc: string
   badgeStyle: string
 }
 
-export function getModelCategoryInfo(name: string): ModelCategoryInfo {
-  const nl = name.toLowerCase()
-  if (nl.includes('transcribe') || nl.includes('whisper') || nl.includes('voxtral')) {
-    return {
-      type: 'transcribe',
-      label: i18n.t('providers.cat_transcribe_label'),
-      badge: i18n.t('providers.cat_transcribe_badge'),
-      isChat: false,
-      desc: i18n.t('providers.cat_transcribe_desc'),
-      badgeStyle: 'bg-sky-50 text-label-sky-700 border-sky-200/80',
-    }
+// Matches backend containsBoundaryToken so short brand tokens like "kling"
+// never match inside "inkling" or "udio" inside "audio".
+function hasBoundaryToken(nl: string, tok: string): boolean {
+  let start = 0
+  while (true) {
+    const idx = nl.indexOf(tok, start)
+    if (idx === -1) return false
+    if (idx === 0) return true
+    const code = nl.charCodeAt(idx - 1)
+    if (code < 97 || code > 122) return true
+    start = idx + 1
   }
-  if (nl.includes('-tts') || nl.endsWith('-tts') || nl.includes('tts-preview')) {
+}
+
+export function getModelCategoryInfo(name: string): ModelCategoryInfo {
+  const nl = name.toLowerCase().trim()
+  if (
+    nl === 'tts' ||
+    nl.startsWith('tts/') ||
+    nl.startsWith('tts-') ||
+    nl.endsWith('/tts') ||
+    nl.includes('-tts') ||
+    nl.endsWith('-tts') ||
+    nl.includes('tts-preview') ||
+    nl.includes('tts-1') ||
+    nl.includes('text-to-speech') ||
+    nl.includes('kokoro') ||
+    nl.includes('chatterbox') ||
+    nl.includes('f5-tts') ||
+    nl.includes('dia-tts') ||
+    nl.includes('playai-tts')
+  ) {
     return {
       type: 'tts',
       label: i18n.t('providers.cat_tts_label'),
       badge: i18n.t('providers.cat_tts_badge'),
       isChat: false,
+      isSupportedMultimodal: true,
       desc: i18n.t('providers.cat_tts_desc'),
       badgeStyle: 'bg-purple-50 text-label-purple-700 border-purple-200/80',
     }
   }
-  if (nl.includes('lyria')) {
+  if (
+    nl.includes('transcribe') ||
+    nl.includes('whisper') ||
+    nl.includes('voxtral') ||
+    nl.includes('speech-to-text') ||
+    nl.includes('parakeet-') ||
+    nl.endsWith('-asr') ||
+    nl.includes('-asr-') ||
+    nl.includes('/asr')
+  ) {
+    return {
+      type: 'transcribe',
+      label: i18n.t('providers.cat_transcribe_label'),
+      badge: i18n.t('providers.cat_transcribe_badge'),
+      isChat: false,
+      isSupportedMultimodal: true,
+      desc: i18n.t('providers.cat_transcribe_desc'),
+      badgeStyle: 'bg-sky-50 text-label-sky-700 border-sky-200/80',
+    }
+  }
+  if (
+    ['lyria', 'suno', 'udio', 'musicgen'].some((tok) => hasBoundaryToken(nl, tok)) ||
+    nl.includes('diffrhythm') ||
+    nl.includes('stable-audio') ||
+    nl.includes('yue-') ||
+    nl.includes('/music') ||
+    nl.includes('-music') ||
+    nl.includes('music-')
+  ) {
     return {
       type: 'music',
       label: i18n.t('providers.cat_music_label'),
       badge: i18n.t('providers.cat_music_badge'),
       isChat: false,
+      isSupportedMultimodal: true,
       desc: i18n.t('providers.cat_music_desc'),
       badgeStyle: 'bg-pink-50 text-label-pink-700 border-pink-200/80',
-    }
-  }
-  if (nl.includes('omni')) {
-    return {
-      type: 'omni',
-      label: i18n.t('providers.cat_omni_label'),
-      badge: i18n.t('providers.cat_omni_badge'),
-      isChat: true,
-      desc: i18n.t('providers.cat_omni_desc'),
-      badgeStyle: 'bg-indigo-50 text-label-indigo-700 border-indigo-200/80',
-    }
-  }
-  if (nl.includes('fable') || nl.includes('claude')) {
-    return {
-      type: 'chat',
-      label: i18n.t('providers.cat_claude_label'),
-      badge: i18n.t('providers.cat_claude_badge'),
-      isChat: true,
-      desc: i18n.t('providers.cat_claude_desc'),
-      badgeStyle: 'bg-amber-50 text-label-amber-700 border-amber-200/80',
-    }
-  }
-  if (nl.includes('-video') || nl.includes('video-') || nl.includes('/video')) {
-    return {
-      type: 'video',
-      label: i18n.t('providers.cat_video_label'),
-      badge: i18n.t('providers.cat_video_badge'),
-      isChat: false,
-      desc: i18n.t('providers.cat_video_desc'),
-      badgeStyle: 'bg-rose-50 text-label-rose-700 border-rose-200/80',
-    }
-  }
-  if (nl.includes('image') || nl.includes('banana') || nl.includes('imagen')) {
-    return {
-      type: 'image',
-      label: i18n.t('providers.cat_image_label'),
-      badge: i18n.t('providers.cat_image_badge'),
-      isChat: false,
-      desc: i18n.t('providers.cat_image_desc'),
-      badgeStyle: 'bg-emerald-50 text-label-emerald-700 border-emerald-200/80',
     }
   }
   if (nl.includes('robotics')) {
@@ -107,6 +121,7 @@ export function getModelCategoryInfo(name: string): ModelCategoryInfo {
       label: i18n.t('providers.cat_robotics_label'),
       badge: i18n.t('providers.cat_robotics_badge'),
       isChat: false,
+      isSupportedMultimodal: false,
       desc: i18n.t('providers.cat_robotics_desc'),
       badgeStyle: 'bg-amber-50 text-label-amber-700 border-amber-200/80',
     }
@@ -117,19 +132,133 @@ export function getModelCategoryInfo(name: string): ModelCategoryInfo {
       label: i18n.t('providers.cat_computer_use_label'),
       badge: i18n.t('providers.cat_computer_use_badge'),
       isChat: false,
+      isSupportedMultimodal: false,
       desc: i18n.t('providers.cat_computer_use_desc'),
       badgeStyle: 'bg-indigo-50 text-label-indigo-700 border-indigo-200/80',
     }
   }
-  if (nl.includes('embedding') || nl.includes('nv-embed') || nl.includes('nvclip') || nl.includes('rerank')) {
+  if (
+    nl.includes('embedding') ||
+    nl.includes('nv-embed') ||
+    nl.includes('nvclip') ||
+    nl.includes('-embed') ||
+    nl.includes('embed-') ||
+    nl.includes('/embed') ||
+    nl.includes('rerank') ||
+    nl.includes('moderation') ||
+    nl.includes('-ocr') ||
+    nl.includes('ocr-') ||
+    nl.includes('/ocr') ||
+    nl.includes('detector') ||
+    nl.includes('classifier')
+  ) {
     const isRerank = nl.includes('rerank')
+    const isEmbed =
+      nl.includes('embedding') ||
+      nl.includes('nv-embed') ||
+      nl.includes('nvclip') ||
+      nl.includes('-embed') ||
+      nl.includes('embed-') ||
+      nl.includes('/embed')
+    const isModeration = nl.includes('moderation')
+    const isOcr = nl.includes('-ocr') || nl.includes('ocr-') || nl.includes('/ocr')
+    const label = isRerank
+      ? 'Rerank'
+      : isEmbed
+        ? i18n.t('providers.cat_embedding_label')
+        : isModeration
+          ? 'Moderation'
+          : isOcr
+            ? 'OCR'
+            : i18n.t('providers.cat_embedding_label')
+    const badge = isRerank
+      ? 'Rerank'
+      : isEmbed
+        ? 'Embedding'
+        : isModeration
+          ? 'Moderation'
+          : isOcr
+            ? 'OCR'
+            : 'Classifier'
     return {
       type: 'other',
-      label: isRerank ? 'Rerank' : i18n.t('providers.cat_embedding_label'),
-      badge: isRerank ? 'Rerank' : 'Embedding',
+      label,
+      badge,
       isChat: false,
+      isSupportedMultimodal: false,
       desc: isRerank ? i18n.t('providers.cat_rerank_desc') : i18n.t('providers.cat_embedding_desc'),
       badgeStyle: 'bg-slate-100 text-label-slate-700 border-slate-200/80',
+    }
+  }
+  if (
+    nl.includes('-video') ||
+    nl.includes('video-') ||
+    nl.includes('/video') ||
+    nl.includes('/veo') ||
+    nl.includes('/sora') ||
+    nl === 'sora' ||
+    nl === 'veo' ||
+    nl === 'veo-2' ||
+    nl === 'veo-3' ||
+    nl.includes('ltx-video') ||
+    nl.includes('hunyuan-video') ||
+    ['veo-', 'veo3', 'veo2', 'sora-', 'kling', 'hailuo', 'seedance', 'cogvideo', 'runway', 'vidu', 'wan2', 'wan-', 'wan/', 'happywan', 'mochi-', 'pika-'].some((tok) =>
+      hasBoundaryToken(nl, tok)
+    )
+  ) {
+    return {
+      type: 'video',
+      label: i18n.t('providers.cat_video_label'),
+      badge: i18n.t('providers.cat_video_badge'),
+      isChat: false,
+      isSupportedMultimodal: true,
+      desc: i18n.t('providers.cat_video_desc'),
+      badgeStyle: 'bg-rose-50 text-label-rose-700 border-rose-200/80',
+    }
+  }
+  if (
+    nl.includes('image') ||
+    nl.includes('banana') ||
+    nl.includes('imagen') ||
+    nl.includes('dall-e') ||
+    nl.includes('stable-diffusion') ||
+    nl.includes('gpt-image') ||
+    nl.includes('aura-flow') ||
+    nl.includes('z-image') ||
+    ['dalle', 'flux', 'sdxl', 'sd3', 'ideogram', 'recraft', 'hidream', 'seedream', 'midjourney', 'kontext'].some((tok) =>
+      hasBoundaryToken(nl, tok)
+    )
+  ) {
+    return {
+      type: 'image',
+      label: i18n.t('providers.cat_image_label'),
+      badge: i18n.t('providers.cat_image_badge'),
+      isChat: false,
+      isSupportedMultimodal: true,
+      desc: i18n.t('providers.cat_image_desc'),
+      badgeStyle: 'bg-emerald-50 text-label-emerald-700 border-emerald-200/80',
+    }
+  }
+  if (nl.includes('omni')) {
+    return {
+      type: 'omni',
+      label: i18n.t('providers.cat_omni_label'),
+      badge: i18n.t('providers.cat_omni_badge'),
+      isChat: true,
+      isSupportedMultimodal: false,
+      desc: i18n.t('providers.cat_omni_desc'),
+      badgeStyle: 'bg-indigo-50 text-label-indigo-700 border-indigo-200/80',
+    }
+  }
+  if (nl.includes('fable') || nl.includes('claude')) {
+    return {
+      type: 'chat',
+      label: i18n.t('providers.cat_claude_label'),
+      badge: i18n.t('providers.cat_claude_badge'),
+      isChat: true,
+      isSupportedMultimodal: false,
+      desc: i18n.t('providers.cat_claude_desc'),
+      badgeStyle: 'bg-amber-50 text-label-amber-700 border-amber-200/80',
     }
   }
   return {
@@ -137,9 +266,15 @@ export function getModelCategoryInfo(name: string): ModelCategoryInfo {
     label: i18n.t('providers.cat_chat_label'),
     badge: 'Chat',
     isChat: true,
+    isSupportedMultimodal: false,
     desc: i18n.t('providers.cat_chat_desc'),
     badgeStyle: 'bg-violet-50 text-label-violet-700 border-violet-200/80',
   }
+}
+
+export function isDefaultEnabledModel(name: string): boolean {
+  const cat = getModelCategoryInfo(name)
+  return cat.isChat || cat.isSupportedMultimodal
 }
 
 export const isFreeModelId = (name: string): boolean => name.toLowerCase().includes('free')
@@ -226,6 +361,7 @@ export type ModelBatchToggleMode =
 export interface ProviderModelSelectorProps {
   resetKey: string
   items: ModelSelectorItem[]
+  modelScores?: Record<string, ModelScoreEntry>
 
   headerExtraLeft?: React.ReactNode
   headerBadge?: React.ReactNode
@@ -244,6 +380,8 @@ export interface ProviderModelSelectorProps {
 
   onBatchProbe: (targetModelNames: string[], opts?: { isFilteredSubset?: boolean }) => void
   onStopBatchProbe?: () => void
+  hideFetch?: boolean
+  hideBatchProbe?: boolean
   batchProbing: boolean
   batchProbeDisabled?: boolean
   batchProbeEmphasized?: boolean
@@ -252,6 +390,7 @@ export interface ProviderModelSelectorProps {
   canAutoFetchWhenEmpty?: boolean
   batchProgress: ModelBatchProgress | null
   onTestSingle: (modelName: string) => void
+  onOpenPlayground?: (modelName: string, modality: ModelCategoryInfo['type']) => void
 
   onSave?: () => void
   saving?: boolean
@@ -266,6 +405,7 @@ export interface ProviderModelSelectorProps {
   newModelInput: string
   onNewModelInputChange: (value: string) => void
   onAddModels: () => void
+  onQuickAddModel?: (modelName: string) => void
   onRemoveModel?: (modelName: string) => void
   canRemoveLastModel?: boolean
   addInputTourId?: string
@@ -277,6 +417,7 @@ export interface ProviderModelSelectorProps {
 export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   resetKey,
   items,
+  modelScores,
   headerExtraLeft,
   headerBadge,
   hint,
@@ -291,6 +432,8 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   fetchTourId,
   onBatchProbe,
   onStopBatchProbe,
+  hideFetch = false,
+  hideBatchProbe = false,
   batchProbing,
   batchProbeDisabled = false,
   batchProbeEmphasized = true,
@@ -299,6 +442,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   canAutoFetchWhenEmpty = false,
   batchProgress,
   onTestSingle,
+  onOpenPlayground,
   onSave,
   saving = false,
   hasUnsavedChanges = false,
@@ -310,6 +454,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   newModelInput,
   onNewModelInputChange,
   onAddModels,
+  onQuickAddModel,
   onRemoveModel,
   canRemoveLastModel = false,
   addInputTourId,
@@ -318,8 +463,9 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
 }) => {
   const { t } = useTranslation()
 
-  const [viewFilter, setViewFilter] = useState<'all' | 'selected' | 'unselected' | 'free' | 'paid' | 'special'>('all')
+  const [viewFilter, setViewFilter] = useState<'all' | 'selected' | 'unselected' | 'free' | 'paid' | 'multimodal' | 'special'>('all')
   const [healthSort, setHealthSort] = useState<'default' | 'avail_first' | 'unavail_first'>('default')
+  const [scoreSort, setScoreSort] = useState<'none' | 'desc'>('none')
   const [searchKeyword, setSearchKeyword] = useState('')
   const [quickMenuOpen, setQuickMenuOpen] = useState(false)
   const [expandedErrorModel, setExpandedErrorModel] = useState<string | null>(null)
@@ -329,6 +475,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   useEffect(() => {
     setViewFilter('all')
     setHealthSort('default')
+    setScoreSort('none')
     setSearchKeyword('')
     setQuickMenuOpen(false)
     setExpandedErrorModel(null)
@@ -357,13 +504,23 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   }, [quickMenuOpen])
 
   const derived = useMemo(() => {
-    const special = items.filter((item) => !getModelCategoryInfo(item.name).isChat)
+    const multimodal = items.filter((item) => getModelCategoryInfo(item.name).isSupportedMultimodal)
+    const special = items.filter((item) => {
+      const c = getModelCategoryInfo(item.name)
+      return !c.isChat && !c.isSupportedMultimodal
+    })
     const free = items.filter((item) => isFreeModelId(item.name))
     const paid = items.filter((item) => !isFreeModelId(item.name))
     const hasBothTiers = free.length > 0 && paid.length > 0
 
     const selected = items.filter((item) => item.enabled)
     const unselected = items.filter((item) => !item.enabled)
+    const inPoolCount = items.filter((item) => {
+      if (!item.enabled) return false
+      const c = getModelCategoryInfo(item.name)
+      if (c.isSupportedMultimodal) return true
+      return c.isChat && item.status === 'success'
+    }).length
 
     const probedHealthyCount = items.filter(
       (item) => getModelCategoryInfo(item.name).isChat && item.status === 'success'
@@ -375,14 +532,16 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
       (item) => getModelCategoryInfo(item.name).isChat && item.status === 'error' && item.enabled
     ).length
 
-    const effectiveFilter: 'all' | 'selected' | 'unselected' | 'free' | 'paid' | 'special' =
+    const effectiveFilter: 'all' | 'selected' | 'unselected' | 'free' | 'paid' | 'multimodal' | 'special' =
       (viewFilter === 'free' || viewFilter === 'paid') && !hasBothTiers
         ? 'all'
         : viewFilter === 'unselected' && hasBothTiers
           ? 'all'
-          : viewFilter === 'special' && special.length === 0
+          : viewFilter === 'multimodal' && multimodal.length === 0
             ? 'all'
-            : viewFilter
+            : viewFilter === 'special' && special.length === 0
+              ? 'all'
+              : viewFilter
 
     const kw = searchKeyword.trim().toLowerCase()
     let filtered = items.filter((item) => {
@@ -390,12 +549,30 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
       if (effectiveFilter === 'unselected' && item.enabled) return false
       if (effectiveFilter === 'free' && !isFreeModelId(item.name)) return false
       if (effectiveFilter === 'paid' && isFreeModelId(item.name)) return false
-      if (effectiveFilter === 'special' && getModelCategoryInfo(item.name).isChat) return false
+      if (effectiveFilter === 'multimodal' && !getModelCategoryInfo(item.name).isSupportedMultimodal) return false
+      if (effectiveFilter === 'special') {
+        const c = getModelCategoryInfo(item.name)
+        if (c.isChat || c.isSupportedMultimodal) return false
+      }
       if (kw && !item.name.toLowerCase().includes(kw)) return false
       return true
     })
 
-    if (healthSort !== 'default') {
+    const hasAnyScore = Boolean(
+      modelScores &&
+      items.some((item) => getModelCategoryInfo(item.name).isChat && getScoreSortValue(modelScores[item.name]) >= 0)
+    )
+
+    if (scoreSort === 'desc' && modelScores) {
+      filtered = [...filtered].sort((a, b) => {
+        const sA = getModelCategoryInfo(a.name).isChat ? getScoreSortValue(modelScores[a.name]) : -1
+        const sB = getModelCategoryInfo(b.name).isChat ? getScoreSortValue(modelScores[b.name]) : -1
+        if (sA < 0 && sB < 0) return 0
+        if (sA < 0) return 1
+        if (sB < 0) return -1
+        return sB - sA
+      })
+    } else if (healthSort !== 'default') {
       const rank = (item: ModelSelectorItem) => {
         const isChat = getModelCategoryInfo(item.name).isChat
         if (!isChat) return 1
@@ -411,20 +588,23 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
       effectiveFilter === 'unselected'
         ? filtered
         : (() => {
-            const selectedInView = filtered.filter((item) => item.enabled)
-            const hasSelectedChat = selectedInView.some((item) => getModelCategoryInfo(item.name).isChat)
-            return hasSelectedChat ? selectedInView : filtered
-          })()
+          const selectedInView = filtered.filter((item) => item.enabled)
+          const hasSelectedChat = selectedInView.some((item) => getModelCategoryInfo(item.name).isChat)
+          return hasSelectedChat ? selectedInView : filtered
+        })()
     const batchTargetChatCount = batchTargets.filter((item) => getModelCategoryInfo(item.name).isChat).length
     const isBatchSubset = batchTargets.length < items.length
 
     return {
+      multimodal,
       special,
       free,
       paid,
       hasBothTiers,
+      hasAnyScore,
       selected,
       unselected,
+      inPoolCount,
       probedHealthyCount,
       probedErrorCount,
       enabledFailedCount,
@@ -434,7 +614,7 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
       batchTargetChatCount,
       isBatchSubset,
     }
-  }, [items, viewFilter, healthSort, searchKeyword])
+  }, [items, viewFilter, healthSort, scoreSort, searchKeyword, modelScores])
 
   const hasProbedSummary = derived.probedHealthyCount > 0 || derived.probedErrorCount > 0
   const hasSearchFilter = searchKeyword.trim().length > 0
@@ -447,15 +627,15 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
   const hasAnyQuickSelectItem = derived.hasBothTiers || showQuickSearchOnly
 
   const viewTabs: Array<{
-    key: 'all' | 'selected' | 'unselected' | 'free' | 'paid' | 'special'
+    key: 'all' | 'selected' | 'unselected' | 'free' | 'paid' | 'multimodal' | 'special'
     label: string
     count: number
     dotClass?: string
   }> = [
-    { key: 'all', label: t('providers.modal_model_tier_all'), count: items.length },
-    { key: 'selected', label: t('providers.filter_selected'), count: derived.selected.length },
-    ...(derived.hasBothTiers
-      ? [
+      { key: 'all', label: t('providers.modal_model_tier_all'), count: items.length },
+      { key: 'selected', label: t('providers.filter_selected'), count: derived.selected.length },
+      ...(derived.hasBothTiers
+        ? [
           {
             key: 'free' as const,
             label: t('providers.modal_model_tier_free'),
@@ -468,23 +648,32 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
             count: derived.paid.length,
           },
         ]
-      : [
+        : [
           {
             key: 'unselected' as const,
             label: t('providers.filter_unselected'),
             count: derived.unselected.length,
           },
         ]),
-    ...(derived.special.length > 0
-      ? [
+      ...(derived.multimodal.length > 0
+        ? [
+          {
+            key: 'multimodal' as const,
+            label: t('providers.filter_multimodal_short'),
+            count: derived.multimodal.length,
+          },
+        ]
+        : []),
+      ...(derived.special.length > 0
+        ? [
           {
             key: 'special' as const,
             label: t('providers.filter_special_short'),
             count: derived.special.length,
           },
         ]
-      : []),
-  ]
+        : []),
+    ]
 
   const handleBatchToggle = (mode: ModelBatchToggleMode) => {
     if (batchProbing) return
@@ -623,59 +812,61 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-              <button
-                type="button"
-                data-tour={fetchTourId}
-                onClick={onFetch}
-                disabled={fetching || fetchDisabled}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-panel text-label-slate-700 hover:bg-slate-50 text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
-                title={fetchTitle}
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${fetching ? 'animate-spin text-label-violet-600' : 'text-label-slate-500'}`} />
-                <span>{fetching ? t('providers.modal_fetching') : fetchLabel}</span>
-              </button>
+              {!hideFetch && (
+                <button
+                  type="button"
+                  data-tour={fetchTourId}
+                  onClick={onFetch}
+                  disabled={fetching || fetchDisabled}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-panel text-label-slate-700 hover:bg-slate-50 text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
+                  title={fetchTitle}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${fetching ? 'animate-spin text-label-violet-600' : 'text-label-slate-500'}`} />
+                  <span>{fetching ? t('providers.modal_fetching') : fetchLabel}</span>
+                </button>
+              )}
 
-              <button
-                type="button"
-                data-tour={batchProbeTourId}
-                onClick={() =>
-                  onBatchProbe(
-                    items.length === 0 ? [] : derived.batchTargets.map((item) => item.name),
-                    { isFilteredSubset: searchKeyword.trim() !== '' || derived.effectiveFilter !== 'all' }
-                  )
-                }
-                disabled={
-                  batchProbing ||
-                  fetching ||
-                  batchProbeDisabled ||
-                  (items.length === 0 ? !canAutoFetchWhenEmpty : derived.batchTargetChatCount === 0)
-                }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50 ${
-                  batchProbeEmphasized
+              {!hideBatchProbe && (
+                <button
+                  type="button"
+                  data-tour={batchProbeTourId}
+                  onClick={() =>
+                    onBatchProbe(
+                      items.length === 0 ? [] : derived.batchTargets.map((item) => item.name),
+                      { isFilteredSubset: searchKeyword.trim() !== '' || derived.effectiveFilter !== 'all' }
+                    )
+                  }
+                  disabled={
+                    batchProbing ||
+                    fetching ||
+                    batchProbeDisabled ||
+                    (items.length === 0 ? !canAutoFetchWhenEmpty : derived.batchTargetChatCount === 0)
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50 ${batchProbeEmphasized
                     ? 'bg-violet-50 hover:bg-violet-100 text-label-violet-700 border border-violet-200/80'
                     : 'bg-panel hover:bg-slate-50 text-label-slate-700 border border-slate-200'
-                }`}
-                title={t('providers.tip_batch_probe')}
-              >
-                {batchProbing ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-label-violet-600" />
-                ) : (
-                  <Zap
-                    className={`w-3.5 h-3.5 ${
-                      batchProbeEmphasized
+                    }`}
+                  title={t('providers.tip_batch_probe')}
+                >
+                  {batchProbing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-label-violet-600" />
+                  ) : (
+                    <Zap
+                      className={`w-3.5 h-3.5 ${batchProbeEmphasized
                         ? 'text-label-violet-600 fill-violet-600'
                         : 'text-label-slate-500'
-                    }`}
-                  />
-                )}
-                <span>
-                  {batchProbing && batchProgress
-                    ? `${t('providers.btn_batch_probing')} ${batchProgress.completed}/${batchProgress.total}`
-                    : derived.isBatchSubset
-                      ? t('providers.btn_batch_probe_filtered', { count: derived.batchTargetChatCount })
-                      : batchProbeLabel || t('providers.btn_batch_probe')}
-                </span>
-              </button>
+                        }`}
+                    />
+                  )}
+                  <span>
+                    {batchProbing && batchProgress
+                      ? `${t('providers.btn_batch_probing')} ${batchProgress.completed}/${batchProgress.total}`
+                      : derived.isBatchSubset
+                        ? t('providers.btn_batch_probe_filtered', { count: derived.batchTargetChatCount })
+                        : batchProbeLabel || t('providers.btn_batch_probe')}
+                  </span>
+                </button>
+              )}
 
               {derived.enabledFailedCount > 0 && (
                 <button
@@ -695,11 +886,10 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                   type="button"
                   onClick={onSave}
                   disabled={saving || batchProbing}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95 disabled:opacity-50 ${
-                    hasUnsavedChanges
-                      ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-xs ring-2 ring-violet-500/25'
-                      : 'bg-panel hover:bg-slate-50 text-label-slate-700 border border-slate-200 shadow-2xs'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95 disabled:opacity-50 ${hasUnsavedChanges
+                    ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-xs ring-2 ring-violet-500/25'
+                    : 'bg-panel hover:bg-slate-50 text-label-slate-700 border border-slate-200 shadow-2xs'
+                    }`}
                   title={batchProbing ? t('providers.tip_save_status_busy') : t('providers.tip_save_status')}
                 >
                   {saving || batchProbing ? (
@@ -739,11 +929,10 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                       role="radio"
                       aria-checked={active}
                       onClick={() => setViewFilter(tab.key)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs transition-all whitespace-nowrap cursor-pointer ${
-                        active
-                          ? 'bg-panel text-label-slate-900 shadow-2xs font-semibold'
-                          : 'text-label-slate-500 hover:text-label-slate-800 font-medium'
-                      }`}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs transition-all whitespace-nowrap cursor-pointer ${active
+                        ? 'bg-panel text-label-slate-900 shadow-2xs font-semibold'
+                        : 'text-label-slate-500 hover:text-label-slate-800 font-medium'
+                        }`}
                     >
                       {tab.dotClass && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.dotClass}`} />}
                       <span>{tab.label}</span>
@@ -761,18 +950,16 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                     aria-haspopup="menu"
                     aria-expanded={quickMenuOpen}
                     onClick={() => setQuickMenuOpen((prev) => !prev)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap ${
-                      quickMenuOpen
-                        ? 'bg-slate-100 border-slate-300 text-label-slate-900'
-                        : 'bg-panel border-slate-200/90 hover:border-slate-300 hover:bg-slate-50 text-label-slate-700'
-                    }`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition-all shadow-2xs cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap ${quickMenuOpen
+                      ? 'bg-slate-100 border-slate-300 text-label-slate-900'
+                      : 'bg-panel border-slate-200/90 hover:border-slate-300 hover:bg-slate-50 text-label-slate-700'
+                      }`}
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5 text-label-slate-500 shrink-0" />
                     <span>{t('providers.modal_model_quick_select')}</span>
                     <ChevronDown
-                      className={`w-3.5 h-3.5 text-label-slate-400 transition-transform duration-150 ${
-                        quickMenuOpen ? 'rotate-180' : ''
-                      }`}
+                      className={`w-3.5 h-3.5 text-label-slate-400 transition-transform duration-150 ${quickMenuOpen ? 'rotate-180' : ''
+                        }`}
                     />
                   </button>
 
@@ -859,17 +1046,15 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
               <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-50/90 border border-slate-200/80 text-[11px] font-mono">
                 <div className="flex-1 h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
                   <div
-                    className={`h-full transition-all duration-200 rounded-full ${
-                      batchProgress.rateLimitedSlowdown
-                        ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-violet-500'
-                        : 'bg-gradient-to-r from-violet-500 via-indigo-500 to-emerald-500'
-                    }`}
+                    className={`h-full transition-all duration-200 rounded-full ${batchProgress.rateLimitedSlowdown
+                      ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-violet-500'
+                      : 'bg-gradient-to-r from-violet-500 via-indigo-500 to-emerald-500'
+                      }`}
                     style={{
-                      width: `${
-                        batchProgress.total > 0
-                          ? Math.min(100, Math.round((batchProgress.completed / batchProgress.total) * 100))
-                          : 0
-                      }%`,
+                      width: `${batchProgress.total > 0
+                        ? Math.min(100, Math.round((batchProgress.completed / batchProgress.total) * 100))
+                        : 0
+                        }%`,
                     }}
                   />
                 </div>
@@ -944,16 +1129,34 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
               ) : (
                 <>
                   <p>{t('providers.empty_filtered_models')}</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewFilter('all')
-                      setSearchKeyword('')
-                    }}
-                    className="px-3.5 py-1.5 rounded-xl bg-panel border border-slate-200 text-label-violet-600 font-medium hover:bg-violet-50 transition-all cursor-pointer shadow-2xs"
-                  >
-                    {t('providers.btn_reset_filters')}
-                  </button>
+                  <div className="inline-flex flex-wrap items-center justify-center gap-2">
+                    {onQuickAddModel && searchKeyword.trim() && (
+                      <button
+                        type="button"
+                        disabled={batchProbing}
+                        onClick={() => {
+                          const toAdd = searchKeyword.trim()
+                          onQuickAddModel(toAdd)
+                          setViewFilter('all')
+                          setSearchKeyword('')
+                        }}
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-semibold transition-all cursor-pointer shadow-2xs disabled:opacity-50"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{t('providers.btn_quick_add_query', { query: searchKeyword.trim() })}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewFilter('all')
+                        setSearchKeyword('')
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-panel border border-slate-200 text-label-violet-600 font-medium hover:bg-violet-50 transition-all cursor-pointer shadow-2xs"
+                    >
+                      {t('providers.btn_reset_filters')}
+                    </button>
+                  </div>
                 </>
               )}
             </div>
@@ -975,11 +1178,34 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                           ariaLabel={t('providers.tip_select_all_visible_models')}
                         />
                       </th>
-                      <th className="py-2 pr-3 text-left font-medium">{t('providers.col_model_id')}</th>
+                      <th className="py-2 pr-3 text-left font-medium">
+                        <div className="flex items-center justify-between gap-2">
+                          <span>{t('providers.col_model_id')}</span>
+                          {derived.hasAnyScore && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHealthSort('default')
+                                setScoreSort((prev) => (prev === 'none' ? 'desc' : 'none'))
+                              }}
+                              title={t('models.tip_sort_aa_score')}
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] transition-colors cursor-pointer whitespace-nowrap ${
+                                scoreSort === 'desc'
+                                  ? 'bg-violet-100 text-label-violet-700 font-semibold'
+                                  : 'text-label-slate-500 hover:text-label-slate-800 hover:bg-slate-200/60'
+                              }`}
+                            >
+                              <span>{t('models.th_aa_score')}</span>
+                              <ArrowUpDown className="w-3 h-3 opacity-75" />
+                            </button>
+                          )}
+                        </div>
+                      </th>
                       <th className="w-36 sm:w-40 px-2 py-2 text-left font-medium whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            setScoreSort('none')
                             setHealthSort((prev) =>
                               prev === 'default'
                                 ? 'avail_first'
@@ -987,18 +1213,16 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                                   ? 'unavail_first'
                                   : 'default'
                             )
-                          }
+                          }}
                           title={t('providers.tip_sort_availability')}
-                          className={`inline-flex items-center gap-1 hover:text-label-slate-800 transition-colors cursor-pointer ${
-                            healthSort !== 'default' ? 'text-label-violet-700 font-semibold' : ''
-                          }`}
+                          className={`inline-flex items-center gap-1 hover:text-label-slate-800 transition-colors cursor-pointer ${healthSort !== 'default' ? 'text-label-violet-700 font-semibold' : ''
+                            }`}
                         >
                           <span>{t('providers.col_model_availability')}</span>
                           {healthSort !== 'default' && (
                             <span
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                healthSort === 'avail_first' ? 'bg-emerald-500' : 'bg-rose-500'
-                              }`}
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${healthSort === 'avail_first' ? 'bg-emerald-500' : 'bg-rose-500'
+                                }`}
                             />
                           )}
                           <ArrowUpDown className="w-3 h-3 opacity-70" />
@@ -1025,13 +1249,12 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                               if (batchProbing || shouldIgnoreTableRowToggle(e)) return
                               onToggleModel(mName)
                             }}
-                            className={`group/row transition-colors cursor-pointer ${
-                              item.enabled
-                                ? effectiveStatus === 'error'
-                                  ? 'bg-rose-50/20 hover:bg-rose-50/40'
-                                  : 'bg-panel hover:bg-slate-50/90'
-                                : 'bg-slate-50/35 hover:bg-slate-100/60'
-                            }`}
+                            className={`group/row transition-colors cursor-pointer ${item.enabled
+                              ? effectiveStatus === 'error'
+                                ? 'bg-rose-50/20 hover:bg-rose-50/40'
+                                : 'bg-panel hover:bg-slate-50/90'
+                              : 'bg-slate-50/35 hover:bg-slate-100/60'
+                              }`}
                           >
                             <td className="px-3 py-2 text-center align-middle">
                               <Checkbox
@@ -1045,9 +1268,8 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                             <td className="py-2 pr-3 align-middle">
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <span
-                                  className={`font-mono text-xs truncate select-text ${
-                                    item.enabled ? 'font-medium text-label-slate-800' : 'text-label-slate-400'
-                                  }`}
+                                  className={`font-mono text-xs truncate select-text ${item.enabled ? 'font-medium text-label-slate-800' : 'text-label-slate-400'
+                                    }`}
                                   title={mName}
                                 >
                                   {mName}
@@ -1057,9 +1279,13 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                                     {t('providers.modal_model_tier_free')}
                                   </span>
                                 )}
+                                {cat.isChat && modelScores?.[mName] && (
+                                  <ModelScoreBadge modelId={mName} entry={modelScores[mName]} size="xs" />
+                                )}
                                 {!cat.isChat && (
                                   <span
-                                    className={`px-1.5 py-0.2 rounded text-[9px] font-medium border shrink-0 ${cat.badgeStyle}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className={`px-1.5 py-0.2 rounded text-[9px] font-medium border shrink-0 cursor-default ${cat.badgeStyle}`}
                                     title={cat.desc}
                                   >
                                     {cat.badge}
@@ -1082,6 +1308,36 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                                     <span className="truncate">{t('cloud.model_deprecated_badge')}</span>
                                   </span>
+                                ) : cat.isSupportedMultimodal ? (
+                                  item.enabled ? (
+                                    <span
+                                      className="inline-flex items-center gap-1.5 text-label-emerald-700 font-medium truncate"
+                                      title={t('providers.tip_multimodal_skip', { desc: cat.desc })}
+                                    >
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                      <span className="truncate">
+                                        {cat.type === 'image'
+                                          ? t('providers.status_pool_image')
+                                          : cat.type === 'tts'
+                                            ? t('providers.status_pool_tts')
+                                            : cat.type === 'transcribe'
+                                              ? t('providers.status_pool_stt')
+                                              : cat.type === 'music'
+                                                ? t('providers.status_pool_music')
+                                                : cat.type === 'video'
+                                                  ? t('providers.status_pool_video')
+                                                  : t('providers.status_multimodal_ready')}
+                                      </span>
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center gap-1.5 text-label-slate-400 truncate"
+                                      title={t('providers.tip_multimodal_enable')}
+                                    >
+                                      <span className="w-1.5 h-1.5 rounded-full bg-slate-300 shrink-0" />
+                                      <span className="truncate">{t('providers.status_multimodal_off')}</span>
+                                    </span>
+                                  )
                                 ) : item.status === 'success' ? (
                                   <span className="inline-flex items-center gap-1.5 text-label-emerald-600 font-medium font-mono whitespace-nowrap">
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
@@ -1124,9 +1380,8 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                                             {errDisplay.preview}
                                           </span>
                                           <ChevronDown
-                                            className={`w-3 h-3 shrink-0 opacity-65 transition-transform ${
-                                              isErrorExpanded ? 'rotate-180' : ''
-                                            }`}
+                                            className={`w-3 h-3 shrink-0 opacity-65 transition-transform ${isErrorExpanded ? 'rotate-180' : ''
+                                              }`}
                                           />
                                         </button>
                                       )
@@ -1149,26 +1404,43 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                             </td>
                             <td className="px-3 py-2 text-right align-middle">
                               <div className="inline-flex items-center justify-end gap-0.5">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    onTestSingle(mName)
-                                  }}
-                                  disabled={item.status === 'testing'}
-                                  className="p-1 rounded-lg text-label-slate-400 hover:text-label-violet-600 hover:bg-violet-50 transition-colors cursor-pointer disabled:opacity-50"
-                                  title={
-                                    cat.isChat
-                                      ? t('providers.tip_test_single')
-                                      : t('providers.tip_non_text', { desc: cat.desc })
-                                  }
-                                >
-                                  {item.status === 'testing' ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-label-violet-600" />
-                                  ) : (
-                                    <Play className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
+                                {cat.isSupportedMultimodal && onOpenPlayground ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      onOpenPlayground(mName, cat.type)
+                                    }}
+                                    className="p-1 rounded-lg text-label-slate-400 hover:text-label-violet-600 hover:bg-violet-50 transition-colors cursor-pointer"
+                                    aria-label={t('providers.tip_open_playground_media')}
+                                    title={t('providers.tip_open_playground_media')}
+                                  >
+                                    <ArrowUpRight className="w-3.5 h-3.5" />
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      onTestSingle(mName)
+                                    }}
+                                    disabled={item.status === 'testing'}
+                                    className="p-1 rounded-lg text-label-slate-400 hover:text-label-violet-600 hover:bg-violet-50 transition-colors cursor-pointer disabled:opacity-50"
+                                    title={
+                                      cat.isChat
+                                        ? t('providers.tip_test_single')
+                                        : cat.isSupportedMultimodal
+                                          ? t('providers.tip_multimodal_skip', { desc: cat.desc })
+                                          : t('providers.tip_non_text', { desc: cat.desc })
+                                    }
+                                  >
+                                    {item.status === 'testing' ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin text-label-violet-600" />
+                                    ) : (
+                                      <Play className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                )}
                                 {allowRowRemove && (
                                   <button
                                     type="button"
@@ -1267,39 +1539,32 @@ export const ProviderModelSelector: React.FC<ProviderModelSelectorProps> = ({
                     </button>
                   )}
                 </div>
-                <div className="flex items-center gap-2.5 ml-auto">
-                  <span className="text-label-slate-400 font-mono">
+                <div className="flex items-center gap-2 ml-auto text-[11px] font-mono tabular-nums text-label-slate-500">
+                  <span className="text-label-slate-400">
                     {t('providers.table_models_showing', {
                       shown: derived.filtered.length,
                       total: items.length,
                     })}
                   </span>
-                  {(() => {
-                    const marker = '__LAPWING_SELECTED__'
-                    const [before, after] = t('providers.table_models_selected_footer', {
-                      selected: marker,
-                    }).split(marker)
-                    const hasSelected = derived.selected.length > 0
-                    return (
-                      <span
-                        className={`inline-flex items-center gap-1 font-medium ${
-                          hasSelected ? 'text-label-violet-700' : 'text-label-amber-700'
-                        }`}
-                      >
-                        {before && <span>{before.trim()}</span>}
-                        <span
-                          className={`inline-flex items-center justify-center min-w-[1.5rem] px-1.5 py-0.5 rounded-md text-sm font-bold font-mono tabular-nums leading-none ${
-                            hasSelected
-                              ? 'bg-violet-100 text-label-violet-800 border border-violet-200/90'
-                              : 'bg-amber-100 text-label-amber-800 border border-amber-200/90'
-                          }`}
-                        >
-                          {derived.selected.length}
-                        </span>
-                        {after && <span>{after.trim()}</span>}
-                      </span>
-                    )
-                  })()}
+                  <span className="text-slate-300">·</span>
+                  {derived.selected.length === 0 ? (
+                    <span className="font-sans text-label-amber-700 font-medium">
+                      {t('providers.table_models_footer_none')}
+                    </span>
+                  ) : derived.inPoolCount === derived.selected.length ? (
+                    <span className="font-sans text-label-slate-600">
+                      {t('providers.table_models_footer_all_pooled', {
+                        selected: derived.selected.length,
+                      })}
+                    </span>
+                  ) : (
+                    <span className="font-sans text-label-slate-600">
+                      {t('providers.table_models_footer_partial_pooled', {
+                        selected: derived.selected.length,
+                        inPool: derived.inPoolCount,
+                      })}
+                    </span>
+                  )}
                   {autoSaveStatus === 'saving' && (
                     <span className="inline-flex items-center gap-1 text-label-slate-400">
                       <Loader2 className="w-3 h-3 animate-spin" />

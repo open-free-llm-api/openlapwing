@@ -33,14 +33,15 @@ func Event(ctx context.Context, event string, fields map[string]interface{}) {
 	b, _ := json.Marshal(out)
 	log.Print(string(b))
 }
+
 type redactedHTTPError struct {
 	msg        string
 	statusCode int
 	retryAfter time.Duration
 }
 
-func (e *redactedHTTPError) Error() string { return e.msg }
-func (e *redactedHTTPError) HTTPStatusCode() int { return e.statusCode }
+func (e *redactedHTTPError) Error() string                     { return e.msg }
+func (e *redactedHTTPError) HTTPStatusCode() int               { return e.statusCode }
 func (e *redactedHTTPError) RetryAfterDuration() time.Duration { return e.retryAfter }
 
 func Redact(err error, secrets ...string) error {

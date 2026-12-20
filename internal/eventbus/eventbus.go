@@ -81,4 +81,3 @@ func (b *EventBus) Emit(key EventKey, payload interface{}) {
 		}
 	}
 }
-

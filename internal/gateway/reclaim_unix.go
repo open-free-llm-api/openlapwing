@@ -12,7 +12,17 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/open-free-llm-api/lapwing/internal/config"
 )
+
+func runHostCommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	if hostEnv := config.HostCommandEnv(); hostEnv != nil {
+		cmd.Env = hostEnv
+	}
+	return cmd
+}
 
 func findPortListeners(port int) []portListener {
 	pids := findPortPIDsLsof(port)
@@ -38,7 +48,7 @@ func findPortListeners(port int) []portListener {
 func findPortPIDsLsof(port int) []int {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "lsof", "-t", "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN").Output()
+	out, err := runHostCommandContext(ctx, "lsof", "-t", "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN").Output()
 	if err != nil {
 		return nil
 	}
@@ -57,7 +67,7 @@ func findPortPIDsLsof(port int) []int {
 func findPortPIDsSS(port int) []int {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ss", "-H", "-ltnp", fmt.Sprintf("sport = :%d", port)).Output()
+	out, err := runHostCommandContext(ctx, "ss", "-H", "-ltnp", fmt.Sprintf("sport = :%d", port)).Output()
 	if err != nil {
 		return nil
 	}
@@ -88,10 +98,10 @@ func findPortPIDsSS(port int) []int {
 func inspectUnixProcess(pid int) (name, cmdline string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output(); err == nil {
+	if out, err := runHostCommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output(); err == nil {
 		name = strings.TrimSpace(string(out))
 	}
-	if out, err := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "command=").Output(); err == nil {
+	if out, err := runHostCommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "command=").Output(); err == nil {
 		cmdline = strings.TrimSpace(string(out))
 	}
 	return name, cmdline
@@ -123,9 +133,9 @@ func ShowDesktopError(title, message string) {
 		_ = exec.CommandContext(ctx, "osascript", "-e", script).Run()
 	case "linux":
 		if _, err := exec.LookPath("zenity"); err == nil {
-			_ = exec.CommandContext(ctx, "zenity", "--error", "--title", title, "--text", message).Run()
+			_ = runHostCommandContext(ctx, "zenity", "--error", "--title", title, "--text", message).Run()
 		} else if _, err := exec.LookPath("kdialog"); err == nil {
-			_ = exec.CommandContext(ctx, "kdialog", "--error", message, "--title", title).Run()
+			_ = runHostCommandContext(ctx, "kdialog", "--error", message, "--title", title).Run()
 		}
 	}
 }

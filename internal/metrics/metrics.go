@@ -60,6 +60,9 @@ type RecordOptions struct {
 	Source           string
 	Err              error
 	Attempts         []model.AttemptRecord
+	Modality         string
+	MediaCount       int
+	TaskID           string
 	// SuppressLog updates provider health only, without writing a request
 	// log row (intermediate failover attempts).
 	SuppressLog bool
@@ -151,6 +154,11 @@ func InitMetrics(dbPath string) (*Manager, error) {
 	_, _ = db.Exec("ALTER TABLE requests ADD COLUMN source TEXT DEFAULT 'gateway';")
 	_, _ = db.Exec("ALTER TABLE requests ADD COLUMN external_id TEXT DEFAULT '';")
 	_, _ = db.Exec("ALTER TABLE requests ADD COLUMN attempts_json TEXT DEFAULT '';")
+	_, _ = db.Exec("ALTER TABLE requests ADD COLUMN modality TEXT DEFAULT 'chat';")
+	_, _ = db.Exec("ALTER TABLE requests ADD COLUMN media_count INTEGER DEFAULT 0;")
+	_, _ = db.Exec("ALTER TABLE requests ADD COLUMN task_id TEXT DEFAULT '';")
+	_ = initMediaTasksSchema(db)
+	_ = initMCPServersSchema(db)
 
 	indexes := `
 	CREATE INDEX IF NOT EXISTS idx_requests_date ON requests(date);
@@ -233,6 +241,7 @@ func (m *Manager) PruneOldLogs(retentionDays int) (int64, error) {
 	if affected > 0 {
 		_, _ = m.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
 	}
+	_, _ = m.PruneOldMediaTasks(retentionDays)
 	return affected, nil
 }
 
@@ -290,8 +299,8 @@ func (m *Manager) startBatchFlusher() {
 		}
 
 		stmt, err := tx.Prepare(`
-			INSERT INTO requests (timestamp, date, hour, client, requested_model, provider, model, prompt_tokens, completion_tokens, cached_tokens, cache_hit, reasoning_tokens, total_tokens, duration_ms, success, error_msg, ttft_ms, status_code, source, attempts_json)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO requests (timestamp, date, hour, client, requested_model, provider, model, prompt_tokens, completion_tokens, cached_tokens, cache_hit, reasoning_tokens, total_tokens, duration_ms, success, error_msg, ttft_ms, status_code, source, attempts_json, modality, media_count, task_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`)
 		if err != nil {
 			_ = tx.Rollback()
@@ -335,8 +344,12 @@ func (m *Manager) startBatchFlusher() {
 					attemptsJSON = string(raw)
 				}
 			}
+			modalityVal := strings.TrimSpace(r.Modality)
+			if modalityVal == "" {
+				modalityVal = "chat"
+			}
 			tsStr := r.Timestamp.UTC().Format("2006-01-02 15:04:05")
-			if _, execErr := stmt.Exec(tsStr, r.Date, r.Hour, clientVal, r.RequestedModel, r.Provider, r.Model, r.PromptTokens, r.CompletionTokens, r.CachedTokens, cacheHitInt, r.ReasoningTokens, r.PromptTokens+r.CompletionTokens, r.DurationMs, succInt, r.ErrorMsg, r.TTFTMs, statusCode, sourceVal, attemptsJSON); execErr != nil {
+			if _, execErr := stmt.Exec(tsStr, r.Date, r.Hour, clientVal, r.RequestedModel, r.Provider, r.Model, r.PromptTokens, r.CompletionTokens, r.CachedTokens, cacheHitInt, r.ReasoningTokens, r.PromptTokens+r.CompletionTokens, r.DurationMs, succInt, r.ErrorMsg, r.TTFTMs, statusCode, sourceVal, attemptsJSON, modalityVal, r.MediaCount, r.TaskID); execErr != nil {
 				log.Printf("[Metrics] failed to insert request metric (client=%s provider=%s model=%s): %v", clientVal, r.Provider, r.Model, execErr)
 			}
 		}
@@ -671,6 +684,9 @@ func (m *Manager) RecordWithOptions(opt RecordOptions) {
 			Success:          succ,
 			ErrorMsg:         errMsg,
 			Attempts:         attemptsCopy,
+			Modality:         opt.Modality,
+			MediaCount:       opt.MediaCount,
+			TaskID:           opt.TaskID,
 		}
 		populateDerivedMetricFields(rec)
 		select {
@@ -1037,6 +1053,10 @@ func (m *Manager) QueryLogs(page, pageSize int, clientFilter, provFilter, modelF
 }
 
 func (m *Manager) QueryLogsWithStatusCode(page, pageSize int, clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, timeRange, keyword string) model.LogsQueryResult {
+	return m.QueryLogsWithFilters(page, pageSize, clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, "", timeRange, keyword)
+}
+
+func (m *Manager) QueryLogsWithFilters(page, pageSize int, clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, modalityFilter, timeRange, keyword string) model.LogsQueryResult {
 	res := model.LogsQueryResult{
 		Page:     page,
 		PageSize: pageSize,
@@ -1068,13 +1088,17 @@ func (m *Manager) QueryLogsWithStatusCode(page, pageSize int, clientFilter, prov
 	res.Clients = normalizeClientFilterList(rawClients)
 
 	whereSQL, args := buildLogsWhereClause(clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, timeRange, keyword)
+	if mf := strings.ToLower(strings.TrimSpace(modalityFilter)); mf != "" && mf != "all" {
+		whereSQL = appendWhereCondition(whereSQL, "COALESCE(NULLIF(modality, ''), 'chat') = ?")
+		args = append(args, mf)
+	}
 
 	countQuery := "SELECT COUNT(*) FROM requests" + whereSQL
 	_ = m.db.QueryRow(countQuery, args...).Scan(&res.Total)
 
 	offset := (res.Page - 1) * res.PageSize
 	querySQL := fmt.Sprintf(`
-		SELECT id, timestamp, date, hour, COALESCE(client, 'Unknown'), COALESCE(requested_model, ''), provider, model, prompt_tokens, completion_tokens, cached_tokens, cache_hit, reasoning_tokens, duration_ms, success, COALESCE(error_msg, ''), COALESCE(ttft_ms, 0), COALESCE(status_code, 0), COALESCE(NULLIF(source, ''), 'gateway'), COALESCE(attempts_json, '')
+		SELECT id, timestamp, date, hour, COALESCE(client, 'Unknown'), COALESCE(requested_model, ''), provider, model, prompt_tokens, completion_tokens, cached_tokens, cache_hit, reasoning_tokens, duration_ms, success, COALESCE(error_msg, ''), COALESCE(ttft_ms, 0), COALESCE(status_code, 0), COALESCE(NULLIF(source, ''), 'gateway'), COALESCE(attempts_json, ''), COALESCE(NULLIF(modality, ''), 'chat'), COALESCE(media_count, 0), COALESCE(task_id, '')
 		FROM requests
 		%s
 		ORDER BY timestamp DESC, id DESC
@@ -1092,7 +1116,7 @@ func (m *Manager) QueryLogsWithStatusCode(page, pageSize int, clientFilter, prov
 		var r model.RequestMetric
 		var tsRaw, attemptsRaw string
 		var cacheHitInt, succInt int
-		if err := rows.Scan(&r.ID, &tsRaw, &r.Date, &r.Hour, &r.Client, &r.RequestedModel, &r.Provider, &r.Model, &r.PromptTokens, &r.CompletionTokens, &r.CachedTokens, &cacheHitInt, &r.ReasoningTokens, &r.DurationMs, &succInt, &r.ErrorMsg, &r.TTFTMs, &r.StatusCode, &r.Source, &attemptsRaw); err == nil {
+		if err := rows.Scan(&r.ID, &tsRaw, &r.Date, &r.Hour, &r.Client, &r.RequestedModel, &r.Provider, &r.Model, &r.PromptTokens, &r.CompletionTokens, &r.CachedTokens, &cacheHitInt, &r.ReasoningTokens, &r.DurationMs, &succInt, &r.ErrorMsg, &r.TTFTMs, &r.StatusCode, &r.Source, &attemptsRaw, &r.Modality, &r.MediaCount, &r.TaskID); err == nil {
 			r.Timestamp = parseSQLiteTimestamp(tsRaw)
 			r.CacheHit = cacheHitInt == 1
 			r.Success = succInt == 1
@@ -1110,7 +1134,7 @@ func (m *Manager) QueryLogsWithStatusCode(page, pageSize int, clientFilter, prov
 	return res
 }
 
-func (m *Manager) QueryLogsAnalytics(clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, timeRange, keyword string) model.LogsAnalyticsResult {
+func (m *Manager) QueryLogsAnalytics(clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, timeRange, keyword string, modalityFilter ...string) model.LogsAnalyticsResult {
 	res := model.LogsAnalyticsResult{
 		Series:    make([]model.UsageSeriesPoint, 0),
 		Clients:   make([]model.ClientUsageStat, 0),
@@ -1183,6 +1207,12 @@ func (m *Manager) QueryLogsAnalytics(clientFilter, provFilter, modelFilter, stat
 	}
 
 	whereSQL, args := buildLogsWhereClause(clientFilter, provFilter, modelFilter, statusFilter, statusCodeFilter, timeRange, keyword)
+	if len(modalityFilter) > 0 {
+		if mf := strings.ToLower(strings.TrimSpace(modalityFilter[0])); mf != "" && mf != "all" {
+			whereSQL = appendWhereCondition(whereSQL, "COALESCE(NULLIF(modality, ''), 'chat') = ?")
+			args = append(args, mf)
+		}
+	}
 
 	// 2. Summary aggregation
 	var validOutTokens int64
@@ -1872,23 +1902,39 @@ func (m *Manager) TriggerHealthCheck(ctx context.Context, cfg *config.Config, cl
 			resMu.Unlock()
 			continue
 		}
+		if adapter.IsMediaOnlyProviderType(prov.Type) {
+			resMu.Lock()
+			results[prov.Name] = "SKIPPED (multimodal-only provider)"
+			resMu.Unlock()
+			continue
+		}
+
+		modelName := ""
+		for _, candM := range prov.Models {
+			if !config.IsChatCapableModelName(candM) {
+				continue
+			}
+			if prov.ModelStatus != nil {
+				if st, ok := prov.ModelStatus[candM]; ok && st.IsServingDisabled() {
+					continue
+				}
+			}
+			modelName = candM
+			break
+		}
+		if modelName == "" {
+			resMu.Lock()
+			results[prov.Name] = "SKIPPED (no enabled chat models)"
+			resMu.Unlock()
+			continue
+		}
 
 		wg.Add(1)
-		go func(prov config.ProviderConfig) {
+		go func(prov config.ProviderConfig, modelName string) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			modelName := prov.Models[0]
-			for _, candM := range prov.Models {
-				if prov.ModelStatus != nil {
-					if st, ok := prov.ModelStatus[candM]; ok && st.IsServingDisabled() {
-						continue
-					}
-				}
-				modelName = candM
-				break
-			}
 			adp, ok := adapters[prov.Type]
 			if !ok {
 				adp = &adapter.OpenAICompatibleAdapter{}
@@ -1924,7 +1970,7 @@ func (m *Manager) TriggerHealthCheck(ctx context.Context, cfg *config.Config, cl
 				results[prov.Name] = fmt.Sprintf("FAILED: %v", err)
 			}
 			resMu.Unlock()
-		}(prov)
+		}(prov, modelName)
 	}
 	wg.Wait()
 	return results

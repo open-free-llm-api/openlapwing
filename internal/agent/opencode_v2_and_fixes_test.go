@@ -19,11 +19,11 @@ func setMockOpenCodeMajorVersion(t *testing.T, major int) {
 
 func TestParseOpenCodeMajorVersionFormats(t *testing.T) {
 	cases := map[string]int{
-		"1.19.6":                 1,
-		"opencode v2.6.4":        2,
-		"v2.6.4":                 2,
-		"opencode 2.0.0-beta.1":  2,
-		"unknown":                0,
+		"1.19.6":                1,
+		"opencode v2.6.4":       2,
+		"v2.6.4":                2,
+		"opencode 2.0.0-beta.1": 2,
+		"unknown":               0,
 	}
 	for input, want := range cases {
 		if got := parseOpenCodeMajorVersion(input); got != want {

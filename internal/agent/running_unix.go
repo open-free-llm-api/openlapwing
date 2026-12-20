@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/open-free-llm-api/lapwing/internal/config"
 )
 
 func isRunningProcessProbeDisabled() bool {
@@ -30,6 +32,9 @@ func detectRunningAgentSessions() map[string]int {
 	cmd := exec.CommandContext(ctx, "ps", "-eo", "pid=,comm=,args=")
 	cmd.Stdin = nil
 	cmd.Stderr = io.Discard
+	if hostEnv := config.HostCommandEnv(); hostEnv != nil {
+		cmd.Env = hostEnv
+	}
 
 	out, err := cmd.Output()
 	if err != nil {

@@ -280,6 +280,9 @@ func detectPackageManager(rootFS, goos, exePath string) string {
 	}
 
 	if goos == "linux" {
+		if strings.TrimSpace(os.Getenv("APPIMAGE")) != "" {
+			return ""
+		}
 		if pkg := detectDpkgOwner(rootFS, slashed); pkg != "" {
 			return "dpkg"
 		}

@@ -25,6 +25,7 @@ import {
   Filter,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { getDateLocale } from '../i18n'
 import { getClientIcon, getProviderIcon } from '../components/ProviderIcons'
 import { CustomSelect } from '../components/CustomSelect'
 import { ConfirmModal } from '../components/ConfirmModal'
@@ -123,14 +124,14 @@ const getCompletionTokens = (log: LogItem): number => {
   return Math.max(0, log.completion_tokens ?? log.output_tokens ?? 0)
 }
 
-const formatAxisNumber = (val: number, metric: MetricKey, isZh: boolean): string => {
+const formatAxisNumber = (val: number, metric: MetricKey, isZh: boolean, dateLocale: string): string => {
   if (metric === 'cache_hit_rate' || metric === 'success_rate') {
     return `${Math.round(val)}%`
   }
   if (val <= 0) return '0'
   if (isZh) {
     if (val >= 10_000) {
-      return new Intl.NumberFormat('zh-CN', {
+      return new Intl.NumberFormat(dateLocale, {
         notation: 'compact',
         maximumFractionDigits: 1,
       }).format(val)
@@ -144,12 +145,14 @@ const formatAxisNumber = (val: number, metric: MetricKey, isZh: boolean): string
 export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
   const { t, i18n } = useTranslation()
   const isZh = i18n.language.startsWith('zh')
+  const dateLocale = getDateLocale(i18n.language)
 
   const [timeRange, setTimeRange] = useState<string>('today')
   const [selectedClient, setSelectedClient] = useState<string>('all')
   const [selectedProvider, setSelectedProvider] = useState<string>(initialProvider || 'all')
   const [selectedModel, setSelectedModel] = useState<string>('all')
   const [selectedStatusCode, setSelectedStatusCode] = useState<string>('all')
+  const [selectedModality, setSelectedModality] = useState<string>('all')
   const [search, setSearch] = useState<string>('')
   const [debouncedSearch, setDebouncedSearch] = useState<string>('')
 
@@ -252,10 +255,11 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
       } else if (selectedStatusCode && selectedStatusCode !== 'all') {
         params.status_code = selectedStatusCode
       }
+      if (selectedModality && selectedModality !== 'all') params.modality = selectedModality
       if (debouncedSearch.trim()) params.keyword = debouncedSearch.trim()
       return params
     },
-    [page, pageSize, timeRange, selectedClient, selectedProvider, selectedModel, selectedStatusCode, debouncedSearch]
+    [page, pageSize, timeRange, selectedClient, selectedProvider, selectedModel, selectedStatusCode, selectedModality, debouncedSearch]
   )
 
   const filterParamsRef = useRef(buildFilterParams)
@@ -592,6 +596,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
     selectedProvider !== 'all' ||
     selectedModel !== 'all' ||
     selectedStatusCode !== 'all' ||
+    selectedModality !== 'all' ||
     debouncedSearch.trim() !== ''
 
   const resetFilters = () => {
@@ -599,6 +604,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
     setSelectedProvider('all')
     setSelectedModel('all')
     setSelectedStatusCode('all')
+    setSelectedModality('all')
     setSearch('')
     setDebouncedSearch('')
     setPage(1)
@@ -944,9 +950,9 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
             ) : (
               <div className="relative flex gap-2.5 h-48 select-none">
                 <div className="flex flex-col justify-between text-right text-[10px] font-mono text-label-slate-400 pb-6 pr-1 shrink-0 w-12">
-                  <span>{formatAxisNumber(chartMaxVal, activeMetric, isZh)}</span>
-                  <span>{formatAxisNumber((chartMaxVal * 2) / 3, activeMetric, isZh)}</span>
-                  <span>{formatAxisNumber(chartMaxVal / 3, activeMetric, isZh)}</span>
+                  <span>{formatAxisNumber(chartMaxVal, activeMetric, isZh, dateLocale)}</span>
+                  <span>{formatAxisNumber((chartMaxVal * 2) / 3, activeMetric, isZh, dateLocale)}</span>
+                  <span>{formatAxisNumber(chartMaxVal / 3, activeMetric, isZh, dateLocale)}</span>
                   <span>0</span>
                 </div>
 
@@ -1232,6 +1238,27 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
                       menuMinWidth={165}
                     />
                   </div>
+
+                  <div className="w-32">
+                    <CustomSelect
+                      value={selectedModality}
+                      onChange={(val) => {
+                        setSelectedModality(val)
+                        setPage(1)
+                      }}
+                      options={[
+                        { value: 'all', label: t('multimodal.mod_all') },
+                        { value: 'chat', label: t('multimodal.mod_chat') },
+                        { value: 'image', label: t('multimodal.tab_image') },
+                        { value: 'audio_tts', label: t('multimodal.sub_tts') },
+                        { value: 'audio_stt', label: t('multimodal.sub_stt') },
+                        { value: 'music', label: t('multimodal.sub_music') },
+                        { value: 'video', label: t('multimodal.tab_video') },
+                      ]}
+                      searchable={false}
+                      menuMinWidth={150}
+                    />
+                  </div>
                 </>
               )}
 
@@ -1348,8 +1375,15 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
                                   : log.requested_model || log.model
                               }
                             >
-                              <div className="font-semibold text-label-slate-900 truncate">
-                                {log.requested_model || log.model || '-'}
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-semibold text-label-slate-900 truncate">
+                                  {log.requested_model || log.model || '-'}
+                                </span>
+                                {log.modality && log.modality !== 'chat' && (
+                                  <span className="shrink-0 px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide bg-violet-50 text-label-violet-700 border border-violet-200/70">
+                                    {log.modality.replace('audio_', '')}
+                                  </span>
+                                )}
                               </div>
                               {log.requested_model && log.model && log.requested_model !== log.model && (
                                 <div className="text-[10px] text-label-slate-400 truncate mt-0.5">

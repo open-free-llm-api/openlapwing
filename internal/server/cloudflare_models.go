@@ -37,7 +37,7 @@ func resolveCloudflareWorkersAIModelsURL(rawBaseURL string) (searchBaseURL strin
 			return "", true, "Invalid Cloudflare Account ID in API base URL"
 		}
 	}
-	return fmt.Sprintf("https://%s/client/v4/accounts/%s/ai/models/search", u.Host, accountID), true, ""
+	return fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/ai/models/search", accountID), true, ""
 }
 
 func (s *Server) fetchCloudflareWorkersAIModels(ctx context.Context, searchBaseURL, apiKey string) ([]string, int, string) {

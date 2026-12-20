@@ -10,6 +10,8 @@ import { ProvidersPage } from './pages/Providers'
 import { ModelsPage } from './pages/Models'
 import { RoutesPage } from './pages/Routes'
 import { AgentsPage } from './pages/Agents'
+import { McpLibraryPanel } from './components/McpLibraryPanel'
+import { SkillsPanel } from './components/SkillsPanel'
 import { LogsPage } from './pages/Logs'
 import { PlaygroundPage } from './pages/Playground'
 import { SettingsPage } from './pages/Settings'
@@ -22,6 +24,8 @@ export const App: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<TabType>('overview')
   const [playgroundModel, setPlaygroundModel] = useState<string>('')
   const [playgroundProvider, setPlaygroundProvider] = useState<string>('')
+  const [playgroundApiTab, setPlaygroundApiTab] = useState<'chat' | 'responses' | 'image' | 'audio' | 'video' | 'mcp' | 'models' | ''>('')
+  const [playgroundAudioSubMode, setPlaygroundAudioSubMode] = useState<'tts' | 'stt' | 'music' | ''>('')
   const [selectedProviderId, setSelectedProviderId] = useState<string>('')
   const handleInitialSelectionConsumed = useCallback(() => setSelectedProviderId(''), [])
   const [providerOpenAddNonce, setProviderOpenAddNonce] = useState<number>(0)
@@ -239,13 +243,13 @@ export const App: React.FC = () => {
     const openSettings = () => {
       if (!document.querySelector('dialog[open], [aria-modal="true"]')) setCurrentTab('settings')
     }
-    const tabOrder: TabType[] = ['overview', 'providers', 'models', 'routes', 'agents', 'logs', 'playground', 'settings']
+    const tabOrder: TabType[] = ['overview', 'providers', 'models', 'routes', 'agents', 'mcp', 'skills', 'logs', 'playground', 'settings']
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
       if (!mod || e.altKey || e.shiftKey) return
 
       if (document.querySelector('dialog[open], [aria-modal="true"]')) {
-        if (e.key === ',' || e.key.toLowerCase() === 'k' || /^[1-8]$/.test(e.key)) e.preventDefault()
+        if (e.key === ',' || e.key.toLowerCase() === 'k' || /^[1-9]$/.test(e.key)) e.preventDefault()
         return
       }
 
@@ -272,7 +276,17 @@ export const App: React.FC = () => {
         const activeTag = (document.activeElement?.tagName || '').toLowerCase()
         if (activeTag === 'input' || activeTag === 'textarea') return
         e.preventDefault()
-        setCurrentTab(tabOrder[idx])
+        const nextTab = tabOrder[idx]
+        if (nextTab === 'logs') {
+          setLogsProviderId('all')
+        }
+        if (nextTab === 'playground') {
+          setPlaygroundModel('')
+          setPlaygroundProvider('')
+          setPlaygroundApiTab('')
+          setPlaygroundAudioSubMode('')
+        }
+        setCurrentTab(nextTab)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -325,6 +339,10 @@ export const App: React.FC = () => {
           if (preferredSet && !preferredSet.has(lower)) return false
           const hasCreds = Boolean((p.api_key || '').trim() || (p.credentials_json || '').trim())
           if (!hasCreds) return false
+          const pType = (p.type || '').toLowerCase()
+          if (pType === 'fal' || pType === 'fal_ai' || pType === 'kie' || pType === 'kie_ai' || pType === 'replicate') {
+            return false
+          }
           if (!p.models?.length) return true
           const hasVerified = p.models.some((m) => {
             const st = p.model_status?.[m]
@@ -402,6 +420,12 @@ export const App: React.FC = () => {
     if (tab === 'playground') {
       setPlaygroundProvider(extra?.provider || '')
       setPlaygroundModel(extra?.model || '')
+      setPlaygroundApiTab(extra?.apiTab || '')
+      setPlaygroundAudioSubMode(extra?.audioSubMode || '')
+    }
+    if (tab === 'agents' && extra?.subTab === 'mcp') {
+      setCurrentTab('mcp')
+      return
     }
     if (extra?.selectedId) {
       setSelectedProviderId(extra.selectedId)
@@ -500,6 +524,8 @@ export const App: React.FC = () => {
           if (tab === 'playground') {
             setPlaygroundModel('')
             setPlaygroundProvider('')
+            setPlaygroundApiTab('')
+            setPlaygroundAudioSubMode('')
           }
           setCurrentTab(tab)
         }}
@@ -564,6 +590,8 @@ export const App: React.FC = () => {
                   if (tab === 'playground') {
                     setPlaygroundProvider(extra.provider)
                     setPlaygroundModel(extra.model || '')
+                    setPlaygroundApiTab(extra.apiTab || '')
+                    setPlaygroundAudioSubMode(extra.audioSubMode || '')
                   }
                 }
                 setCurrentTab(tab as TabType)
@@ -578,6 +606,8 @@ export const App: React.FC = () => {
               onNavigateToPlayground={(modelId) => {
                 setPlaygroundProvider('')
                 setPlaygroundModel(modelId)
+                setPlaygroundApiTab('')
+                setPlaygroundAudioSubMode('')
                 setCurrentTab('playground')
               }}
               onNavigateToProvider={(providerId) => {
@@ -593,9 +623,11 @@ export const App: React.FC = () => {
               refreshNonce={cloudRefreshNonce}
               onNotify={showToast}
               onNavigateToProviders={() => setCurrentTab('providers')}
-              onNavigateToPlayground={(modelId) => {
+              onNavigateToPlayground={(modelId, apiTab, audioSubMode) => {
                 setPlaygroundProvider('')
                 setPlaygroundModel(modelId)
+                setPlaygroundApiTab(apiTab || '')
+                setPlaygroundAudioSubMode(audioSubMode || '')
                 setCurrentTab('playground')
               }}
             />
@@ -608,11 +640,41 @@ export const App: React.FC = () => {
               onAgentStateChanged={loadGlobalData}
             />
           )}
+          {currentTab === 'mcp' && (
+            <div className="space-y-4 pb-8">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div>
+                  <h2 className="text-2xl font-bold text-label-slate-900 tracking-tight">
+                    {t('nav.mcp')}
+                  </h2>
+                  <p className="text-xs text-label-slate-500 mt-0.5">
+                    {t('mcplib.page_subtitle')}
+                  </p>
+                </div>
+              </div>
+              <McpLibraryPanel
+                onNotify={showToast}
+                onOpenPlaygroundMCP={() => navigateToTab('playground', { apiTab: 'mcp' })}
+                onOpenProviders={() => navigateToTab('providers', { action: 'add' })}
+              />
+            </div>
+          )}
+          {currentTab === 'skills' && (
+            <div className="space-y-4 pb-8">
+              <div>
+                <h2 className="text-2xl font-bold text-label-slate-900 tracking-tight">{t('nav.skills')}</h2>
+                <p className="text-xs text-label-slate-500 mt-0.5">{t('skills.page_subtitle')}</p>
+              </div>
+              <SkillsPanel onNotify={showToast} />
+            </div>
+          )}
           {currentTab === 'logs' && <LogsPage initialProvider={logsProviderId} />}
           {currentTab === 'playground' && (
             <PlaygroundPage
               initialModel={playgroundModel}
               initialProvider={playgroundProvider}
+              initialApiTab={playgroundApiTab || undefined}
+              initialAudioSubMode={playgroundAudioSubMode || undefined}
               refreshNonce={cloudRefreshNonce}
               onNavigateTab={navigateToTab}
               onOpenCloudImport={(mode) => openCloudImport(mode)}
@@ -620,6 +682,8 @@ export const App: React.FC = () => {
               onInitialModelConsumed={() => {
                 setPlaygroundModel('')
                 setPlaygroundProvider('')
+                setPlaygroundApiTab('')
+                setPlaygroundAudioSubMode('')
               }}
             />
           )}
