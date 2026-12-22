@@ -172,7 +172,15 @@ jobs:
         run: |
           set -euo pipefail
           TEST_DIR="$(mktemp -d)"
-          trap 'rm -rf "$TEST_DIR"' EXIT
+          HOST_WEBKIT_DIR="/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1"
+          HOST_WEBKIT_BAK="${HOST_WEBKIT_DIR}.smoke-bak"
+          cleanup() {
+            if [ -d "$HOST_WEBKIT_BAK" ] && [ ! -e "$HOST_WEBKIT_DIR" ]; then
+              sudo mv "$HOST_WEBKIT_BAK" "$HOST_WEBKIT_DIR" || true
+            fi
+            rm -rf "$TEST_DIR"
+          }
+          trap cleanup EXIT
           cp dist/release/openlapwing-desktop-linux-x64.AppImage "$TEST_DIR/app.AppImage"
           chmod +x "$TEST_DIR/app.AppImage"
           (cd "$TEST_DIR" && ./app.AppImage --appimage-extract >/dev/null)
@@ -181,20 +189,57 @@ jobs:
           test -f "$TEST_DIR/squashfs-root/usr/lib/libwebkit2gtk-4.1.so.0"
           test -f "$TEST_DIR/squashfs-root/usr/lib/libgtk-3.so.0"
           test -x "$TEST_DIR/squashfs-root/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess"
+          test -x "$TEST_DIR/squashfs-root/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess"
           test -f "$TEST_DIR/squashfs-root/usr/share/glib-2.0/schemas/gschemas.compiled"
-          "$TEST_DIR/squashfs-root/AppRun" --version
+
+          python3 - "$TEST_DIR/squashfs-root" <<'PY'
+          import os
+          import sys
+
+          root = sys.argv[1]
+          old = b"/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1"
+          new = b"././/lib/x86_64-linux-gnu/webkit2gtk-4.1"
+          targets = [
+              os.path.join(root, "usr/lib/libwebkit2gtk-4.1.so.0"),
+              os.path.join(root, "usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess"),
+              os.path.join(root, "usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess"),
+              os.path.join(root, "usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitGPUProcess"),
+              os.path.join(root, "usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/injected-bundle/libwebkit2gtkinjectedbundle.so"),
+          ]
+          for path in targets:
+              if not os.path.isfile(path):
+                  continue
+              with open(path, "rb") as f:
+                  data = f.read()
+              if old in data:
+                  raise SystemExit(f"Unpatched WebKitGTK path found in {path}")
+          with open(targets[0], "rb") as f:
+              if new not in f.read():
+                  raise SystemExit(f"Relocated WebKitGTK path missing from {targets[0]}")
+          print("Verified WebKitGTK helper paths are relocated inside the AppImage.")
+          PY
+
+          env -C /tmp "$TEST_DIR/squashfs-root/AppRun" --version
+
+          # Temporarily hide host WebKitGTK helpers so the smoke test fails if
+          # bundled WebKitGTK falls back to /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1
+          # (reproduces Arch/CachyOS, Fedora, openSUSE, and NixOS layouts).
+          test -d "$HOST_WEBKIT_DIR"
+          test ! -e "$HOST_WEBKIT_BAK"
+          sudo mv "$HOST_WEBKIT_DIR" "$HOST_WEBKIT_BAK"
 
           TEST_HOME="$TEST_DIR/home"
           TEST_DATA="$TEST_DIR/data"
           mkdir -p "$TEST_HOME" "$TEST_DATA"
-          HOME="$TEST_HOME" \
-          XDG_CONFIG_HOME="$TEST_HOME/.config" \
-          XDG_DATA_HOME="$TEST_HOME/.local/share" \
-          XDG_CACHE_HOME="$TEST_HOME/.cache" \
-          GATEWAY_DATA_DIR="$TEST_DATA" \
-          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
-          WEBKIT_DISABLE_DMABUF_RENDERER=1 \
-          xvfb-run -a "$TEST_DIR/squashfs-root/AppRun" >"$TEST_DIR/app.log" 2>&1 &
+          env -C /tmp \
+            HOME="$TEST_HOME" \
+            XDG_CONFIG_HOME="$TEST_HOME/.config" \
+            XDG_DATA_HOME="$TEST_HOME/.local/share" \
+            XDG_CACHE_HOME="$TEST_HOME/.cache" \
+            GATEWAY_DATA_DIR="$TEST_DATA" \
+            WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
+            WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+            xvfb-run -a "$TEST_DIR/squashfs-root/AppRun" >"$TEST_DIR/app.log" 2>&1 &
           APP_PID=$!
           READY=0
           for _ in $(seq 1 30); do
@@ -216,6 +261,10 @@ jobs:
           fi
           kill "$APP_PID" 2>/dev/null || true
           wait "$APP_PID" 2>/dev/null || true
+          if grep -q "Failed to spawn child process" "$TEST_DIR/app.log"; then
+            echo "AppImage failed to spawn WebKitGTK helper process!" >&2
+            READY=0
+          fi
           if [ "$READY" -ne 1 ]; then
             echo "AppImage smoke test failed. Logs:" >&2
             cat "$TEST_DIR/app.log" >&2 || true

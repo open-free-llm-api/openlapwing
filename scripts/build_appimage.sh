@@ -333,6 +333,80 @@ if [ -f "${WEBKIT_SRC}/injected-bundle/libwebkit2gtkinjectedbundle.so" ]; then
   copy_lib_and_deps "${WEBKIT_DST}/injected-bundle/libwebkit2gtkinjectedbundle.so"
 fi
 
+# Patch hardcoded WebKitGTK helper/bundle directory inside bundled binaries.
+# Release builds of WebKitGTK (ENABLE_DEVELOPER_MODE=OFF, as shipped by Ubuntu 22.04)
+# ignore WEBKIT_EXEC_PATH and WEBKIT_INJECTED_BUNDLE_PATH completely, so without
+# rewriting PKGLIBEXECDIR/PKGLIBDIR the AppImage crashes with SIGTRAP on distros
+# that lack /usr/lib/<multiarch>/webkit2gtk-4.1 (e.g. Arch/CachyOS, Fedora, openSUSE).
+# Replacing "/usr/lib/" (9 bytes) with "././/lib/" (9 bytes) preserves every ELF
+# offset; AppRun switches cwd to "${HERE}/usr" right before exec.
+WEBKIT_PATCH_OLD="/usr/lib/${MULTIARCH}/webkit2gtk-4.1"
+WEBKIT_PATCH_NEW="././/lib/${MULTIARCH}/webkit2gtk-4.1"
+if [ "$WEBKIT_SRC" != "$WEBKIT_PATCH_OLD" ]; then
+  echo "Error: unsupported WebKitGTK helper layout '${WEBKIT_SRC}' (expected '${WEBKIT_PATCH_OLD}' for exact-length relocation)." >&2
+  exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "Error: python3 is required to relocate WebKitGTK helper paths." >&2
+  exit 1
+fi
+echo "Relocating WebKitGTK paths: ${WEBKIT_PATCH_OLD} -> ${WEBKIT_PATCH_NEW}..."
+python3 - "$WEBKIT_PATCH_OLD" "$WEBKIT_PATCH_NEW" \
+  "${APPDIR}/usr/lib/libwebkit2gtk-4.1.so.0" \
+  "${WEBKIT_DST}/WebKitWebProcess" \
+  "${WEBKIT_DST}/WebKitNetworkProcess" \
+  "${WEBKIT_DST}/WebKitGPUProcess" \
+  "${WEBKIT_DST}/injected-bundle/libwebkit2gtkinjectedbundle.so" <<'PY'
+import os
+import re
+import sys
+
+old = sys.argv[1].encode("ascii")
+new = sys.argv[2].encode("ascii")
+targets = sys.argv[3:]
+libwebkit = targets[0]
+
+if len(old) != len(new):
+    raise SystemExit(f"Error: replacement length mismatch ({len(old)} != {len(new)})")
+
+total_replacements = 0
+libwebkit_replacements = 0
+for path in targets:
+    if not os.path.isfile(path):
+        continue
+    with open(path, "rb") as f:
+        data = f.read()
+    count = data.count(old)
+    if count > 0:
+        patched = data.replace(old, new)
+        with open(path, "wb") as f:
+            f.write(patched)
+        data = patched
+        total_replacements += count
+        if path == libwebkit:
+            libwebkit_replacements = count
+        print(f"  patched {count} occurrence(s) in {os.path.basename(path)}")
+    if old in data:
+        raise SystemExit(f"Error: unpatched path still present in {path}")
+
+if libwebkit_replacements == 0:
+    raise SystemExit(f"Error: expected at least 1 occurrence of {old.decode()} in {libwebkit}")
+
+with open(libwebkit, "rb") as f:
+    lib_data = f.read()
+if new not in lib_data:
+    raise SystemExit(f"Error: relocated path {new.decode()} missing from {libwebkit}")
+
+# Surface any other /usr/...webkit2gtk-4.1... strings in build logs for visibility.
+leftover = sorted(set(re.findall(rb"/usr/[^\x00\"'\s]*webkit2gtk-4\.1[^\x00\"'\s]*", lib_data)))
+if leftover:
+    print("Warning: remaining /usr/*webkit2gtk-4.1* strings in libwebkit2gtk-4.1.so.0:", file=sys.stderr)
+    for item in leftover:
+        print(f"  {item.decode('utf-8', errors='replace')}", file=sys.stderr)
+
+print(f"  total relocated occurrences: {total_replacements}")
+PY
+
 # GDK-Pixbuf loaders (PNG/SVG/JPEG/etc.) + portable cache template
 PIXBUF_LOADERS_SRC="$(find "/usr/lib/${MULTIARCH}/gdk-pixbuf-2.0" -type d -name loaders 2>/dev/null | head -n 1 || true)"
 if [ -n "$PIXBUF_LOADERS_SRC" ]; then
@@ -497,6 +571,10 @@ if [ -z "\${WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS+x}" ]; then
   fi
 fi
 
+# WebKitGTK release builds ignore WEBKIT_EXEC_PATH / WEBKIT_INJECTED_BUNDLE_PATH
+# and spawn helpers from the patched relative path ././/lib/${MULTIARCH}/webkit2gtk-4.1.
+# Run with cwd=\${HERE}/usr so those relative paths resolve inside the AppImage.
+cd "\${HERE}/usr"
 exec "\${HERE}/usr/bin/lapwing-desktop" "\$@"
 EOF
 chmod 0755 "${APPDIR}/AppRun"
