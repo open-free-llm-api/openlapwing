@@ -101,7 +101,7 @@ func DetectModelModality(name string) ModelModality {
 	if strings.Contains(nl, "rerank") {
 		return ModalityRerank
 	}
-	for _, tok := range []string{"moderation", "-ocr", "ocr-", "/ocr", "detector", "classifier"} {
+	for _, tok := range []string{"moderation", "-ocr", "ocr-", "/ocr", "detector", "classifier", "prompt-guard", "gliner2-pii", "pplx-decider", "-decider", "-decision", "decision-"} {
 		if strings.Contains(nl, tok) {
 			return ModalityOther
 		}

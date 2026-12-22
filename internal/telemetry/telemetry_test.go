@@ -949,8 +949,8 @@ func TestLLMSanitizersAndErrorClassification(t *testing.T) {
 	if len(allowedEvents) != 7 {
 		t.Fatalf("expected 7 allowed events, got %d", len(allowedEvents))
 	}
-	if len(allowedPropertyKeys) != 49 {
-		t.Fatalf("expected 49 allowed property keys, got %d", len(allowedPropertyKeys))
+	if len(allowedPropertyKeys) != 51 {
+		t.Fatalf("expected 51 allowed property keys, got %d", len(allowedPropertyKeys))
 	}
 
 	// SanitizeProviderName
@@ -3300,5 +3300,180 @@ func TestNormalizeLocale(t *testing.T) {
 		if got := NormalizeLocale(tc.raw); got != tc.want {
 			t.Fatalf("NormalizeLocale(%q) = %q, want %q", tc.raw, got, tc.want)
 		}
+	}
+}
+
+func TestDailyErrorQuotaAndCanceledCount(t *testing.T) {
+	clearTelemetryEnv(t)
+	db := openTestDB(t)
+
+	var mu sync.Mutex
+	var events []EventPayload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var ev EventPayload
+		if err := json.NewDecoder(r.Body).Decode(&ev); err == nil {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	newClient := func() *Client {
+		return New(Options{
+			DB:       db,
+			Endpoint: srv.URL,
+			Version:  "0.1.18",
+			Now:      func() time.Time { return now },
+			LiteSnapshotFn: func() Snapshot {
+				return Snapshot{AppMode: "desktop", Version: "0.1.18", Locale: "en", ConfigEnabled: true}
+			},
+		})
+	}
+	countEvents := func(name string) (total int, capped int, errSum int, cancelSum int) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, ev := range events {
+			if ev.Event != name {
+				continue
+			}
+			total++
+			if b, ok := ev.Properties["quota_capped"].(bool); ok && b {
+				capped++
+			}
+			if n, ok := ev.Properties["error_count"].(float64); ok {
+				errSum += int(n)
+			}
+			if n, ok := ev.Properties["canceled_count"].(float64); ok {
+				cancelSum += int(n)
+			}
+		}
+		return
+	}
+
+	c := newClient()
+	// 1. Same 429 error across alternating agents/provider_names 25 times -> capped at 20 lapwing_llm_error events,
+	// while all 25 lapwing_llm_request windows keep accurate error_count.
+	for i := 0; i < 25; i++ {
+		agentName := "pi"
+		provName := "aistudio"
+		if i%2 == 1 {
+			agentName = "codex"
+			provName = "aistudio-custom"
+		}
+		c.TrackLLMRequest(LLMRequestEvent{
+			ProviderName:  provName,
+			ProviderType:  "google_ai_studio",
+			Agent:         agentName,
+			Model:         "gemini-4-hydrogen",
+			Protocol:      ProtocolOpenAIChat,
+			Success:       false,
+			StatusCode:    429,
+			ErrorCategory: ErrorCategoryRateLimit429,
+			ErrorCode:     "rate_limit_exceeded",
+		})
+		c.FlushLLM()
+	}
+	errTotal, errCapped, _, _ := countEvents(EventLLMError)
+	reqTotal, _, reqErrSum, _ := countEvents(EventLLMRequest)
+	if errTotal != maxDailyPerErrorEvents || errCapped != 1 {
+		t.Fatalf("expected %d error events (1 capped), got total=%d capped=%d", maxDailyPerErrorEvents, errTotal, errCapped)
+	}
+	if reqTotal != 25 || reqErrSum != 25 {
+		t.Fatalf("expected all 25 request windows with error_count sum=25, got total=%d errSum=%d", reqTotal, reqErrSum)
+	}
+
+	// 2. Restarting with the same SQLite DB on the same UTC day must NOT reset the 20-event cap.
+	cRestarted := newClient()
+	cRestarted.TrackLLMRequest(LLMRequestEvent{
+		ProviderName:  "aistudio",
+		ProviderType:  "google_ai_studio",
+		Agent:         "claude_code",
+		Model:         "gemini-4-hydrogen",
+		Protocol:      ProtocolAnthropicMessages,
+		Success:       false,
+		StatusCode:    429,
+		ErrorCategory: ErrorCategoryRateLimit429,
+		ErrorCode:     "rate_limit_exceeded",
+	})
+	cRestarted.FlushLLM()
+	errTotal, _, _, _ = countEvents(EventLLMError)
+	if errTotal != maxDailyPerErrorEvents {
+		t.Fatalf("expected quota to persist across restart, got %d error events", errTotal)
+	}
+
+	// 3. context_canceled capped at 5/day while canceled_count stays exact on all 10 request windows.
+	mu.Lock()
+	events = nil
+	mu.Unlock()
+	for i := 0; i < 10; i++ {
+		cRestarted.TrackLLMRequest(LLMRequestEvent{
+			ProviderName:  "aistudio",
+			ProviderType:  "google_ai_studio",
+			Agent:         "unknown",
+			Model:         "thinkingmachines/inkling-2-mini",
+			Protocol:      ProtocolOpenAIChat,
+			Success:       false,
+			StatusCode:    0,
+			ErrorCategory: ErrorCategoryCanceled,
+			ErrorCode:     "context_canceled",
+		})
+		cRestarted.FlushLLM()
+	}
+	errTotal, errCapped, _, _ = countEvents(EventLLMError)
+	reqTotal, _, reqErrSum, reqCancelSum := countEvents(EventLLMRequest)
+	if errTotal != maxDailyPerCanceledErrorEvents || errCapped != 1 {
+		t.Fatalf("expected %d canceled error events (1 capped), got total=%d capped=%d", maxDailyPerCanceledErrorEvents, errTotal, errCapped)
+	}
+	if reqTotal != 10 || reqErrSum != 10 || reqCancelSum != 10 {
+		t.Fatalf("expected 10 request windows with error_count=10 canceled_count=10, got req=%d err=%d cancel=%d", reqTotal, reqErrSum, reqCancelSum)
+	}
+
+	// 4. Next UTC day resets quotas cleanly.
+	now = now.Add(24 * time.Hour)
+	mu.Lock()
+	events = nil
+	mu.Unlock()
+	cRestarted.TrackLLMRequest(LLMRequestEvent{
+		ProviderName:  "aistudio",
+		ProviderType:  "google_ai_studio",
+		Agent:         "pi",
+		Model:         "gemini-4-hydrogen",
+		Protocol:      ProtocolOpenAIChat,
+		Success:       false,
+		StatusCode:    429,
+		ErrorCategory: ErrorCategoryRateLimit429,
+		ErrorCode:     "rate_limit_exceeded",
+	})
+	cRestarted.FlushLLM()
+	errTotal, _, _, _ = countEvents(EventLLMError)
+	if errTotal != 1 {
+		t.Fatalf("expected quota reset on next UTC day, got %d error events", errTotal)
+	}
+
+	// 5. Global daily cap (100/day) stops flooding across many distinct models.
+	now = now.Add(24 * time.Hour)
+	mu.Lock()
+	events = nil
+	mu.Unlock()
+	for i := 0; i < 120; i++ {
+		cRestarted.TrackLLMRequest(LLMRequestEvent{
+			ProviderName:  "openrouter",
+			ProviderType:  "openai_compatible",
+			Agent:         "pi",
+			Model:         fmt.Sprintf("broken-model-%d", i),
+			Protocol:      ProtocolOpenAIChat,
+			Success:       false,
+			StatusCode:    410,
+			ErrorCategory: ErrorCategoryBadRequest4xx,
+			ErrorCode:     "http_410",
+		})
+		cRestarted.FlushLLM()
+	}
+	errTotal, errCapped, _, _ = countEvents(EventLLMError)
+	if errTotal != maxDailyTotalErrorEvents || errCapped != 1 {
+		t.Fatalf("expected global cap %d (1 capped), got total=%d capped=%d", maxDailyTotalErrorEvents, errTotal, errCapped)
 	}
 }

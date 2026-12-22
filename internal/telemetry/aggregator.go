@@ -1,20 +1,27 @@
 package telemetry
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 )
 
 const (
-	defaultLLMFlushPeriod       = 5 * time.Minute
-	defaultShutdownFlushTimeout = 3 * time.Second
-	maxLLMAggregateBuckets      = 64
-	maxPendingRetryPayloads     = maxLLMAggregateBuckets * 2
-	maxAggregateCount           = 100000000
-	maxWindowSeconds            = 86400
-	maxFlushAttempts            = 3
+	defaultLLMFlushPeriod          = 5 * time.Minute
+	defaultShutdownFlushTimeout    = 3 * time.Second
+	maxLLMAggregateBuckets         = 64
+	maxPendingRetryPayloads        = maxLLMAggregateBuckets * 2
+	maxAggregateCount              = 100000000
+	maxWindowSeconds               = 86400
+	maxFlushAttempts               = 3
+	maxDailyPerErrorEvents         = 20
+	maxDailyPerCanceledErrorEvents = 5
+	maxDailyTotalErrorEvents       = 100
+	errorQuotaGlobalSig            = "__global__"
 )
 
 type llmUsageKey struct {
@@ -30,6 +37,7 @@ type llmUsageBucket struct {
 	requestCount         int
 	successCount         int
 	errorCount           int
+	canceledCount        int
 	streamCount          int
 	failoverCount        int
 	inputTokens          int64
@@ -148,6 +156,9 @@ func (a *llmAggregator) record(now time.Time, ev LLMRequestEvent) {
 	if isErr {
 		if ub.errorCount < maxAggregateCount {
 			ub.errorCount++
+		}
+		if NormalizeErrorCategory(ev.ErrorCategory) == ErrorCategoryCanceled && ub.canceledCount < maxAggregateCount {
+			ub.canceledCount++
 		}
 	} else {
 		if ub.successCount < maxAggregateCount {
@@ -439,6 +450,7 @@ func mergeUsageBucket(dst, src *llmUsageBucket) {
 	dst.requestCount = clampInt(dst.requestCount+src.requestCount, 0, maxAggregateCount)
 	dst.successCount = clampInt(dst.successCount+src.successCount, 0, maxAggregateCount)
 	dst.errorCount = clampInt(dst.errorCount+src.errorCount, 0, maxAggregateCount)
+	dst.canceledCount = clampInt(dst.canceledCount+src.canceledCount, 0, maxAggregateCount)
 	dst.streamCount = clampInt(dst.streamCount+src.streamCount, 0, maxAggregateCount)
 	dst.failoverCount = clampInt(dst.failoverCount+src.failoverCount, 0, maxAggregateCount)
 	dst.inputTokens = addClampedInt64(dst.inputTokens, src.inputTokens, maxSingleTokens)
@@ -497,4 +509,107 @@ func computeWindowSeconds(startedAt, now time.Time) int {
 	}
 	secs := int(now.Sub(startedAt).Seconds())
 	return clampInt(secs, 1, maxWindowSeconds)
+}
+
+func computeErrorQuotaSignature(version string, k llmErrorKey) string {
+	h := sha256.New()
+	h.Write([]byte(SanitizeVersion(version)))
+	h.Write([]byte{0})
+	h.Write([]byte(k.ErrorCategory))
+	h.Write([]byte{0})
+	h.Write([]byte(k.ErrorCode))
+	h.Write([]byte{0})
+	h.Write([]byte(strconv.Itoa(k.StatusCode)))
+	h.Write([]byte{0})
+	h.Write([]byte(k.ProviderType))
+	h.Write([]byte{0})
+	h.Write([]byte(k.Model))
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+func dailyErrorLimitForCategory(category string) int {
+	if category == ErrorCategoryCanceled {
+		return maxDailyPerCanceledErrorEvents
+	}
+	return maxDailyPerErrorEvents
+}
+
+type errorQuotaDecision struct {
+	allow  bool
+	capped bool
+}
+
+// errorQuotaTracker enforces daily UTC emission caps per error signature and per install,
+// persisted via store. It is only consulted during flushLLM (never on the proxy hot path).
+type errorQuotaTracker struct {
+	mu     sync.Mutex
+	day    string
+	loaded bool
+	counts map[string]int
+}
+
+func newErrorQuotaTracker() *errorQuotaTracker {
+	return &errorQuotaTracker{counts: make(map[string]int)}
+}
+
+func (q *errorQuotaTracker) resetLoaded() {
+	q.mu.Lock()
+	q.loaded = false
+	q.mu.Unlock()
+}
+
+func (q *errorQuotaTracker) ensureDayLocked(day string, st *store) {
+	if q.loaded && q.day == day {
+		return
+	}
+	q.day = day
+	q.loaded = true
+	if st != nil {
+		q.counts = st.loadErrorQuotas(day)
+		if q.counts == nil {
+			q.counts = make(map[string]int)
+		}
+		return
+	}
+	q.counts = make(map[string]int)
+}
+
+func (q *errorQuotaTracker) consumeBatch(now time.Time, st *store, version string, entries []drainedErrorEntry) []errorQuotaDecision {
+	if len(entries) == 0 {
+		return nil
+	}
+	day := now.UTC().Format("2006-01-02")
+	decisions := make([]errorQuotaDecision, len(entries))
+	updates := make(map[string]int)
+
+	q.mu.Lock()
+	q.ensureDayLocked(day, st)
+	for i, entry := range entries {
+		globalCount := q.counts[errorQuotaGlobalSig]
+		if globalCount >= maxDailyTotalErrorEvents {
+			continue
+		}
+		sig := computeErrorQuotaSignature(version, entry.key)
+		sigLimit := dailyErrorLimitForCategory(entry.key.ErrorCategory)
+		sigCount := q.counts[sig]
+		if sigCount >= sigLimit {
+			continue
+		}
+		nextSig := sigCount + 1
+		nextGlobal := globalCount + 1
+		q.counts[sig] = nextSig
+		q.counts[errorQuotaGlobalSig] = nextGlobal
+		updates[sig] = nextSig
+		updates[errorQuotaGlobalSig] = nextGlobal
+		decisions[i] = errorQuotaDecision{
+			allow:  true,
+			capped: nextSig == sigLimit || nextGlobal == maxDailyTotalErrorEvents,
+		}
+	}
+	q.mu.Unlock()
+
+	if st != nil && len(updates) > 0 {
+		st.saveErrorQuotas(day, updates, now.UTC().Unix())
+	}
+	return decisions
 }

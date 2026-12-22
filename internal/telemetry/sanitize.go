@@ -37,7 +37,7 @@ var allowedEvents = map[string]struct{}{
 	EventLLMError:    {},
 }
 
-// allowedPropertyKeys is the strict client-side property allowlist (49 keys),
+// allowedPropertyKeys is the strict client-side property allowlist (51 keys),
 // transparently forwarded by the schema-agnostic telemetry proxy.
 var allowedPropertyKeys = map[string]struct{}{
 	"app_mode":              {},
@@ -86,8 +86,10 @@ var allowedPropertyKeys = map[string]struct{}{
 	"request_count":         {},
 	"success_count":         {},
 	"error_count":           {},
+	"canceled_count":        {},
 	"stream_count":          {},
 	"failover_count":        {},
+	"quota_capped":          {},
 	"window_seconds":        {},
 }
 
@@ -606,6 +608,12 @@ func SanitizeProperties(event string, in map[string]interface{}) map[string]inte
 					out[k] = b
 				}
 			}
+		case "quota_capped":
+			if event == EventLLMError {
+				if b, ok := v.(bool); ok {
+					out[k] = b
+				}
+			}
 		case "status_code":
 			if event == EventLLMRequest || event == EventLLMError {
 				if n, ok := asInt(v); ok {
@@ -644,7 +652,7 @@ func SanitizeProperties(event string, in map[string]interface{}) map[string]inte
 					}
 				}
 			}
-		case "request_count", "success_count", "stream_count":
+		case "request_count", "success_count", "stream_count", "canceled_count":
 			if event == EventLLMRequest {
 				if n, ok := asInt(v); ok {
 					out[k] = clampInt(n, 0, maxAggregateCount)

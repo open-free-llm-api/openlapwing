@@ -125,6 +125,12 @@ func TestDetectModelModality(t *testing.T) {
 		{"genie-4", ModalityOther},
 		{"gemini-omni-1.2-flash", ModalityVideo},
 		{"gemini-transcribe-live-1", ModalityAudioSTT},
+		{"meta-llama/llama-prompt-guard-2-86m", ModalityOther},
+		{"meta-llama/llama-prompt-guard-2-22m", ModalityOther},
+		{"nvidia/nemotron-3.5-decision-8b", ModalityOther},
+		{"perplexity-ai/pplx-decider-v1.3", ModalityOther},
+		{"fastino/gliner2-pii", ModalityOther},
+		{"gemini-decision-1", ModalityOther},
 	}
 	for _, tc := range post38 {
 		if got := DetectModelModality(tc.model); got != tc.want {

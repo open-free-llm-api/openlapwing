@@ -56,7 +56,86 @@ func ensureSecretsTable(db *sql.DB) error {
 		value TEXT NOT NULL,
 		updated_at INTEGER NOT NULL
 	);`)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(`
+	CREATE TABLE IF NOT EXISTS telemetry_error_quotas (
+		window_day TEXT NOT NULL,
+		sig TEXT NOT NULL,
+		count INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (window_day, sig)
+	);`)
 	return err
+}
+
+func (s *store) loadErrorQuotas(windowDay string) map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make(map[string]int)
+	if s.db == nil || windowDay == "" {
+		return out
+	}
+	_ = s.ensureSchemaLocked()
+	_, _ = s.db.Exec(`DELETE FROM telemetry_error_quotas WHERE window_day < ?`, windowDay)
+	rows, err := s.db.Query(`SELECT sig, count FROM telemetry_error_quotas WHERE window_day = ?`, windowDay)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sig string
+		var cnt int
+		if err := rows.Scan(&sig, &cnt); err == nil && sig != "" && cnt > 0 {
+			out[sig] = cnt
+		}
+	}
+	return out
+}
+
+func (s *store) saveErrorQuotas(windowDay string, updates map[string]int, nowUnix int64) {
+	if len(updates) == 0 || windowDay == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.db == nil {
+		return
+	}
+	if err := s.ensureSchemaLocked(); err != nil {
+		return
+	}
+	if nowUnix <= 0 {
+		nowUnix = time.Now().Unix()
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return
+	}
+	stmt, err := tx.Prepare(`
+		INSERT INTO telemetry_error_quotas (window_day, sig, count, updated_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(window_day, sig) DO UPDATE SET
+			count = MAX(telemetry_error_quotas.count, excluded.count),
+			updated_at = MAX(telemetry_error_quotas.updated_at, excluded.updated_at)
+	`)
+	if err != nil {
+		_ = tx.Rollback()
+		return
+	}
+	defer stmt.Close()
+	for sig, cnt := range updates {
+		if sig == "" || cnt <= 0 {
+			continue
+		}
+		if _, err := stmt.Exec(windowDay, sig, cnt, nowUnix); err != nil {
+			_ = tx.Rollback()
+			return
+		}
+	}
+	_ = tx.Commit()
 }
 
 func (s *store) attachDB(db *sql.DB) {

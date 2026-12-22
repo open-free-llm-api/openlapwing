@@ -137,6 +137,7 @@ type effectiveState struct {
 type Client struct {
 	store                *store
 	llmAgg               *llmAggregator
+	errorQuota           *errorQuotaTracker
 	httpClient           *http.Client
 	directMu             sync.Mutex
 	directClient         *http.Client
@@ -238,6 +239,7 @@ func New(opts Options) *Client {
 	return &Client{
 		store:                newStore(opts.DB),
 		llmAgg:               newLLMAggregator(),
+		errorQuota:           newErrorQuotaTracker(),
 		httpClient:           client,
 		endpoint:             strings.TrimSpace(opts.Endpoint),
 		snapshotFn:           opts.SnapshotFn,
@@ -266,6 +268,9 @@ func (c *Client) AttachDB(db *sql.DB) {
 		return
 	}
 	c.store.attachDB(db)
+	if c.errorQuota != nil {
+		c.errorQuota.resetLoaded()
+	}
 }
 
 // SetAppMode updates the runtime mode ("desktop" or "cli").
@@ -1010,7 +1015,7 @@ func (c *Client) TrackCloudSync(action string) {
 
 // TrackLLMRequest records a proxied LLM request into the bounded in-memory aggregator (O(1),
 // non-blocking, zero SQLite/network I/O on the proxy hot path). Aggregated lapwing_llm_request
-// and lapwing_llm_error events are flushed hourly, on explicit FlushLLM(), or on Close().
+// and lapwing_llm_error events are flushed every 5 minutes, on explicit FlushLLM(), or on Close().
 func (c *Client) TrackLLMRequest(ev LLMRequestEvent) {
 	if c == nil || c.llmAgg == nil {
 		return
@@ -1119,6 +1124,7 @@ func (c *Client) flushLLM(ctx context.Context, requeueOnFailure bool) {
 		props["request_count"] = b.requestCount
 		props["success_count"] = b.successCount
 		props["error_count"] = b.errorCount
+		props["canceled_count"] = b.canceledCount
 		props["stream_count"] = b.streamCount
 		props["failover_count"] = b.failoverCount
 		props["input_tokens"] = clampInt64ToInt(b.inputTokens, 0, maxSingleTokens)
@@ -1158,7 +1164,18 @@ func (c *Client) flushLLM(ctx context.Context, requeueOnFailure bool) {
 		})
 	}
 
-	for _, entry := range errorEntries {
+	var quotaDecisions []errorQuotaDecision
+	if c.errorQuota != nil && len(errorEntries) > 0 {
+		quotaDecisions = c.errorQuota.consumeBatch(now, c.store, snap.Version, errorEntries)
+	}
+	for i, entry := range errorEntries {
+		capped := false
+		if i < len(quotaDecisions) {
+			if !quotaDecisions[i].allow {
+				continue
+			}
+			capped = quotaDecisions[i].capped
+		}
 		k := entry.key
 		b := entry.bucket
 		props := c.buildBaseProperties(snap)
@@ -1190,6 +1207,9 @@ func (c *Client) flushLLM(ctx context.Context, requeueOnFailure bool) {
 		props["success"] = false
 		props["duration_ms"] = roundedAvgInt64(b.durationSumMs, b.errorCount)
 		props["window_seconds"] = computeWindowSeconds(b.windowStartedAt, now)
+		if capped {
+			props["quota_capped"] = true
+		}
 
 		errorJobs = append(errorJobs, flushJob{
 			payload: EventPayload{

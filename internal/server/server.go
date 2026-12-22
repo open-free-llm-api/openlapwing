@@ -3036,7 +3036,7 @@ func pickProviderTestModel(prov *config.ProviderConfig) string {
 
 const (
 	providerTestProbeTimeout   = 15 * time.Second
-	modelTestProbeTimeout      = 10 * time.Second
+	modelTestProbeTimeout      = 15 * time.Second
 	providerTestNotFoundLimit  = 5
 	providerTestTimeoutLimit   = 2
 	providerTestRefreshedLimit = 2

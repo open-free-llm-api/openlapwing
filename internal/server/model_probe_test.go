@@ -30,8 +30,8 @@ func TestVertexModelProbeUsesSavedCredentialsAndProject(t *testing.T) {
 			client := &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
 				deadline, ok := r.Context().Deadline()
-				if !ok || time.Until(deadline) < 9*time.Second || time.Until(deadline) > 10*time.Second {
-					t.Error("model probe must use a 10-second timeout")
+				if !ok || time.Until(deadline) < 14*time.Second || time.Until(deadline) > 15*time.Second {
+					t.Error("model probe must use a 15-second timeout")
 				}
 				if !strings.Contains(r.URL.Path, tc.path) || !strings.HasSuffix(r.URL.Path, "gemini-4-argon:generateContent") {
 					t.Errorf("unexpected path: %s", r.URL.Path)
@@ -986,7 +986,7 @@ func TestProviderTestAdvancesOnTimeoutAndFormatsErrors(t *testing.T) {
 	// 3. Single-model timeout returns a clean, readable timeout message.
 	wTimeout := httptest.NewRecorder()
 	s.handleAPIModelTest(wTimeout, httptest.NewRequest("POST", "/api/models/test", strings.NewReader(`{"provider":"nvidia-nim","model":"minimaxai/minimax-m3.1-flash","persist":false}`)))
-	if !strings.Contains(wTimeout.Body.String(), "Request timed out after 10s") {
+	if !strings.Contains(wTimeout.Body.String(), "Request timed out after 15s") {
 		t.Fatalf("expected formatted timeout error, got: %s", wTimeout.Body.String())
 	}
 
