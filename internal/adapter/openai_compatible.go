@@ -150,19 +150,88 @@ func SanitizeOpenAIFunctionName(name string) string {
 	return res
 }
 
+func isOfficialOpenAIHost(baseURL string) bool {
+	trimmed := strings.TrimSpace(baseURL)
+	if trimmed == "" {
+		return true
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	return host == "api.openai.com"
+}
+
+func isDeepSeekReasoningTarget(baseURL, targetModel, effort string) bool {
+	eff := strings.ToLower(strings.TrimSpace(effort))
+	if eff == "none" || eff == "off" || eff == "0" {
+		return false
+	}
+	lowerModel := strings.ToLower(strings.TrimSpace(targetModel))
+	// DeepSeek V4 (deepseek-v4*, deepseek-flash*), V3.2 thinking, R1, and deepseek-reasoner enable thinking mode by default.
+	for _, tok := range []string{"deepseek-reasoner", "deepseek-r1", "deepseek-v4", "deepseek-flash", "deepseek-v3.2"} {
+		if strings.Contains(lowerModel, tok) {
+			return true
+		}
+	}
+	if strings.Contains(lowerModel, "deepseek") && (strings.Contains(lowerModel, "thinking") || eff != "") {
+		return true
+	}
+	if u, err := url.Parse(strings.TrimSpace(baseURL)); err == nil {
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if (host == "api.deepseek.com" || strings.HasSuffix(host, ".deepseek.com")) &&
+			!strings.Contains(lowerModel, "deepseek-chat") &&
+			!strings.Contains(lowerModel, "deepseek-coder") &&
+			!strings.Contains(lowerModel, "deepseek-v2") {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeOpenAIChatMessages(rawMsgs []model.ChatMessage, targetModel string) []model.ChatMessage {
 	return normalizeOpenAIChatMessagesForProvider(rawMsgs, "", targetModel, nil)
 }
 
 func normalizeOpenAIChatMessagesForProvider(rawMsgs []model.ChatMessage, providerName, targetModel string, origToSanitized map[string]string) []model.ChatMessage {
+	return normalizeOpenAIChatMessagesWithTarget(rawMsgs, providerName, "https://chat.compat.local/v1", targetModel, "", false, origToSanitized)
+}
+
+func normalizeOpenAIChatMessagesWithTarget(rawMsgs []model.ChatMessage, providerName, baseURL, targetModel, effort string, hasTools bool, origToSanitized map[string]string) []model.ChatMessage {
 	if len(rawMsgs) == 0 {
 		return rawMsgs
 	}
 	cleanTarget := NormalizeModel(targetModel)
 	isGeminiTarget := strings.Contains(strings.ToLower(targetModel), "gemini")
+	stripReasoning := isOfficialOpenAIHost(baseURL)
+	requireReasoningField := !stripReasoning && isDeepSeekReasoningTarget(baseURL, targetModel, effort)
+	hasToolHistory := hasTools
+	if !hasToolHistory {
+		for _, m := range rawMsgs {
+			if len(m.ToolCalls) > 0 || m.Role == "tool" {
+				hasToolHistory = true
+				break
+			}
+		}
+	}
 	merged := make([]model.ChatMessage, 0, len(rawMsgs))
-	for _, m := range rawMsgs {
+	for msgIdx, m := range rawMsgs {
 		msg := m
+		if msg.Role == "assistant" && msg.ReasoningContent == "" && !stripReasoning {
+			if len(msg.ToolCalls) > 0 {
+				for _, tc := range msg.ToolCalls {
+					if recalled := recalledToolCallReasoning(tc.ID, providerName, targetModel); recalled != "" {
+						msg.ReasoningContent = recalled
+						break
+					}
+				}
+			} else if key := assistantTextReasoningKey(rawMsgs[:msgIdx], msg.Content); key != "" {
+				if recalled := recalledToolCallReasoning(key, providerName, targetModel); recalled != "" {
+					msg.ReasoningContent = recalled
+				}
+			}
+		}
 		if len(msg.ToolCalls) > 0 {
 			copiedCalls := make([]model.OpenAIToolCall, len(msg.ToolCalls))
 			copy(copiedCalls, msg.ToolCalls)
@@ -210,6 +279,13 @@ func normalizeOpenAIChatMessagesForProvider(rawMsgs []model.ChatMessage, provide
 					prev.Content = prev.Content + "\n" + msg.Content
 				}
 			}
+			if msg.ReasoningContent != "" && !stripReasoning {
+				if prev.ReasoningContent == "" {
+					prev.ReasoningContent = msg.ReasoningContent
+				} else {
+					prev.ReasoningContent = prev.ReasoningContent + "\n" + msg.ReasoningContent
+				}
+			}
 			if len(msg.Parts) > 0 {
 				prev.Parts = append(prev.Parts, msg.Parts...)
 			}
@@ -235,6 +311,12 @@ func normalizeOpenAIChatMessagesForProvider(rawMsgs []model.ChatMessage, provide
 				}
 			}
 			continue
+		}
+		if stripReasoning {
+			msg.ReasoningContent = ""
+			msg.ForceEmptyReasoning = false
+		} else if msg.Role == "assistant" && requireReasoningField && hasToolHistory && msg.ReasoningContent == "" {
+			msg.ForceEmptyReasoning = true
 		}
 		merged = append(merged, msg)
 	}
@@ -285,7 +367,22 @@ func buildOpenAIChatPayloadWithTarget(providerName, baseURL, targetModel string,
 		sanitizedToOrig[san] = fnName
 	}
 
-	messages := normalizeOpenAIChatMessagesForProvider(RequestMessages(req), providerName, targetModel, origToSanitized)
+	effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
+	if effort == "" && len(req.Reasoning) > 0 {
+		var rObj struct {
+			Effort string `json:"effort"`
+		}
+		if json.Unmarshal(req.Reasoning, &rObj) == nil && rObj.Effort != "" {
+			effort = strings.ToLower(strings.TrimSpace(rObj.Effort))
+		}
+	}
+	if IsProbeRequest(req) {
+		if isOpenAIReasoningModelName(targetModel) || effort != "" {
+			effort = "low"
+		}
+	}
+
+	messages := normalizeOpenAIChatMessagesWithTarget(RequestMessages(req), providerName, baseURL, targetModel, effort, len(req.Tools) > 0, origToSanitized)
 
 	payload := map[string]interface{}{
 		"model":    targetModel,
@@ -466,20 +563,6 @@ func buildOpenAIChatPayloadWithTarget(providerName, baseURL, targetModel string,
 		}
 	}
 
-	effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
-	if effort == "" && len(req.Reasoning) > 0 {
-		var rObj struct {
-			Effort string `json:"effort"`
-		}
-		if json.Unmarshal(req.Reasoning, &rObj) == nil && rObj.Effort != "" {
-			effort = strings.ToLower(strings.TrimSpace(rObj.Effort))
-		}
-	}
-	if IsProbeRequest(req) {
-		if isOpenAIReasoningModelName(targetModel) || effort != "" {
-			effort = "low"
-		}
-	}
 	if effort != "" {
 		payload["reasoning_effort"] = effort
 	}
@@ -584,6 +667,7 @@ func (a *OpenAICompatibleAdapter) Execute(ctx context.Context, client *http.Clie
 		}
 		result.ToolCalls = msg.ToolCalls
 		rememberOpenAICompatToolSignatures(result.ToolCalls, prov.Name, targetModel)
+		rememberAssistantReasoning(RequestMessages(req), result.ToolCalls, result.Text, result.ReasoningText, prov.Name, targetModel)
 		if chatResp.Choices[0].FinishReason != "" {
 			rLower := strings.ToLower(chatResp.Choices[0].FinishReason)
 			if rLower == "function_call" {
@@ -772,6 +856,7 @@ func (a *OpenAICompatibleAdapter) ExecuteStream(ctx context.Context, client *htt
 		finalRes.FinishReason = "tool_calls"
 	}
 	rememberOpenAICompatToolSignatures(finalRes.ToolCalls, prov.Name, targetModel)
+	rememberAssistantReasoning(RequestMessages(req), finalRes.ToolCalls, finalRes.Text, finalRes.ReasoningText, prov.Name, targetModel)
 	if len(finalRes.ToolCalls) > 0 && onChunk != nil {
 		if err := onChunk(model.StreamChunk{ToolCalls: finalRes.ToolCalls}); err != nil {
 			return nil, err

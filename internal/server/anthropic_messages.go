@@ -279,6 +279,7 @@ func convertAnthropicToCodexRequest(anthReq anthropicMessagesRequest, defaultMod
 		}
 
 		var textParts []string
+		var thinkingParts []string
 		var rawParts []map[string]interface{}
 		hasMedia := false
 		hasThinking := false
@@ -290,6 +291,11 @@ func convertAnthropicToCodexRequest(anthReq anthropicMessagesRequest, defaultMod
 			switch bType {
 			case "thinking", "redacted_thinking":
 				hasThinking = true
+				if bType == "thinking" {
+					if thTxt, ok := blk["thinking"].(string); ok && thTxt != "" {
+						thinkingParts = append(thinkingParts, thTxt)
+					}
+				}
 			case "text":
 				txt, _ := blk["text"].(string)
 				if txt != "" {
@@ -359,9 +365,10 @@ func convertAnthropicToCodexRequest(anthReq anthropicMessagesRequest, defaultMod
 		if role == "assistant" {
 			if len(textParts) > 0 || len(toolCalls) > 0 {
 				chatMsgs = append(chatMsgs, model.ChatMessage{
-					Role:      "assistant",
-					Content:   strings.Join(textParts, "\n"),
-					ToolCalls: toolCalls,
+					Role:             "assistant",
+					Content:          strings.Join(textParts, "\n"),
+					ReasoningContent: strings.Join(thinkingParts, "\n"),
+					ToolCalls:        toolCalls,
 				})
 			} else if hasThinking {
 				// Preserve a placeholder for assistant turns interrupted during thinking so adjacent user turns do not merge.

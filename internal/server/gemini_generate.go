@@ -667,8 +667,9 @@ func convertGeminiToCodexRequest(req geminiInboundRequest, targetModel, defaultM
 
 		if th := gc.effectiveThinkingConfig(); th != nil {
 			if lvl := strings.ToLower(strings.TrimSpace(th.effectiveLevel())); lvl != "" {
+				lvl = strings.TrimPrefix(lvl, "thinking_level_")
 				switch lvl {
-				case "minimal", "low", "medium", "high":
+				case "minimal", "low", "medium", "high", "xhigh":
 					codexReq.ReasoningEffort = lvl
 				case "none", "off":
 					codexReq.ReasoningEffort = "none"

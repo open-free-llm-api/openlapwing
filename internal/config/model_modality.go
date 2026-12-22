@@ -106,9 +106,13 @@ func DetectModelModality(name string) ModelModality {
 			return ModalityOther
 		}
 	}
+	// Real-time WebSocket / WebRTC streaming models (Gemini Live / Genie world models) do not support generateContent.
+	if strings.HasSuffix(nl, "-live") || strings.Contains(nl, "-live-") || strings.HasPrefix(nl, "gemini-live") || containsBoundaryToken(nl, "genie-") || nl == "genie-4" {
+		return ModalityOther
+	}
 
 	// Video generation (checked before image so "image-to-video" classifies as video).
-	for _, tok := range []string{"-video", "video-", "/video", "/veo", "/sora", "ltx-video", "hunyuan-video"} {
+	for _, tok := range []string{"-video", "video-", "/video", "/veo", "/sora", "ltx-video", "hunyuan-video", "gemini-omni"} {
 		if strings.Contains(nl, tok) {
 			return ModalityVideo
 		}

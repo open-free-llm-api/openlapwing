@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -243,12 +244,19 @@ func buildOpenCodeGatewayProviderObject(
 			if mName == "" {
 				continue
 			}
+			caps := map[string]interface{}{
+				"input":  modelInputModalities(mName),
+				"output": []string{"text"},
+			}
+			if inferModelSupportsReasoning(mName) {
+				caps["reasoning"] = map[string]interface{}{
+					"supported": true,
+					"effort":    inferModelReasoningEfforts(mName),
+				}
+			}
 			entry := map[string]interface{}{
-				"name": mName,
-				"capabilities": map[string]interface{}{
-					"input":  modelInputModalities(mName),
-					"output": []string{"text"},
-				},
+				"name":         mName,
+				"capabilities": caps,
 			}
 			if prevModels != nil {
 				if prevM, ok := prevModels[mName].(map[string]interface{}); ok {
@@ -267,6 +275,9 @@ func buildOpenCodeGatewayProviderObject(
 			"package":  opencodeV2Package,
 			"name":     "Lapwing",
 			"settings": settings,
+			"compatibility": map[string]interface{}{
+				"reasoningField": "reasoning_content",
+			},
 			"discovery": map[string]interface{}{
 				"format": "openai",
 				"path":   "/v1/models",
@@ -313,7 +324,9 @@ func buildOpenCodeGatewayProviderObject(
 			continue
 		}
 		entry := map[string]interface{}{
-			"name": mName,
+			"name":      mName,
+			"reasoning": inferModelSupportsReasoning(mName),
+			"tool_call": true,
 			"modalities": map[string]interface{}{
 				"input":  modelInputModalities(mName),
 				"output": []string{"text"},
@@ -352,16 +365,25 @@ func buildOpenCodeDirectProviderObject(
 			continue
 		}
 		if useV2 {
+			caps := map[string]interface{}{
+				"input":  modelInputModalities(mName),
+				"output": []string{"text"},
+			}
+			if inferModelSupportsReasoning(mName) {
+				caps["reasoning"] = map[string]interface{}{
+					"supported": true,
+					"effort":    inferModelReasoningEfforts(mName),
+				}
+			}
 			modelsObj[mName] = map[string]interface{}{
-				"name": mName,
-				"capabilities": map[string]interface{}{
-					"input":  modelInputModalities(mName),
-					"output": []string{"text"},
-				},
+				"name":         mName,
+				"capabilities": caps,
 			}
 		} else {
 			modelsObj[mName] = map[string]interface{}{
-				"name": mName,
+				"name":      mName,
+				"reasoning": inferModelSupportsReasoning(mName),
+				"tool_call": true,
 				"modalities": map[string]interface{}{
 					"input":  modelInputModalities(mName),
 					"output": []string{"text"},
@@ -371,7 +393,7 @@ func buildOpenCodeDirectProviderObject(
 	}
 
 	if useV2 {
-		return map[string]interface{}{
+		directObj := map[string]interface{}{
 			"package": opencodeV2Package,
 			"name":    providerName,
 			"settings": map[string]interface{}{
@@ -380,6 +402,17 @@ func buildOpenCodeDirectProviderObject(
 			},
 			"models": modelsObj,
 		}
+		host := ""
+		if u, err := url.Parse(strings.TrimSpace(effectiveBaseURL)); err == nil {
+			host = strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		}
+		if host != "api.openai.com" {
+			directObj["compatibility"] = map[string]interface{}{
+				"reasoningField":   "reasoning_content",
+				"requireReasoning": host == "api.deepseek.com" || strings.HasSuffix(host, ".deepseek.com"),
+			}
+		}
+		return directObj
 	}
 
 	return map[string]interface{}{

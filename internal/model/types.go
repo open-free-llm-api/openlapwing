@@ -36,19 +36,24 @@ type CodexRequest struct {
 }
 
 type ChatMessage struct {
-	Parts      []map[string]interface{} `json:"-"`
-	Role       string                   `json:"role"`
-	Content    string                   `json:"content"`
-	ToolCalls  []OpenAIToolCall         `json:"tool_calls,omitempty"`
-	ToolCallID string                   `json:"tool_call_id,omitempty"`
+	Parts               []map[string]interface{} `json:"-"`
+	ForceEmptyReasoning bool                     `json:"-"`
+	Role                string                   `json:"role"`
+	Content             string                   `json:"content"`
+	ReasoningContent    string                   `json:"reasoning_content,omitempty"`
+	ToolCalls           []OpenAIToolCall         `json:"tool_calls,omitempty"`
+	ToolCallID          string                   `json:"tool_call_id,omitempty"`
 }
 
 func (m *ChatMessage) UnmarshalJSON(data []byte) error {
 	type rawMessage struct {
-		Role       string           `json:"role"`
-		Content    json.RawMessage  `json:"content"`
-		ToolCalls  []OpenAIToolCall `json:"tool_calls,omitempty"`
-		ToolCallID string           `json:"tool_call_id,omitempty"`
+		Role             string           `json:"role"`
+		Content          json.RawMessage  `json:"content"`
+		ReasoningContent string           `json:"reasoning_content,omitempty"`
+		Reasoning        json.RawMessage  `json:"reasoning,omitempty"`
+		ReasoningText    string           `json:"reasoning_text,omitempty"`
+		ToolCalls        []OpenAIToolCall `json:"tool_calls,omitempty"`
+		ToolCallID       string           `json:"tool_call_id,omitempty"`
 	}
 	var raw rawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -57,6 +62,16 @@ func (m *ChatMessage) UnmarshalJSON(data []byte) error {
 	m.Role = raw.Role
 	m.ToolCalls = raw.ToolCalls
 	m.ToolCallID = raw.ToolCallID
+	if raw.ReasoningContent != "" {
+		m.ReasoningContent = raw.ReasoningContent
+	} else if raw.ReasoningText != "" {
+		m.ReasoningContent = raw.ReasoningText
+	} else if len(raw.Reasoning) > 0 {
+		var rStr string
+		if json.Unmarshal(raw.Reasoning, &rStr) == nil && rStr != "" {
+			m.ReasoningContent = rStr
+		}
+	}
 
 	if len(raw.Content) > 0 {
 		var s string
@@ -276,13 +291,17 @@ type GeminiContent struct {
 }
 
 type GeminiPart struct {
-	Thought          bool                    `json:"thought,omitempty"`
-	ThoughtSignature string                  `json:"thoughtSignature,omitempty"`
-	InlineData       map[string]string       `json:"inlineData,omitempty"`
-	FileData         map[string]string       `json:"fileData,omitempty"`
-	Text             string                  `json:"text,omitempty"`
-	FunctionCall     *GeminiFunctionCall     `json:"functionCall,omitempty"`
-	FunctionResponse *GeminiFunctionResponse `json:"functionResponse,omitempty"`
+	Thought             bool                    `json:"thought,omitempty"`
+	ThoughtSignature    string                  `json:"thoughtSignature,omitempty"`
+	InlineData          map[string]string       `json:"inlineData,omitempty"`
+	FileData            map[string]string       `json:"fileData,omitempty"`
+	Text                string                  `json:"text,omitempty"`
+	FunctionCall        *GeminiFunctionCall     `json:"functionCall,omitempty"`
+	FunctionResponse    *GeminiFunctionResponse `json:"functionResponse,omitempty"`
+	ToolCall            json.RawMessage         `json:"toolCall,omitempty"`
+	ToolResponse        json.RawMessage         `json:"toolResponse,omitempty"`
+	ExecutableCode      json.RawMessage         `json:"executableCode,omitempty"`
+	CodeExecutionResult json.RawMessage         `json:"codeExecutionResult,omitempty"`
 }
 
 type GeminiGoogleSearch struct{}
@@ -594,10 +613,34 @@ type DashboardData struct {
 	RecentLogs        []RequestMetric  `json:"recent_logs"`
 }
 
-func (m ChatMessage) MarshalJSON() ([]byte, error) {
+func marshalChatMessageWithReasoning(m ChatMessage, contentOverride interface{}, hasOverride bool) ([]byte, error) {
 	type alias ChatMessage
+	if m.ForceEmptyReasoning && m.ReasoningContent == "" {
+		empty := ""
+		if hasOverride {
+			return json.Marshal(struct {
+				alias
+				Content          interface{} `json:"content"`
+				ReasoningContent *string     `json:"reasoning_content"`
+			}{alias(m), contentOverride, &empty})
+		}
+		return json.Marshal(struct {
+			alias
+			ReasoningContent *string `json:"reasoning_content"`
+		}{alias(m), &empty})
+	}
+	if hasOverride {
+		return json.Marshal(struct {
+			alias
+			Content interface{} `json:"content"`
+		}{alias(m), contentOverride})
+	}
+	return json.Marshal(alias(m))
+}
+
+func (m ChatMessage) MarshalJSON() ([]byte, error) {
 	if len(m.Parts) == 0 || m.Role == "tool" {
-		return json.Marshal(alias(m))
+		return marshalChatMessageWithReasoning(m, nil, false)
 	}
 	if m.Role == "assistant" || m.Role == "system" || m.Role == "developer" {
 		allText := true
@@ -609,7 +652,7 @@ func (m ChatMessage) MarshalJSON() ([]byte, error) {
 			}
 		}
 		if allText {
-			return json.Marshal(alias(m))
+			return marshalChatMessageWithReasoning(m, nil, false)
 		}
 	}
 	parts := make([]map[string]interface{}, 0, len(m.Parts))
@@ -707,10 +750,7 @@ func (m ChatMessage) MarshalJSON() ([]byte, error) {
 			parts = append(parts, p)
 		}
 	}
-	return json.Marshal(struct {
-		alias
-		Content interface{} `json:"content"`
-	}{alias(m), parts})
+	return marshalChatMessageWithReasoning(m, parts, true)
 }
 
 // Tool call indices belong to streaming deltas, not persisted messages.

@@ -107,4 +107,28 @@ func TestDetectModelModality(t *testing.T) {
 	if IsChatCapableModelName("") || IsChatCapableModelName("   ") {
 		t.Fatalf("empty/whitespace model name must not be chat-capable")
 	}
+
+	// Post-3.8 Google Live / Genie / Omni models vs general chat models (Helium, Gemini 4).
+	post38 := []struct {
+		model string
+		want  ModelModality
+	}{
+		{"gemini-helium", ModalityChat},
+		{"gemini-4-hydrogen", ModalityChat},
+		{"gemini-4-neon", ModalityChat},
+		{"gemini-4-carbon", ModalityChat},
+		{"gemini-4-live", ModalityOther},
+		{"gemini-4-live-translate", ModalityOther},
+		{"gemini-live-1", ModalityOther},
+		{"gemini-live-duplex-1", ModalityOther},
+		{"gemini-3.8-live", ModalityOther},
+		{"genie-4", ModalityOther},
+		{"gemini-omni-1.2-flash", ModalityVideo},
+		{"gemini-transcribe-live-1", ModalityAudioSTT},
+	}
+	for _, tc := range post38 {
+		if got := DetectModelModality(tc.model); got != tc.want {
+			t.Fatalf("DetectModelModality(%q) = %q, want %q", tc.model, got, tc.want)
+		}
+	}
 }

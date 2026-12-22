@@ -681,3 +681,194 @@ func TestOpenAICompatibleToolNameSanitizationAndRestore(t *testing.T) {
 		t.Fatalf("expected nameMap to map back to tools/execute_command, got %s", nameMap["tools_execute_command"])
 	}
 }
+
+func TestGeminiPost38ThinkingLevelsAndMixedToolsFix(t *testing.T) {
+	// 1. Thinking levels across gemini-helium, gemini-3.8-flash, gemini-4-hydrogen/neon/carbon, gemma-4, decision-1.
+	thinkingCases := []struct {
+		model      string
+		effort     string
+		wantLevel  string
+		wantAbsent bool
+	}{
+		{"gemini-helium", "minimal", "MINIMAL", false},
+		{"gemini-helium", "xhigh", "XHIGH", false},
+		{"gemini-helium", "none", "MINIMAL", false},
+		{"gemini-3.8-flash", "minimal", "LOW", false}, // 3.8-flash rejects MINIMAL -> must floor at LOW
+		{"gemini-3.8-flash", "none", "", true},
+		{"gemini-4-hydrogen", "xhigh", "XHIGH", false},
+		{"gemini-4-neon", "xhigh", "XHIGH", false},
+		{"gemini-4-carbon", "xhigh", "HIGH", false}, // Carbon caps at HIGH
+		{"gemini-4-carbon", "minimal", "LOW", false},
+		{"gemma-4-27b-it", "high", "", true},
+		{"gemini-decision-1", "low", "", true},
+	}
+	for _, tc := range thinkingCases {
+		gReq, _ := BuildGeminiRequestForProvider(model.CodexRequest{
+			Model:           tc.model,
+			ReasoningEffort: tc.effort,
+			Messages:        []model.ChatMessage{{Role: "user", Content: "hi"}},
+		}, tc.model, false, "aistudio")
+		rawTC, hasTC := gReq.GenerationConfig["thinkingConfig"]
+		if tc.wantAbsent {
+			if hasTC {
+				t.Fatalf("%s: expected no thinkingConfig, got %+v", tc.model, rawTC)
+			}
+			continue
+		}
+		if !hasTC {
+			t.Fatalf("%s (%s): expected thinkingConfig", tc.model, tc.effort)
+		}
+		tcMap := rawTC.(map[string]interface{})
+		if tcMap["thinkingLevel"] != tc.wantLevel {
+			t.Fatalf("%s (%s): expected thinkingLevel=%s, got %+v", tc.model, tc.effort, tc.wantLevel, tcMap)
+		}
+	}
+
+	// 2. Codex mixed built-in web_search + function calling must enable includeServerSideToolInvocations=true
+	// and omit explicit AUTO mode.
+	mixedReq := model.CodexRequest{
+		Model:      "gemini-4-hydrogen",
+		ToolChoice: json.RawMessage(`"auto"`),
+		Messages:   []model.ChatMessage{{Role: "user", Content: "inspect repo"}},
+		Tools: []model.OpenAITool{
+			{Type: "web_search"},
+			{Type: "function", Function: model.OpenAIFunction{Name: "shell", Parameters: map[string]interface{}{"type": "object", "properties": map[string]interface{}{"cmd": map[string]interface{}{"type": "string"}}}}},
+		},
+	}
+	gMixed, _ := BuildGeminiRequestForProvider(mixedReq, "gemini-4-hydrogen", false, "Aistudio-tools")
+	if len(gMixed.Tools) != 2 {
+		t.Fatalf("expected both functionDeclarations and googleSearch tools, got %+v", gMixed.Tools)
+	}
+	if gMixed.ToolConfig == nil || gMixed.ToolConfig["includeServerSideToolInvocations"] != true {
+		t.Fatalf("expected toolConfig.includeServerSideToolInvocations=true, got %+v", gMixed.ToolConfig)
+	}
+	if _, hasAutoFC := gMixed.ToolConfig["functionCallingConfig"]; hasAutoFC {
+		t.Fatalf("expected redundant AUTO functionCallingConfig omitted when mixing googleSearch, got %+v", gMixed.ToolConfig)
+	}
+	// Vertex AI (stripCallIDs=true) rejects unknown field includeServerSideToolInvocations in v1 ToolConfig.
+	gVertexMixed, _ := BuildGeminiRequestForProvider(mixedReq, "gemini-4-hydrogen", true, "gcp-vertex")
+	if gVertexMixed.ToolConfig != nil {
+		if _, hasFlag := gVertexMixed.ToolConfig["includeServerSideToolInvocations"]; hasFlag {
+			t.Fatalf("expected Vertex AI request (stripCallIDs=true) to omit includeServerSideToolInvocations, got %+v", gVertexMixed.ToolConfig)
+		}
+	}
+
+	// 3. Server-side toolCall + toolResponse parts emitted before a functionCall round-trip on Turn 2.
+	respJSON := []byte(`{
+		"candidates": [{
+			"finishReason": "STOP",
+			"content": {
+				"role": "model",
+				"parts": [
+					{"thoughtSignature": "sig_srv_1", "toolCall": {"id": "srv_1", "toolType": "GOOGLE_SEARCH_WEB", "args": {"queries": ["go 1.27"]}}},
+					{"toolResponse": {"id": "srv_1", "toolType": "GOOGLE_SEARCH_WEB", "response": {"results": []}}},
+					{"thoughtSignature": "sig_fn_1", "functionCall": {"id": "fc_1", "name": "shell", "args": {"cmd": "go version"}}}
+				]
+			}
+		}]
+	}`)
+	parsed, err := ParseGeminiResponseWithOrigin(respJSON, "Aistudio-tools", "gemini-4-hydrogen", nil)
+	if err != nil || len(parsed.ToolCalls) != 1 {
+		t.Fatalf("ParseGeminiResponseWithOrigin failed: err=%v calls=%+v", err, parsed)
+	}
+	callID := parsed.ToolCalls[0].ID
+	turn2Req := model.CodexRequest{
+		Model: "gemini-4-hydrogen",
+		Messages: []model.ChatMessage{
+			{Role: "user", Content: "check go version"},
+			{Role: "assistant", ToolCalls: parsed.ToolCalls},
+			{Role: "tool", ToolCallID: callID, Content: "go1.27.3"},
+		},
+	}
+	gTurn2, _ := BuildGeminiRequestForProvider(turn2Req, "gemini-4-hydrogen", false, "Aistudio-tools")
+	if len(gTurn2.Contents) < 2 || len(gTurn2.Contents[1].Parts) != 3 {
+		t.Fatalf("expected 3 replayed model parts (toolCall, toolResponse, functionCall), got %+v", gTurn2.Contents)
+	}
+	if len(gTurn2.Contents[1].Parts[0].ToolCall) == 0 || len(gTurn2.Contents[1].Parts[1].ToolResponse) == 0 || gTurn2.Contents[1].Parts[2].FunctionCall == nil {
+		t.Fatalf("unexpected replayed parts order: %+v", gTurn2.Contents[1].Parts)
+	}
+}
+
+func TestDeepSeekReasoningContentPreservationAndRecall(t *testing.T) {
+	// 1. Direct ChatMessage JSON round-trip preserves inbound reasoning_content (OpenCode / Pi).
+	var inboundMsg model.ChatMessage
+	if err := json.Unmarshal([]byte(`{"role":"assistant","content":"","reasoning_content":"step-by-step CoT","tool_calls":[{"id":"call_ds_1","type":"function","function":{"name":"read_file","arguments":"{}"}}]}`), &inboundMsg); err != nil {
+		t.Fatal(err)
+	}
+	if inboundMsg.ReasoningContent != "step-by-step CoT" {
+		t.Fatalf("expected ReasoningContent preserved on unmarshal, got %q", inboundMsg.ReasoningContent)
+	}
+
+	// 2. Cross-protocol (Codex / Claude Code) where client drops reasoning_content: recalled from cache by tool_call_id
+	// and by conversation-scoped assistant text hash, while uncached prior assistant turns get explicit "reasoning_content":"" on DeepSeek V4 / reasoner targets.
+	priorMsgs := []model.ChatMessage{
+		{Role: "user", Content: "hi"},
+		{Role: "assistant", Content: "hello"}, // uncached prior assistant turn
+		{Role: "user", Content: "q2"},
+	}
+	rememberToolCallReasoning([]model.OpenAIToolCall{{ID: "call_ds_cached"}}, "cached deepseek thought", "ds-prov", "deepseek-flash")
+	rememberAssistantReasoning(priorMsgs, nil, "first answer", "turn1 text thought", "ds-prov", "deepseek-flash")
+	req := model.CodexRequest{
+		Model: "deepseek-flash",
+		Messages: []model.ChatMessage{
+			{Role: "user", Content: "hi"},
+			{Role: "assistant", Content: "hello"}, // uncached prior assistant turn
+			{Role: "user", Content: "q2"},
+			{Role: "assistant", Content: "first answer"}, // cached text-only assistant turn
+			{Role: "user", Content: "run ls"},
+			{Role: "assistant", ToolCalls: []model.OpenAIToolCall{{ID: "call_ds_cached", Type: "function", Function: model.OpenAIFunctionCallDesc{Name: "shell", Arguments: `{"cmd":"ls"}`}}}},
+			{Role: "tool", ToolCallID: "call_ds_cached", Content: "main.go"},
+		},
+		Tools: []model.OpenAITool{{Type: "function", Function: model.OpenAIFunction{Name: "shell"}}},
+	}
+	payload, _ := buildOpenAIChatPayloadWithTarget("ds-prov", "https://api.deepseek.com/v1", "deepseek-flash", req, true)
+	rawJSON, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(rawJSON)
+	if !strings.Contains(s, `"reasoning_content":"cached deepseek thought"`) || !strings.Contains(s, `"reasoning_content":"turn1 text thought"`) {
+		t.Fatalf("expected cached tool & text reasoning_content restored in payload: %s", s)
+	}
+	if !strings.Contains(s, `"content":"hello","reasoning_content":""`) && !strings.Contains(s, `"reasoning_content":"","role":"assistant"`) {
+		t.Fatalf("expected explicit empty reasoning_content on uncached assistant turn for deepseek-reasoner: %s", s)
+	}
+
+	// 2b. Identical assistant text in a different conversation must not leak cached reasoning_content.
+	otherConvPayload, _ := buildOpenAIChatPayloadWithTarget("ds-prov", "https://api.deepseek.com/v1", "deepseek-flash", model.CodexRequest{
+		Model: "deepseek-flash",
+		Messages: []model.ChatMessage{
+			{Role: "user", Content: "different question"},
+			{Role: "assistant", Content: "first answer"},
+		},
+	}, false)
+	otherBytes, _ := json.Marshal(otherConvPayload)
+	if strings.Contains(string(otherBytes), "turn1 text thought") {
+		t.Fatalf("expected text reasoning cache not to leak across conversations, got: %s", string(otherBytes))
+	}
+
+	// 2c. Non-thinking deepseek-chat on api.deepseek.com without explicit reasoning effort should not force empty reasoning_content.
+	chatPayload, _ := buildOpenAIChatPayloadWithTarget("ds-prov", "https://api.deepseek.com/v1", "deepseek-chat", model.CodexRequest{
+		Model: "deepseek-chat",
+		Messages: []model.ChatMessage{
+			{Role: "user", Content: "hi"},
+			{Role: "assistant", Content: "hello"},
+			{Role: "user", Content: "run ls"},
+		},
+		Tools: []model.OpenAITool{{Type: "function", Function: model.OpenAIFunction{Name: "shell"}}},
+	}, false)
+	chatBytes, _ := json.Marshal(chatPayload)
+	if strings.Contains(string(chatBytes), `"reasoning_content":""`) {
+		t.Fatalf("expected deepseek-chat without reasoning effort not to inject empty reasoning_content, got: %s", string(chatBytes))
+	}
+
+	// 3. Official api.openai.com must strip reasoning_content to avoid OpenAI strict schema 400.
+	oaPayload, _ := buildOpenAIChatPayloadWithTarget("oa", "https://api.openai.com/v1", "gpt-5", model.CodexRequest{
+		Model:    "gpt-5",
+		Messages: []model.ChatMessage{inboundMsg},
+	}, false)
+	oaBytes, _ := json.Marshal(oaPayload)
+	if strings.Contains(string(oaBytes), "reasoning_content") {
+		t.Fatalf("expected reasoning_content stripped for official api.openai.com, got: %s", string(oaBytes))
+	}
+}

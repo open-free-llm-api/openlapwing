@@ -686,6 +686,8 @@ func isOpenAIReasoningModelName(modelName string) bool {
 		strings.Contains(m, "codex")
 }
 
+const geminiProbeMaxOutputTokens = 256
+
 func applyGCPProbeOptimization(gReq *model.GeminiRequest, cleanModel string, req model.CodexRequest) {
 	if !IsProbeRequest(req) {
 		return
@@ -693,14 +695,10 @@ func applyGCPProbeOptimization(gReq *model.GeminiRequest, cleanModel string, req
 	if gReq.GenerationConfig == nil {
 		gReq.GenerationConfig = map[string]interface{}{}
 	}
-	gReq.GenerationConfig["maxOutputTokens"] = 16
+	gReq.GenerationConfig["maxOutputTokens"] = geminiProbeMaxOutputTokens
 	lower := strings.ToLower(cleanModel)
-	isNonThinkingSpecial := strings.Contains(lower, "gemma") ||
-		strings.Contains(lower, "image") ||
-		strings.Contains(lower, "imagen") ||
-		strings.Contains(lower, "tts") ||
-		strings.Contains(lower, "embedding")
-	if isNonThinkingSpecial {
+	if isNonThinkingGeminiModel(lower) {
+		delete(gReq.GenerationConfig, "thinkingConfig")
 		return
 	}
 	tc, _ := gReq.GenerationConfig["thinkingConfig"].(map[string]interface{})
@@ -711,18 +709,22 @@ func applyGCPProbeOptimization(gReq *model.GeminiRequest, cleanModel string, req
 		tc["thinkingBudget"] = 128
 		delete(tc, "includeThoughts")
 		gReq.GenerationConfig["thinkingConfig"] = tc
-	} else if strings.Contains(lower, "gemini-2.5") {
+	} else if usesGeminiThinkingBudget(lower) {
 		if tc == nil {
 			tc = map[string]interface{}{}
 		}
 		tc["thinkingBudget"] = 0
 		delete(tc, "includeThoughts")
 		gReq.GenerationConfig["thinkingConfig"] = tc
-	} else if strings.Contains(lower, "gemini-3") || strings.Contains(lower, "gemini-4") {
+	} else if isModernGeminiThinkingModel(lower) {
 		if tc == nil {
 			tc = map[string]interface{}{}
 		}
-		tc["thinkingLevel"] = "LOW"
+		if supportsGeminiMinimalThinking(lower) {
+			tc["thinkingLevel"] = "MINIMAL"
+		} else {
+			tc["thinkingLevel"] = "LOW"
+		}
 		delete(tc, "includeThoughts")
 		gReq.GenerationConfig["thinkingConfig"] = tc
 	}

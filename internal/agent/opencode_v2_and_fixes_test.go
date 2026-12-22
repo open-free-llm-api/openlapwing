@@ -159,8 +159,15 @@ func TestOpenCodeV2GatewayAndDirectLifecycleAndV1Upgrade(t *testing.T) {
 	}
 	modelsMap, _ := gwProv["models"].(map[string]interface{})
 	autoModel, _ := modelsMap["auto"].(map[string]interface{})
-	if _, hasCaps := autoModel["capabilities"]; !hasCaps {
+	autoCaps, hasCaps := autoModel["capabilities"].(map[string]interface{})
+	if !hasCaps {
 		t.Fatalf("expected v2 model capabilities, got %+v", autoModel)
+	}
+	if rCap, ok := autoCaps["reasoning"].(map[string]interface{}); !ok || rCap["supported"] != true {
+		t.Fatalf("expected v2 auto model capabilities.reasoning.supported=true, got %+v", autoCaps)
+	}
+	if compat, ok := gwProv["compatibility"].(map[string]interface{}); !ok || compat["reasoningField"] != "reasoning_content" {
+		t.Fatalf("expected v2 provider compatibility.reasoningField=reasoning_content, got %+v", gwProv["compatibility"])
 	}
 
 	// Verify ListAgents + TestAgentWithAuth work cleanly on v2 Gateway Mode.
@@ -351,5 +358,71 @@ func TestAgyActiveEnvScriptLifecycle(t *testing.T) {
 	}
 	if fileExists(envScript) {
 		t.Fatalf("expected %s removed after RestoreAgent(agy)", envScript)
+	}
+}
+
+func TestInferModelSupportsReasoningTokenBoundaries(t *testing.T) {
+	cases := []struct {
+		model string
+		want  bool
+	}{
+		{"o1-preview", true},
+		{"o3-mini", true},
+		{"openai/o4-mini", true},
+		{"deepseek-r1", true},
+		{"deepseek-r1-distill-qwen-32b", true},
+		{"deepseek-chat", false},
+		{"gemini-4-hydrogen", true},
+		{"gemini-helium", true},
+		{"gemma-4-27b-it", false},
+		{"codegemma-7b", false},
+		{"diffusiongemma-26b-a4b", false},
+		{"llama-3-coder1", false},
+		{"llama-3-tier1", false},
+		{"llama-3-video3", false},
+		{"llama-3-studio4", false},
+		{"qwen2.5-demo1", false},
+		{"qwen2.5-pro3", false},
+		{"qwen2.5-o10", false},
+	}
+	for _, tc := range cases {
+		if got := inferModelSupportsReasoning(tc.model); got != tc.want {
+			t.Fatalf("inferModelSupportsReasoning(%q) = %v, want %v", tc.model, got, tc.want)
+		}
+	}
+	if hasModelTokenBoundary("solar-pro4", "o4") {
+		t.Fatalf("solar-pro4 must not match token boundary o4")
+	}
+	containsEffort := func(efforts []string, target string) bool {
+		for _, e := range efforts {
+			if e == target {
+				return true
+			}
+		}
+		return false
+	}
+	if containsEffort(inferModelReasoningEfforts("longcat-flash-lite"), "minimal") {
+		t.Fatalf("longcat-flash-lite must not receive Gemini minimal effort")
+	}
+	if !containsEffort(inferModelReasoningEfforts("gemini-3.5-flash-lite"), "minimal") {
+		t.Fatalf("gemini-3.5-flash-lite should include minimal effort")
+	}
+
+	// OpenCode v2 direct compatibility must match parsed hostname, not raw URL substrings.
+	dsDirect := buildOpenCodeDirectProviderObject(true, "ds", "https://api.deepseek.com/v1", "sk-ds", []string{"deepseek-flash"})
+	if compat, _ := dsDirect["compatibility"].(map[string]interface{}); compat["requireReasoning"] != true {
+		t.Fatalf("expected api.deepseek.com requireReasoning=true, got %+v", dsDirect["compatibility"])
+	}
+	proxyDS := buildOpenCodeDirectProviderObject(true, "proxy", "https://my-proxy.example/deepseek/v1", "sk-p", []string{"gpt-5"})
+	if compat, _ := proxyDS["compatibility"].(map[string]interface{}); compat["requireReasoning"] != false || compat["reasoningField"] != "reasoning_content" {
+		t.Fatalf("expected proxy URL containing /deepseek requireReasoning=false, got %+v", proxyDS["compatibility"])
+	}
+	oaDirect := buildOpenCodeDirectProviderObject(true, "oa", "https://api.openai.com/v1", "sk-oa", []string{"gpt-5"})
+	if _, hasCompat := oaDirect["compatibility"]; hasCompat {
+		t.Fatalf("expected api.openai.com to omit compatibility, got %+v", oaDirect["compatibility"])
+	}
+	proxyOA := buildOpenCodeDirectProviderObject(true, "proxy-oa", "https://my-proxy.example/api.openai.com/v1", "sk-p", []string{"deepseek-flash"})
+	if _, hasCompat := proxyOA["compatibility"]; !hasCompat {
+		t.Fatalf("expected proxy URL containing /api.openai.com to keep compatibility, got %+v", proxyOA)
 	}
 }

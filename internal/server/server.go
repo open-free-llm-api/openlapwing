@@ -3926,7 +3926,7 @@ func (s *Server) handleAPIModelTest(w http.ResponseWriter, r *http.Request) {
 		err = redactProviderSecrets(err, &provCfg)
 		status = "error"
 		errMsg = formatProbeError(err, modelTestProbeTimeout)
-	} else if res == nil || (strings.TrimSpace(res.Text) == "" && strings.TrimSpace(res.ReasoningText) == "" && len(res.ToolCalls) == 0) {
+	} else if res == nil || (strings.TrimSpace(res.Text) == "" && strings.TrimSpace(res.ReasoningText) == "" && len(res.ToolCalls) == 0 && res.ReasoningTokens == 0) {
 		status = "error"
 		errMsg = "Upstream returned empty response (HTTP 200 with no content)"
 	}
@@ -5214,6 +5214,10 @@ func sortModelsSmart(models []string) []string {
 		}
 
 		switch {
+		case strings.Contains(nl, "gemini-helium"):
+			return 1010
+		case strings.Contains(nl, "gemini-4-neon"):
+			return 1005
 		case strings.Contains(nl, "gemini-4-hydrogen"):
 			return 1000
 		case strings.Contains(nl, "gemini-4-carbon"):
@@ -5246,6 +5250,10 @@ func sortModelsSmart(models []string) []string {
 			return 700
 		case strings.Contains(nl, "gemini-1.5-flash"):
 			return 690
+		case strings.Contains(nl, "deepseek-v4-pro") || strings.Contains(nl, "deepseek-v4"):
+			return 1010
+		case strings.Contains(nl, "deepseek-flash"):
+			return 1005
 		case strings.Contains(nl, "deepseek-reasoner") || strings.Contains(nl, "deepseek-r1"):
 			return 1000
 		case strings.Contains(nl, "deepseek-chat") || strings.Contains(nl, "deepseek-v3"):

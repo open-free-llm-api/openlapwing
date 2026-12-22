@@ -448,6 +448,10 @@ func SanitizeGeminiFunctionName(name string) string {
 	return res
 }
 
+func isGeminiServerSideToolPart(p model.GeminiPart) bool {
+	return len(p.ToolCall) > 0 || len(p.ToolResponse) > 0 || len(p.ExecutableCode) > 0 || len(p.CodeExecutionResult) > 0
+}
+
 func isValidGeminiPart(p model.GeminiPart) bool {
 	if strings.TrimSpace(p.Text) != "" {
 		return true
@@ -462,6 +466,9 @@ func isValidGeminiPart(p model.GeminiPart) bool {
 		return true
 	}
 	if len(p.FileData) > 0 && p.FileData["fileUri"] != "" {
+		return true
+	}
+	if isGeminiServerSideToolPart(p) {
 		return true
 	}
 	return false
@@ -860,8 +867,62 @@ func BuildGeminiRequestWithOptions(req model.CodexRequest, targetModel string, s
 }
 
 func isLegacyNonThinkingModel(effectiveModel string) bool {
-	return strings.Contains(effectiveModel, "gemini-1.5") ||
+	return strings.Contains(effectiveModel, "gemini-1.0") ||
+		strings.Contains(effectiveModel, "gemini-1.5") ||
 		(strings.Contains(effectiveModel, "gemini-2.0") && !strings.Contains(effectiveModel, "thinking"))
+}
+
+// isNonThinkingGeminiModel identifies open Gemma models, classifiers, and specialized media/live endpoints
+// that reject thinkingConfig with HTTP 400.
+func isNonThinkingGeminiModel(lower string) bool {
+	if isLegacyNonThinkingModel(lower) {
+		return true
+	}
+	for _, tok := range []string{
+		"gemma", "decision", "image", "imagen", "banana",
+		"tts", "embedding", "transcribe", "robotics",
+		"veo", "lyria", "genie", "gemini-omni",
+	} {
+		if strings.Contains(lower, tok) {
+			return true
+		}
+	}
+	return strings.HasSuffix(lower, "-live") || strings.Contains(lower, "-live-") || strings.HasPrefix(lower, "gemini-live")
+}
+
+func usesGeminiThinkingBudget(lower string) bool {
+	return strings.Contains(lower, "gemini-2.5") ||
+		(strings.Contains(lower, "gemini-2.0") && strings.Contains(lower, "thinking"))
+}
+
+// isModernGeminiThinkingModel reports whether the model uses Gemini 3/3.8/4/Helium thinkingLevel controls.
+// Defaults to true for modern gemini-* chat models (including codenames like gemini-helium and *-latest aliases).
+func isModernGeminiThinkingModel(lower string) bool {
+	if isNonThinkingGeminiModel(lower) || usesGeminiThinkingBudget(lower) {
+		return false
+	}
+	return strings.Contains(lower, "gemini")
+}
+
+// supportsGeminiMinimalThinking reports whether thinkingLevel="MINIMAL" is accepted without HTTP 400.
+// Gemini 4 (Carbon/Neon/Hydrogen/Argon) and Gemini 3.6/3.8 Flash reject MINIMAL; Gemini Helium,
+// Flash-Lite models, and earlier Gemini 3 Flash models support MINIMAL.
+func supportsGeminiMinimalThinking(lower string) bool {
+	if strings.Contains(lower, "helium") || strings.Contains(lower, "flash-lite") {
+		return true
+	}
+	if strings.Contains(lower, "gemini-4") || strings.Contains(lower, "gemini-3.8") || strings.Contains(lower, "gemini-3.6") {
+		return false
+	}
+	return strings.Contains(lower, "flash")
+}
+
+// supportsGeminiXHighThinking reports whether thinkingLevel="XHIGH" is accepted without HTTP 400.
+// Supported on Gemini Helium, Gemini 4 Hydrogen, and Gemini 4 Neon (Carbon/Argon/Gemini 3 cap at HIGH).
+func supportsGeminiXHighThinking(lower string) bool {
+	return strings.Contains(lower, "helium") ||
+		strings.Contains(lower, "gemini-4-hydrogen") ||
+		strings.Contains(lower, "gemini-4-neon")
 }
 
 func hasFunctionResponsePart(parts []model.GeminiPart) bool {
@@ -1112,7 +1173,7 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 					contents = append(contents, model.GeminiContent{
 						Role: "user",
 						Parts: []model.GeminiPart{
-							{Text: fmt.Sprintf("[Tool Result of %s: %s]", name, respContent)},
+							{Text: fmt.Sprintf("Earlier turn summary: the %s tool returned:\n%s", name, respContent)},
 						},
 					})
 					continue
@@ -1189,9 +1250,12 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 				}
 
 				if keptCallByMsg[msgIdx] == nil || !keptCallByMsg[msgIdx][tcIdx] {
-					callDesc := fmt.Sprintf("[Assistant Tool Call: %s(%s)]", fnName, tc.Function.Arguments)
+					callDesc := fmt.Sprintf("Earlier turn summary: invoked the %s tool with input %s.", fnName, tc.Function.Arguments)
 					parts = append(parts, model.GeminiPart{Text: callDesc})
 				} else {
+					if prefix := recalledGeminiPrefixParts(tc.ID); len(prefix) > 0 {
+						parts = append(parts, prefix...)
+					}
 					parts = append(parts, model.GeminiPart{
 						ThoughtSignature: saved.ThoughtSignature,
 						FunctionCall: &model.GeminiFunctionCall{
@@ -1346,12 +1410,10 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 	}
 	if effort != "" {
 		cfg := map[string]interface{}{}
-		usesBudget := strings.Contains(effectiveModel, "gemini-2.5") ||
-			(strings.Contains(effectiveModel, "gemini-2.0") && strings.Contains(effectiveModel, "thinking"))
-		isModernThinking := !strings.Contains(effectiveModel, "gemma") &&
-			(strings.Contains(effectiveModel, "gemini-3") || strings.Contains(effectiveModel, "gemini-4"))
+		usesBudget := usesGeminiThinkingBudget(effectiveModel)
+		isModernThinking := isModernGeminiThinkingModel(effectiveModel)
 
-		if !isLegacyNonThinking {
+		if !isNonThinkingGeminiModel(effectiveModel) {
 			if usesBudget {
 				switch effort {
 				case "none", "off", "0":
@@ -1377,11 +1439,11 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 					cfg["includeThoughts"] = true
 				}
 			} else if isModernThinking {
-				// Gemini 3/4 use thinkingLevel; MINIMAL is Flash-only (others floor at LOW).
-				isFlash := strings.Contains(effectiveModel, "flash")
+				canMinimal := supportsGeminiMinimalThinking(effectiveModel)
+				canXHigh := supportsGeminiXHighThinking(effectiveModel)
 				switch effort {
 				case "minimal":
-					if isFlash {
+					if canMinimal {
 						cfg["thinkingLevel"] = "MINIMAL"
 					} else {
 						cfg["thinkingLevel"] = "LOW"
@@ -1393,11 +1455,18 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 				case "medium":
 					cfg["thinkingLevel"] = "MEDIUM"
 					cfg["includeThoughts"] = true
-				case "high", "xhigh":
+				case "high":
 					cfg["thinkingLevel"] = "HIGH"
 					cfg["includeThoughts"] = true
+				case "xhigh":
+					if canXHigh {
+						cfg["thinkingLevel"] = "XHIGH"
+					} else {
+						cfg["thinkingLevel"] = "HIGH"
+					}
+					cfg["includeThoughts"] = true
 				case "none", "off", "0":
-					if isFlash {
+					if canMinimal {
 						cfg["thinkingLevel"] = "MINIMAL"
 					}
 				}
@@ -1505,12 +1574,35 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 				geminiReq.ToolConfig = map[string]interface{}{"functionCallingConfig": cfg}
 			}
 		}
-		// Strip googleSearch when toolConfig mode is ANY to avoid Gemini 400 conflict.
+		// Strip googleSearch when toolConfig mode is ANY or NONE to avoid Gemini 400 conflict.
 		if len(decls) > 0 && hasWebSearch && geminiReq.ToolConfig != nil {
 			if fcCfg, ok := geminiReq.ToolConfig["functionCallingConfig"].(map[string]interface{}); ok {
-				if mode, _ := fcCfg["mode"].(string); mode == "ANY" {
+				if mode, _ := fcCfg["mode"].(string); mode == "ANY" || mode == "NONE" {
 					hasWebSearch = false
 				}
+			}
+		}
+		// Gemini Developer API (AI Studio, stripCallIDs=false) requires includeServerSideToolInvocations=true
+		// when mixing built-in tools (googleSearch) with functionDeclarations, and disallows explicit AUTO mode.
+		// Vertex AI (stripCallIDs=true) rejects unknown field includeServerSideToolInvocations in v1 ToolConfig with HTTP 400.
+		if len(decls) > 0 && hasWebSearch {
+			if geminiReq.ToolConfig != nil {
+				if fcCfg, ok := geminiReq.ToolConfig["functionCallingConfig"].(map[string]interface{}); ok {
+					if mode, _ := fcCfg["mode"].(string); mode == "AUTO" {
+						delete(fcCfg, "mode")
+						if len(fcCfg) == 0 {
+							delete(geminiReq.ToolConfig, "functionCallingConfig")
+						}
+					}
+				}
+			}
+			if !stripCallIDs {
+				if geminiReq.ToolConfig == nil {
+					geminiReq.ToolConfig = map[string]interface{}{}
+				}
+				geminiReq.ToolConfig["includeServerSideToolInvocations"] = true
+			} else if len(geminiReq.ToolConfig) == 0 {
+				geminiReq.ToolConfig = nil
 			}
 		}
 		var tools []model.GeminiTool
@@ -1629,7 +1721,7 @@ func mapGeminiFinishReason(rawReason string) (mapped string, isErr bool) {
 	switch upper {
 	case "", "STOP", "FINISH_REASON_UNSPECIFIED":
 		return "stop", false
-	case "MAX_TOKENS":
+	case "MAX_TOKENS", "CONTINUATION":
 		return "max_tokens", false
 	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY":
 		return "content_filter", false
@@ -1688,15 +1780,20 @@ func ParseGeminiResponseWithOrigin(respBytes []byte, providerName, modelName str
 	}
 
 	if len(geminiResp.Candidates) > 0 {
+		var pendingServerParts []model.GeminiPart
 		for _, p := range geminiResp.Candidates[0].Content.Parts {
 			if p.Thought {
 				result.ReasoningText += p.Text
 			} else if p.Text != "" {
 				result.Text += p.Text
 			}
+			if isGeminiServerSideToolPart(p) {
+				pendingServerParts = append(pendingServerParts, p)
+			}
 			if p.FunctionCall != nil {
 				id := nextCallID()
-				rememberGeminiCallWithOrigin(id, p, providerName, modelName)
+				rememberGeminiCallWithPrefixOrigin(id, p, pendingServerParts, providerName, modelName)
+				pendingServerParts = nil
 				argsBytes, _ := json.Marshal(p.FunctionCall.Args)
 				fnName := restoreGeminiFunctionName(p.FunctionCall.Name, nameMap)
 				result.ToolCalls = append(result.ToolCalls, model.OpenAIToolCall{
@@ -1729,6 +1826,7 @@ func ParseGeminiSSEStreamWithOrigin(r io.Reader, providerName, modelName string,
 	}
 
 	completed := false
+	var pendingServerParts []model.GeminiPart
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
@@ -1770,9 +1868,13 @@ func ParseGeminiSSEStreamWithOrigin(r io.Reader, providerName, modelName string,
 					chunk.Text += part.Text
 					finalRes.Text += part.Text
 				}
+				if isGeminiServerSideToolPart(part) {
+					pendingServerParts = append(pendingServerParts, part)
+				}
 				if part.FunctionCall != nil {
 					id := nextCallID()
-					rememberGeminiCallWithOrigin(id, part, providerName, modelName)
+					rememberGeminiCallWithPrefixOrigin(id, part, pendingServerParts, providerName, modelName)
+					pendingServerParts = nil
 					argsBytes, _ := json.Marshal(part.FunctionCall.Args)
 					fnName := restoreGeminiFunctionName(part.FunctionCall.Name, nameMap)
 					tc := model.OpenAIToolCall{

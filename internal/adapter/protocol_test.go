@@ -519,6 +519,9 @@ func TestOrphanToolResultAndCrossProviderIsolation(t *testing.T) {
 			if p.FunctionCall != nil || p.FunctionResponse != nil {
 				t.Fatalf("cross-provider signature must be downgraded to text, got: %+v", p)
 			}
+			if strings.Contains(p.Text, "[Assistant Tool Call:") || strings.Contains(p.Text, "[Tool Result of ") {
+				t.Fatalf("downgraded history text must not use mimickable pseudo tool-call tags, got: %q", p.Text)
+			}
 		}
 	}
 }

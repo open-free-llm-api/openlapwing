@@ -101,8 +101,8 @@ func TestModelProbeUsesMinimalCostTokensAcrossProtocols(t *testing.T) {
 			model:    "gemini-4-argon",
 			check: func(t *testing.T, body map[string]interface{}) {
 				gc := body["generationConfig"].(map[string]interface{})
-				if gc["maxOutputTokens"] != float64(16) {
-					t.Fatalf("gcp expected maxOutputTokens=16, got %v", gc["maxOutputTokens"])
+				if gc["maxOutputTokens"] != float64(256) {
+					t.Fatalf("gcp expected maxOutputTokens=256, got %v", gc["maxOutputTokens"])
 				}
 				tc := gc["thinkingConfig"].(map[string]interface{})
 				if tc["thinkingLevel"] != "LOW" {
@@ -115,8 +115,8 @@ func TestModelProbeUsesMinimalCostTokensAcrossProtocols(t *testing.T) {
 			model:    "gemini-2.5-pro",
 			check: func(t *testing.T, body map[string]interface{}) {
 				gc := body["generationConfig"].(map[string]interface{})
-				if gc["maxOutputTokens"] != float64(16) {
-					t.Fatalf("studio expected maxOutputTokens=16, got %v", gc["maxOutputTokens"])
+				if gc["maxOutputTokens"] != float64(256) {
+					t.Fatalf("studio expected maxOutputTokens=256, got %v", gc["maxOutputTokens"])
 				}
 				tc := gc["thinkingConfig"].(map[string]interface{})
 				if tc["thinkingBudget"] != float64(128) {
@@ -1401,6 +1401,23 @@ func TestLocalNoAuthAutoFetchAnd429PreservesHealthyProviderMetrics(t *testing.T)
 	for _, ph := range metricsMgr.GetDashboardData(s.GetConfig()).Providers {
 		if ph.Name == "healthy-groq" && ph.Status != "healthy" {
 			t.Fatalf("expected transient 429 on already-healthy provider to keep metrics healthy, got %+v", ph)
+		}
+	}
+}
+
+func TestSortModelsSmartRanksCurrentModels(t *testing.T) {
+	gotGemini := sortModelsSmart([]string{"gemini-4-argon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-helium"})
+	wantGemini := []string{"gemini-helium", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon"}
+	for i := range wantGemini {
+		if gotGemini[i] != wantGemini[i] {
+			t.Fatalf("gemini order = %v, want %v", gotGemini, wantGemini)
+		}
+	}
+	gotDS := sortModelsSmart([]string{"deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-pro"})
+	wantDS := []string{"deepseek-v4-pro", "deepseek-flash", "deepseek-reasoner", "deepseek-chat"}
+	for i := range wantDS {
+		if gotDS[i] != wantDS[i] {
+			t.Fatalf("deepseek order = %v, want %v", gotDS, wantDS)
 		}
 	}
 }

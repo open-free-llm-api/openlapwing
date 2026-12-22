@@ -244,7 +244,7 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 					txt = "{}"
 				}
 				appendTurn("user", []map[string]interface{}{
-					{"type": "text", "text": fmt.Sprintf("[Tool Result (%s): %s]", m.ToolCallID, txt)},
+					{"type": "text", "text": fmt.Sprintf("Earlier turn summary: tool call %s returned:\n%s", m.ToolCallID, txt)},
 				})
 				continue
 			}
@@ -296,7 +296,7 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 			if keptCallByMsg[msgIdx] == nil || !keptCallByMsg[msgIdx][tcIdx] {
 				blocks = append(blocks, map[string]interface{}{
 					"type": "text",
-					"text": fmt.Sprintf("[Assistant Tool Call: %s(%s)]", fnName, tc.Function.Arguments),
+					"text": fmt.Sprintf("Earlier turn summary: invoked the %s tool with input %s.", fnName, tc.Function.Arguments),
 				})
 				continue
 			}

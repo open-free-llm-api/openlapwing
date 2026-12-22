@@ -2841,12 +2841,115 @@ func modelInputModalities(modelID string) []string {
 	return []string{"text"}
 }
 
-func buildPiModelEntry(mName string) map[string]interface{} {
-	return map[string]interface{}{
-		"id":    mName,
-		"name":  mName,
-		"input": modelInputModalities(mName),
+func isASCIIAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func hasModelTokenBoundary(s, tok string) bool {
+	if tok == "" {
+		return false
 	}
+	offset := 0
+	for {
+		idx := strings.Index(s[offset:], tok)
+		if idx == -1 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(tok)
+		leftOK := start == 0 || !isASCIIAlphaNum(s[start-1])
+		rightOK := end == len(s) || !isASCIIAlphaNum(s[end])
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+	}
+}
+
+func inferModelSupportsReasoning(modelID string) bool {
+	lower := strings.ToLower(strings.TrimSpace(modelID))
+	if idx := strings.LastIndex(lower, "/"); idx != -1 {
+		lower = lower[idx+1:]
+	}
+	if lower == "" || lower == "auto" {
+		return true
+	}
+	if !config.ModalityMatches(lower, config.ModalityChat) {
+		return false
+	}
+	nonReasoningExactOrPrefix := []string{
+		"gpt-3.5", "gpt-4o", "gpt-4-turbo", "gpt-4.1", "gpt-4.5",
+		"deepseek-chat", "deepseek-v2", "deepseek-coder",
+		"gemini-1.0", "gemini-1.5", "gemini-decision",
+		"gemma",
+		"claude-3-haiku", "claude-3-sonnet", "claude-3-opus", "claude-3-5-", "claude-3.5-",
+		"open-mistral", "mistral-small", "mistral-large-24",
+	}
+	for _, p := range nonReasoningExactOrPrefix {
+		if strings.HasPrefix(lower, p) || strings.Contains(lower, p) {
+			return false
+		}
+	}
+	if strings.Contains(lower, "gemini-2.0") && !strings.Contains(lower, "thinking") {
+		return false
+	}
+	for _, tok := range []string{"o1", "o3", "o4", "r1"} {
+		if hasModelTokenBoundary(lower, tok) {
+			return true
+		}
+	}
+	for _, tok := range []string{
+		"gemini-2.5", "gemini-3", "gemini-4", "gemini-helium", "gemini-pro-latest", "gemini-flash-latest", "gemini-flash-lite",
+		"claude-3-7", "claude-3.7", "claude-4", "claude-5", "claude-sonnet-4", "claude-opus-4", "claude-haiku-4", "claude-haiku-5", "claude-sonnet-5", "claude-opus-5", "claude-fable-",
+		"gpt-5", "gpt-6", "codex", "gpt-oss",
+		"deepseek-v4", "deepseek-flash", "reasoner", "thinking", "qwq", "qwen3", "qwen4", "kimi-k2", "kimi-k3", "glm-4.5", "glm-5", "minimax-m2", "minimax-m3", "minimax-m4",
+	} {
+		if strings.HasPrefix(lower, tok) || strings.Contains(lower, tok) {
+			return true
+		}
+	}
+	return !strings.Contains(lower, "llama-3") && !strings.Contains(lower, "qwen2.5")
+}
+
+func inferModelReasoningEfforts(modelID string) []string {
+	lower := strings.ToLower(strings.TrimSpace(modelID))
+	if idx := strings.LastIndex(lower, "/"); idx != -1 {
+		lower = lower[idx+1:]
+	}
+	if lower == "" || lower == "auto" || strings.Contains(lower, "helium") {
+		return []string{"minimal", "low", "medium", "high", "xhigh"}
+	}
+	if strings.Contains(lower, "gemini-4-hydrogen") || strings.Contains(lower, "gemini-4-neon") ||
+		strings.HasPrefix(lower, "gpt-5") || strings.HasPrefix(lower, "o3") || strings.HasPrefix(lower, "o4") || strings.Contains(lower, "codex") {
+		return []string{"low", "medium", "high", "xhigh"}
+	}
+	if strings.Contains(lower, "gemini") &&
+		(strings.Contains(lower, "flash-lite") ||
+			(strings.Contains(lower, "gemini-3") && strings.Contains(lower, "flash") && !strings.Contains(lower, "gemini-3.6") && !strings.Contains(lower, "gemini-3.8"))) {
+		return []string{"minimal", "low", "medium", "high"}
+	}
+	return []string{"low", "medium", "high"}
+}
+
+func buildPiModelEntry(mName string) map[string]interface{} {
+	supportsReasoning := inferModelSupportsReasoning(mName)
+	entry := map[string]interface{}{
+		"id":        mName,
+		"name":      mName,
+		"input":     modelInputModalities(mName),
+		"reasoning": supportsReasoning,
+	}
+	if supportsReasoning {
+		for _, eff := range inferModelReasoningEfforts(mName) {
+			if eff == "xhigh" {
+				entry["thinkingLevelMap"] = map[string]interface{}{
+					"xhigh": "xhigh",
+				}
+				break
+			}
+		}
+	}
+	return entry
 }
 
 func readPiSettingsProviderAndModel(settingsPath string) (provider, model string) {

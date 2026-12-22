@@ -617,7 +617,10 @@ func TestGCPProbeOptimization(t *testing.T) {
 	}{
 		{"gemini-2.5-flash", 0, ""},
 		{"gemini-2.5-pro", 128, ""},
+		{"gemini-3.8-flash", -1, "LOW"},
 		{"gemini-4-carbon", -1, "LOW"},
+		{"gemini-4-hydrogen", -1, "LOW"},
+		{"gemini-helium", -1, "MINIMAL"},
 	} {
 		_, err := a.Execute(context.Background(), client, prov, tc.modelName, model.CodexRequest{
 			Client:          "provider_test",
@@ -629,8 +632,8 @@ func TestGCPProbeOptimization(t *testing.T) {
 			t.Fatalf("%s Execute failed: %v", tc.modelName, err)
 		}
 		gc := seenBodies[len(seenBodies)-1]["generationConfig"].(map[string]interface{})
-		if gc["maxOutputTokens"] != float64(16) {
-			t.Fatalf("%s: expected maxOutputTokens=16, got %v", tc.modelName, gc["maxOutputTokens"])
+		if gc["maxOutputTokens"] != float64(256) {
+			t.Fatalf("%s: expected maxOutputTokens=256, got %v", tc.modelName, gc["maxOutputTokens"])
 		}
 		tcMap := gc["thinkingConfig"].(map[string]interface{})
 		if tc.wantLevel != "" {
