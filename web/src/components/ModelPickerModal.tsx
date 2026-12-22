@@ -6,6 +6,7 @@ import { ModelItem } from '../api'
 import { getProviderIcon } from './ProviderIcons'
 import { getModelCategoryInfo } from './ProviderModelSelector'
 import { formatLatencyMs } from '../utils/latency'
+import { getProviderDisplayName, matchesProviderQuery } from '../utils/providerDisplay'
 
 interface ModelPickerModalProps {
   isOpen: boolean
@@ -161,13 +162,7 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
     if (m.owned_by?.toLowerCase().includes(q)) return true
     if (m.is_route && m.description?.toLowerCase().includes(q)) return true
     const provs = getModelProviders(m)
-    if (
-      provs.some(
-        (p) =>
-          p.toLowerCase().includes(q) ||
-          Boolean(providerLabels?.[p] && providerLabels[p].toLowerCase().includes(q))
-      )
-    ) {
+    if (provs.some((p) => matchesProviderQuery(providerLabels, p, q))) {
       return true
     }
     return false
@@ -227,10 +222,10 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
 
     const getRank = (p: string) => {
       const pLower = p.toLowerCase()
-      const lblLower = (providerLabels?.[p] || '').toLowerCase()
-      if (pLower === lowerSearch || lblLower === lowerSearch) return 0
-      if (pLower.startsWith(lowerSearch) || lblLower.startsWith(lowerSearch)) return 1
-      if (pLower.includes(lowerSearch) || lblLower.includes(lowerSearch)) return 2
+      const displayLower = getProviderDisplayName(providerLabels, p).toLowerCase()
+      if (pLower === lowerSearch || displayLower === lowerSearch) return 0
+      if (pLower.startsWith(lowerSearch) || displayLower.startsWith(lowerSearch)) return 1
+      if (pLower.includes(lowerSearch) || displayLower.includes(lowerSearch)) return 2
       return 3
     }
 
@@ -315,10 +310,7 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
       )
     : true
 
-  const formatProviderWithLabel = (p: string) => {
-    const lbl = providerLabels?.[p]
-    return lbl && lbl !== p ? `${p} (${lbl})` : p
-  }
+  const formatProviderWithLabel = (p: string) => getProviderDisplayName(providerLabels, p)
 
   const effectiveActionLabel = actionLabel || t('models.set_default')
   const effectiveSelectedLabel = selectedLabel || t('models.is_default')
@@ -403,9 +395,7 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
               const isSel = selectedProvider === p
               const cnt = providerCounts[p] || 0
               const isNameMatch = Boolean(
-                lowerSearch &&
-                  (p.toLowerCase().includes(lowerSearch) ||
-                    Boolean(providerLabels?.[p] && providerLabels[p].toLowerCase().includes(lowerSearch)))
+                lowerSearch && matchesProviderQuery(providerLabels, p, lowerSearch)
               )
               return (
                 <button
@@ -702,7 +692,7 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
             <span className="text-label-slate-400 shrink-0">{effectiveFooterLabel}:</span>
             <span className="font-mono font-bold text-label-violet-700 bg-violet-50 px-2 py-0.5 rounded-md border border-violet-200/60 truncate">
               {providerScoped && defaultProvider
-                ? `${defaultProvider} / ${defaultModel || t('models.default_model_label')}`
+                ? `${formatProviderWithLabel(defaultProvider)} / ${defaultModel || t('models.default_model_label')}`
                 : defaultModel || '-'}
             </span>
           </div>

@@ -16,6 +16,7 @@ import { api, type AgentInfo, type GatewayConfig, type StatsData } from '../api'
 import { buildFreeLLMFreeKeysUrl } from '../utils/freellm'
 import { FreeProviderQuickBar } from './FreeProviderQuickBar'
 import { getModelCategoryInfo } from '../components/ProviderModelSelector'
+import { formatProviderLabel } from '../utils/providerDisplay'
 
 const SETUP_FREE_KEYS_URL = buildFreeLLMFreeKeysUrl('setup_guide')
 
@@ -128,7 +129,7 @@ export function OverviewSetup({
       if (res.status === 'healthy' && !res.error) {
         onNotify?.(
           t('setup.toast_verify_ok', {
-            provider: provider.label || provider.name,
+            provider: formatProviderLabel(provider),
             model: res.model || '',
           }),
           'success'
@@ -136,7 +137,7 @@ export function OverviewSetup({
       } else {
         onNotify?.(
           t('setup.toast_verify_failed', {
-            provider: provider.label || provider.name,
+            provider: formatProviderLabel(provider),
             error: res.error || res.status || 'Error',
           }),
           'error'
@@ -146,7 +147,7 @@ export function OverviewSetup({
     } catch (err: any) {
       onNotify?.(
         t('setup.toast_verify_failed', {
-          provider: provider.label || provider.name,
+          provider: formatProviderLabel(provider),
           error: err?.message || 'Error',
         }),
         'error'

@@ -47,6 +47,7 @@ import { copyToClipboard } from '../utils/clipboard'
 import { buildMultimodalCurl, CurlModality } from '../utils/multimodalCurl'
 import { formatLatencyMs } from '../utils/latency'
 import { formatFreezeRemaining } from '../utils/freezeFormat'
+import { buildProviderDisplayMap, getProviderDisplayName as resolveProviderDisplayName } from '../utils/providerDisplay'
 
 interface RoutesPageProps {
   onConfigSaved?: () => Promise<void> | void
@@ -165,6 +166,11 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
   }, [loadData, refreshNonce])
 
   const providers: ProviderConfig[] = useMemo(() => config?.providers || [], [config])
+  const providerLabelsMap = useMemo(() => buildProviderDisplayMap(providers), [providers])
+  const getProviderDisplayName = useCallback(
+    (name?: string): string => resolveProviderDisplayName(providerLabelsMap, name),
+    [providerLabelsMap]
+  )
   const activeProviderSet = useMemo(() => {
     if (!config) return new Set<string>()
     if (!config.active_providers) {
@@ -332,10 +338,11 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       if (!q) return true
       return (
         item.model.toLowerCase().includes(q) ||
-        item.provider.toLowerCase().includes(q)
+        item.provider.toLowerCase().includes(q) ||
+        getProviderDisplayName(item.provider).toLowerCase().includes(q)
       )
     })
-  }, [autoAgentCatalog, autoPoolSearch, effectiveAutoPoolProviderFilter])
+  }, [autoAgentCatalog, autoPoolSearch, effectiveAutoPoolProviderFilter, getProviderDisplayName])
   const routeMatchesTab = useCallback(
     (r: RouteStatusItem, tab: 'chat' | 'image' | 'audio' | 'video'): boolean => {
       if (r.builtin) return tab === 'chat'
@@ -386,10 +393,11 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       return (r.targets || []).some(
         (tgt) =>
           tgt.model.toLowerCase().includes(q) ||
-          (tgt.provider || '').toLowerCase().includes(q)
+          (tgt.provider || '').toLowerCase().includes(q) ||
+          getProviderDisplayName(tgt.provider || '').toLowerCase().includes(q)
       )
     })
-  }, [routes, search, activeModalityTab, routeMatchesTab])
+  }, [routes, search, activeModalityTab, routeMatchesTab, getProviderDisplayName])
 
   const activeMediaPoolKey =
     activeModalityTab === 'image'
@@ -993,8 +1001,15 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${tgt.available ? 'bg-emerald-500' : 'bg-sky-500'
                                   }`}
                               />
-                              <span>
-                                {tgt.provider} <span className="text-label-slate-400">/</span> {tgt.model}
+                              <span className="inline-flex items-center min-w-0">
+                                <span
+                                  className="max-w-[180px] truncate"
+                                  title={getProviderDisplayName(tgt.provider)}
+                                >
+                                  {getProviderDisplayName(tgt.provider)}
+                                </span>
+                                <span className="text-label-slate-400 mx-1">/</span>
+                                <span>{tgt.model}</span>
                               </span>
                             </span>
                             {idx < visibleTargets.length - 1 && (
@@ -1273,7 +1288,9 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                   title={
                                     tgt.available && tgt.matched_providers && tgt.matched_providers.length > 0
                                       ? t('routes.tip_matched_providers', {
-                                        providers: tgt.matched_providers.join(', '),
+                                        providers: tgt.matched_providers
+                                          .map((mp) => getProviderDisplayName(mp))
+                                          .join(', '),
                                       })
                                       : targetReasonLabel(tgt.reason, tgt.frozen_remaining_ms)
                                   }
@@ -1299,8 +1316,11 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                         }`}
                                     />
                                   )}
-                                  <span className="text-label-slate-500 font-sans">
-                                    {tgt.provider || t('routes.any_provider_short')}
+                                  <span
+                                    className="text-label-slate-500 font-sans max-w-[180px] truncate"
+                                    title={tgt.provider ? getProviderDisplayName(tgt.provider) : undefined}
+                                  >
+                                    {tgt.provider ? getProviderDisplayName(tgt.provider) : t('routes.any_provider_short')}
                                   </span>
                                   <span className="text-label-slate-300">/</span>
                                   <span>{tgt.model}</span>
@@ -2008,7 +2028,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                             </div>
 
                             {autoPoolProviderOptions.length > 1 && (
-                              <div className="flex flex-wrap items-center gap-1 max-h-16 overflow-y-auto">
+                              <div className="flex flex-wrap items-center gap-1 max-h-28 overflow-y-auto">
                                 <button
                                   type="button"
                                   onClick={() => setAutoPoolProviderFilter('all')}
@@ -2019,22 +2039,26 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                 >
                                   {t('routes.auto_filter_all_channels')}
                                 </button>
-                                {autoPoolProviderOptions.map((po) => (
-                                  <button
-                                    key={po.name}
-                                    type="button"
-                                    onClick={() =>
-                                      setAutoPoolProviderFilter((prev) => (prev === po.name ? 'all' : po.name))
-                                    }
-                                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${effectiveAutoPoolProviderFilter === po.name
-                                      ? 'bg-violet-600 text-white'
-                                      : 'bg-panel border border-slate-200 text-label-slate-600 hover:bg-slate-100'
-                                      }`}
-                                  >
-                                    <span>{po.name}</span>
-                                    <span className="ml-1 opacity-75 font-mono">({po.count})</span>
-                                  </button>
-                                ))}
+                                {autoPoolProviderOptions.map((po) => {
+                                  const displayName = getProviderDisplayName(po.name)
+                                  return (
+                                    <button
+                                      key={po.name}
+                                      type="button"
+                                      title={displayName}
+                                      onClick={() =>
+                                        setAutoPoolProviderFilter((prev) => (prev === po.name ? 'all' : po.name))
+                                      }
+                                      className={`inline-flex items-center max-w-[200px] px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${effectiveAutoPoolProviderFilter === po.name
+                                        ? 'bg-violet-600 text-white'
+                                        : 'bg-panel border border-slate-200 text-label-slate-600 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                      <span className="truncate">{displayName}</span>
+                                      <span className="ml-1 opacity-75 font-mono shrink-0">({po.count})</span>
+                                    </button>
+                                  )
+                                })}
                               </div>
                             )}
                           </div>
@@ -2058,7 +2082,12 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${item.available ? 'bg-emerald-500' : 'bg-amber-500'
                                         }`}
                                     />
-                                    <span className="font-sans text-label-slate-500 shrink-0">{item.provider}</span>
+                                    <span
+                                      className="font-sans text-label-slate-500 shrink-0 max-w-[180px] truncate"
+                                      title={getProviderDisplayName(item.provider)}
+                                    >
+                                      {getProviderDisplayName(item.provider)}
+                                    </span>
                                     <span className="text-label-slate-300">/</span>
                                     <span className="text-label-slate-900 truncate" title={item.model}>
                                       {item.model}
@@ -2246,7 +2275,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                               : avail.length
                           return {
                             value: p.name,
-                            label: p.name,
+                            label: getProviderDisplayName(p.name),
                             subLabel: `${cnt}`,
                           }
                         }),
@@ -2254,7 +2283,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                           ? [
                             {
                               value: tgt.provider,
-                              label: tgt.provider,
+                              label: getProviderDisplayName(tgt.provider),
                               subLabel: t('routes.provider_inactive_tag'),
                             },
                           ]
@@ -2354,7 +2383,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                   onChange={(val) => updateDraftTarget(tgt.uid, { provider: val })}
                                   options={providerSelectOptions}
                                   searchable={providers.length > 5}
-                                  menuMinWidth={240}
+                                  menuMinWidth={260}
                                 />
                               </div>
 
@@ -2484,6 +2513,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         onClose={() => setDefaultModelPickerOpen(false)}
         defaultModel={defaultModel}
         models={modelList}
+        providerLabels={providerLabelsMap}
         onSetDefaultModel={handleSetDefaultModel}
       />
     </div>

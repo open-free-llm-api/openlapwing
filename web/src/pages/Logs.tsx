@@ -30,6 +30,7 @@ import { getClientIcon, getProviderIcon } from '../components/ProviderIcons'
 import { CustomSelect } from '../components/CustomSelect'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { copyToClipboard } from '../utils/clipboard'
+import { buildProviderDisplayMap, getProviderDisplayName } from '../utils/providerDisplay'
 
 interface LogsPageProps {
   initialProvider?: string | null
@@ -183,6 +184,7 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
   })
 
   const [loading, setLoading] = useState(false)
+  const [providerLabels, setProviderLabels] = useState<Record<string, string>>({})
   const [syncing, setSyncing] = useState(false)
   const [lastSyncAt, setLastSyncAt] = useState<number>(0)
   const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000))
@@ -409,6 +411,24 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
     return t('logs.synced_hours_ago', { n: Math.floor(diff / 3600) })
   }, [syncing, lastSyncAt, nowSec, t])
 
+  useEffect(() => {
+    let active = true
+    api.getConfig()
+      .then((res) => {
+        if (!active || !res?.config?.providers) return
+        setProviderLabels(buildProviderDisplayMap(res.config.providers))
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const formatProv = useCallback(
+    (name?: string) => getProviderDisplayName(providerLabels, name),
+    [providerLabels]
+  )
+
   const providerSelectOptions = useMemo(() => {
     const set = new Set<string>(analytics?.filters?.providers || [])
     if (selectedProvider && selectedProvider !== 'all') set.add(selectedProvider)
@@ -416,14 +436,18 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
       { value: 'all', label: t('logs.all_providers') },
       ...Array.from(set)
         .filter(Boolean)
-        .sort((a, b) => a.localeCompare(b))
-        .map((p) => ({
-          value: p,
-          label: p,
-          icon: getProviderIcon(p, 'w-3.5 h-3.5 shrink-0'),
-        })),
+        .sort((a, b) => formatProv(a).localeCompare(formatProv(b)))
+        .map((p) => {
+          const display = formatProv(p)
+          return {
+            value: p,
+            label: display,
+            searchKeywords: display !== p ? p : undefined,
+            icon: getProviderIcon(p, 'w-3.5 h-3.5 shrink-0'),
+          }
+        }),
     ]
-  }, [analytics, selectedProvider, t])
+  }, [analytics, selectedProvider, formatProv, t])
 
   const modelSelectOptions = useMemo(() => {
     const set = new Set<string>(analytics?.filters?.models || [])
@@ -1350,7 +1374,12 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
                                 {providerLabel ? (
                                   <>
                                     {!isSessionLog && getProviderIcon(providerLabel, 'w-3.5 h-3.5 shrink-0')}
-                                    <span className="font-medium text-label-slate-700">{providerLabel}</span>
+                                    <span
+                                      className="font-medium text-label-slate-700 max-w-[180px] truncate"
+                                      title={formatProv(providerLabel)}
+                                    >
+                                      {formatProv(providerLabel)}
+                                    </span>
                                   </>
                                 ) : isSessionLog ? (
                                   <span className="px-1.5 py-0.2 rounded bg-slate-100 text-label-slate-600 border border-slate-200 text-[10px] font-medium">
@@ -1662,13 +1691,15 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
                           setPage(1)
                           setActiveTab('logs')
                         }}
-                        title={t('logs.tip_click_filter_provider', { name: row.provider })}
+                        title={t('logs.tip_click_filter_provider', { name: formatProv(row.provider) })}
                         className="hover:bg-slate-50/80 cursor-pointer transition-colors"
                       >
                         <td className="py-3 px-4 font-medium text-label-slate-900 whitespace-nowrap">
                           <span className="inline-flex items-center gap-2">
                             {getProviderIcon(row.provider, 'w-4 h-4 shrink-0')}
-                            <span>{row.provider || '-'}</span>
+                            <span className="max-w-[380px] truncate" title={formatProv(row.provider)}>
+                              {formatProv(row.provider) || '-'}
+                            </span>
                           </span>
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-semibold text-label-slate-800 tabular-nums">
@@ -1893,7 +1924,12 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-label-slate-400 font-medium">{t('logs.col_provider')}</span>
-                  <span className="font-medium text-label-slate-800">{currentSelected.provider || '-'}</span>
+                  <span
+                    className="font-medium text-label-slate-800 truncate max-w-[220px]"
+                    title={formatProv(currentSelected.provider)}
+                  >
+                    {formatProv(currentSelected.provider) || '-'}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-label-slate-400 font-medium">{t('logs.col_status')}</span>
@@ -1975,11 +2011,23 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
                             key={`${att.ordinal}-${att.provider}-${att.model}`}
                             className="p-2 rounded-xl bg-slate-50/90 border border-slate-100 space-y-1 text-[11px]"
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono font-medium text-label-slate-800 truncate">
-                                #{att.ordinal} {att.provider} / {att.model}
-                              </span>
-                              <span className="flex items-center gap-1.5 shrink-0 font-mono">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div
+                                  className="flex items-center gap-1 min-w-0 text-[11px] font-medium text-label-slate-600"
+                                  title={`#${att.ordinal} ${formatProv(att.provider)}`}
+                                >
+                                  <span className="font-mono shrink-0">#{att.ordinal}</span>
+                                  <span className="truncate">{formatProv(att.provider)}</span>
+                                </div>
+                                <div
+                                  className="font-mono font-semibold text-label-slate-800 truncate"
+                                  title={att.model}
+                                >
+                                  {att.model}
+                                </div>
+                              </div>
+                              <span className="flex items-center gap-1.5 shrink-0 font-mono pt-0.5">
                                 <span
                                   className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                                     isOk

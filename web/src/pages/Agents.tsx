@@ -47,7 +47,7 @@ import { ModelPickerModal } from '../components/ModelPickerModal'
 import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
 import { getModelCategoryInfo } from '../components/ProviderModelSelector'
 import { copyToClipboard } from '../utils/clipboard'
-import { formatProviderLabel } from '../utils/providerDisplay'
+import { buildProviderDisplayMap, formatProviderLabel } from '../utils/providerDisplay'
 
 interface TestFeedback {
   ok: boolean
@@ -938,16 +938,10 @@ export const AgentsPage: React.FC<AgentsPageProps> = ({
     return p.type
   }
 
-  const providerLabelsMap = React.useMemo(() => {
-    const map: Record<string, string> = {}
-    providers.forEach((p) => {
-      const lbl = (p.label || '').trim()
-      if (lbl && p.source !== 'freellm_curated' && !p.name.toLowerCase().includes(lbl.toLowerCase())) {
-        map[p.name] = lbl
-      }
-    })
-    return map
-  }, [providers])
+  const providerLabelsMap = React.useMemo(
+    () => buildProviderDisplayMap(providers),
+    [providers]
+  )
 
   const gatewaySelectableModels = React.useMemo(() => {
     const names = new Set<string>(['auto'])

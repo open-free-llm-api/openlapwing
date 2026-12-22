@@ -8,6 +8,7 @@ import { MultimodalPlayground, MultimodalTabMode } from '../components/Multimoda
 import { PlaygroundModelPicker } from '../components/PlaygroundModelPicker'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatElapsedMs } from '../utils/latency'
+import { buildProviderDisplayMap, getProviderDisplayName } from '../utils/providerDisplay'
 
 interface PlaygroundPageProps {
   initialModel?: string
@@ -103,7 +104,6 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
       .then(([mRes, cRes]) => {
         if (!active) return
         const provMap: Record<string, boolean> = {}
-        const labelMap: Record<string, string> = {}
         const cfgProviders = cRes?.config?.providers || []
         const activeList = cRes?.config?.active_providers
         const activeLowerSet = activeList ? new Set(activeList.map((n: string) => n.toLowerCase())) : null
@@ -112,7 +112,6 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
           let disabledCount = 0
           cfgProviders.forEach((p: any) => {
             provMap[p.name] = true
-            if (p.label) labelMap[p.name] = p.label
             const isAct = activeLowerSet === null ? true : activeLowerSet.has(String(p.name || '').toLowerCase())
             const hasKey = Boolean((p.api_key || '').trim() || (p.credentials_json || '').trim()) ||
               /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])/i.test(String(p.base_url || '').trim())
@@ -132,7 +131,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
           setActiveUnverifiedProviders(unverifiedActive)
           setHasDisabledProviders(disabledCount > 0)
           setProviderOptions(cfgProviders.map((p: any) => p.name))
-          setProviderLabels(labelMap)
+          setProviderLabels(buildProviderDisplayMap(cfgProviders))
         }
 
         if (mRes && Array.isArray(mRes.data)) {
@@ -316,12 +315,17 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
   const [prompt, setPrompt] = useState('hi')
   const [output, setOutput] = useState('')
   const [loading, setLoading] = useState(false)
+  const formatProv = (name?: string) => getProviderDisplayName(providerLabels, name)
+
   const [metaInfo, setMetaInfo] = useState<{
     provider: string
     latency: string
     tokens: string
   }>({
-    provider: selectedProvider === 'auto' ? currentProviders.join(' / ') : selectedProvider,
+    provider:
+      selectedProvider === 'auto'
+        ? currentProviders.map((p) => formatProv(p)).join(' / ')
+        : formatProv(selectedProvider),
     latency: '-',
     tokens: '-',
   })
@@ -336,11 +340,13 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
           ? 'gateway (/v1/models)'
           : selectedProvider === 'auto'
             ? currentProviders.length > 1
-              ? t('playground.auto_routing_with', { providers: currentProviders.join(' / ') })
-              : currentProviders[0]
-            : selectedProvider,
+              ? t('playground.auto_routing_with', {
+                  providers: currentProviders.map((p) => formatProv(p)).join(' / '),
+                })
+              : formatProv(currentProviders[0])
+            : formatProv(selectedProvider),
     }))
-  }, [model, selectedProvider, currentProviders, activeApiTab, t])
+  }, [model, selectedProvider, currentProviders, activeApiTab, providerLabels, t])
 
   const handleStop = () => {
     if (!abortControllerRef.current) return
@@ -415,7 +421,12 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
       return
     }
 
-    let effectiveProvider = selectedProvider === 'auto' ? currentProviders[0] || 'gateway' : selectedProvider
+    let effectiveProvider =
+      selectedProvider === 'auto'
+        ? currentProviders[0]
+          ? formatProv(currentProviders[0])
+          : 'gateway'
+        : formatProv(selectedProvider)
 
     setMetaInfo({
       provider: effectiveProvider,
@@ -461,10 +472,11 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
       const upstreamHdr = res.headers.get('X-Gateway-Upstream') || res.headers.get('X-Provider')
       const resolvedModelHdr = res.headers.get('X-Gateway-Model') || ''
       if (upstreamHdr) {
+        const displayUpstream = formatProv(upstreamHdr)
         effectiveProvider =
           resolvedModelHdr && resolvedModelHdr !== (model || 'auto')
-            ? `${upstreamHdr} / ${resolvedModelHdr}`
-            : upstreamHdr
+            ? `${displayUpstream} / ${resolvedModelHdr}`
+            : displayUpstream
       }
 
       if (!res.ok) {

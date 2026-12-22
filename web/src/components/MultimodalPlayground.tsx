@@ -32,6 +32,7 @@ import { PlaygroundModelPicker, PlaygroundModelOption } from './PlaygroundModelP
 import { copyToClipboard } from '../utils/clipboard'
 import { formatElapsedMs } from '../utils/latency'
 import { buildMultimodalCurl, CurlModality, multimodalEndpointPath } from '../utils/multimodalCurl'
+import { getProviderDisplayName } from '../utils/providerDisplay'
 
 export type MultimodalTabMode = 'image' | 'audio' | 'video' | 'mcp'
 
@@ -122,6 +123,12 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
   onNavigateTab,
 }) => {
   const { t } = useTranslation()
+  const formatProv = (name?: string) => getProviderDisplayName(providerLabels, name)
+  const formatProvModel = (prov?: string, mdl?: string, fallback?: string) => {
+    const p = prov ? formatProv(prov) : ''
+    if (mdl) return `${p || 'auto'} / ${mdl}`
+    return p || fallback || 'auto'
+  }
   const [selectedModel, setSelectedModel] = useState<string>(initialModel || 'auto')
   const [selectedProvider, setSelectedProvider] = useState<string>('auto')
   const [paramsExpanded, setParamsExpanded] = useState(false)
@@ -353,7 +360,11 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
         setActiveTask((cur) => (cur && cur.id === taskId ? updated : cur))
         setMetaInfo((prev) => ({
           ...prev,
-          provider: updated.model ? `${updated.provider} / ${updated.model}` : updated.provider || prev.provider,
+          provider: updated.model
+            ? formatProvModel(updated.provider, updated.model)
+            : updated.provider
+              ? formatProv(updated.provider)
+              : prev.provider,
           detail: updated.status || prev.detail,
         }))
         setRawOutputJSON(summarizeForJSONView(updated))
@@ -419,7 +430,11 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
       setVideoPlaybackError('')
       setMetaInfo((prev) => ({
         ...prev,
-        provider: updated.model ? `${updated.provider} / ${updated.model}` : updated.provider || prev.provider,
+        provider: updated.model
+          ? formatProvModel(updated.provider, updated.model)
+          : updated.provider
+            ? formatProv(updated.provider)
+            : prev.provider,
         detail: updated.status || prev.detail,
       }))
       setRawOutputJSON(summarizeForJSONView(updated))
@@ -461,12 +476,12 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
 
   const resolvePendingFooterProvider = (): string => {
     if (selectedProvider !== 'auto') {
-      return selectedModel !== 'auto' ? `${selectedProvider} / ${selectedModel}` : selectedProvider
+      return selectedModel !== 'auto' ? `${formatProv(selectedProvider)} / ${selectedModel}` : formatProv(selectedProvider)
     }
     if (selectedModel !== 'auto') {
       const matched = filteredModels.find((m) => m.id === selectedModel)
       if (matched && !matched.isRoute && matched.providers.length === 1 && matched.providers[0] !== 'auto') {
-        return `${matched.providers[0]} / ${selectedModel}`
+        return `${formatProv(matched.providers[0])} / ${selectedModel}`
       }
       return selectedModel
     }
@@ -508,9 +523,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
       })
       if (!mountedRef.current || requestSeqRef.current !== reqSeq) return
       const dur = formatElapsedMs(Date.now() - start)
-      const provLabel = res.executed_model
-        ? `${res.provider_used || 'auto'} / ${res.executed_model}`
-        : res.provider_used || 'auto'
+      const provLabel = formatProvModel(res.provider_used, res.executed_model, 'auto')
       setMetaInfo({
         provider: provLabel,
         latency: dur,
@@ -562,7 +575,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
       })
       if (!mountedRef.current || requestSeqRef.current !== reqSeq) return
       const dur = formatElapsedMs(Date.now() - start)
-      const provLabel = res.model ? `${res.provider || 'auto'} / ${res.model}` : res.provider || 'auto'
+      const provLabel = formatProvModel(res.provider, res.model, 'auto')
       if (res.task) {
         setActiveTask(res.task)
         setRawOutputJSON(summarizeForJSONView(res.task))
@@ -644,9 +657,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
       const res = await api.playgroundTranscribeAudio(fd)
       if (!mountedRef.current || requestSeqRef.current !== reqSeq) return
       const dur = formatElapsedMs(Date.now() - start)
-      const provLabel = res.executed_model
-        ? `${res.provider_used || 'auto'} / ${res.executed_model}`
-        : res.provider_used || 'auto'
+      const provLabel = formatProvModel(res.provider_used, res.executed_model, 'auto')
       setMetaInfo({ provider: provLabel, latency: dur, detail: `${(res.text || '').length} chars` })
       setSttResult(res.text || '')
       setRawOutputJSON(summarizeForJSONView(res))
@@ -697,9 +708,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
       })
       if (!mountedRef.current || requestSeqRef.current !== reqSeq) return
       const dur = formatElapsedMs(Date.now() - start)
-      const provLabel = res.executed_model
-        ? `${res.provider_used || 'auto'} / ${res.executed_model}`
-        : res.provider_used || 'auto'
+      const provLabel = formatProvModel(res.provider_used, res.executed_model, 'auto')
       setMetaInfo({
         provider: provLabel,
         latency: dur,
@@ -777,7 +786,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
       if (!mountedRef.current || requestSeqRef.current !== reqSeq) return
       const dur = formatElapsedMs(Date.now() - start)
       setMetaInfo({
-        provider: task.model ? `${task.provider} / ${task.model}` : task.provider,
+        provider: formatProvModel(task.provider, task.model),
         latency: dur,
         detail: task.status,
       })
@@ -856,7 +865,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
                 ? `${sc.models.length} models`
                 : 'ok'
       setMetaInfo({
-        provider: sc?.provider ? `${sc.provider}${sc.model ? ` / ${sc.model}` : ''}` : `mcp / ${targetTool}`,
+        provider: sc?.provider ? `${formatProv(sc.provider)}${sc.model ? ` / ${sc.model}` : ''}` : `mcp / ${targetTool}`,
         latency: dur,
         detail,
       })
@@ -953,7 +962,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
             {sc.provider && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200/70 text-label-slate-700 font-medium">
                 {getProviderIcon(sc.provider, 'w-3 h-3')}
-                <span>{sc.provider}</span>
+                <span>{formatProv(sc.provider)}</span>
               </span>
             )}
             {sc.model && (
@@ -1048,7 +1057,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
             {sc.provider && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-panel border border-slate-200/70 font-medium text-label-slate-700">
                 {getProviderIcon(sc.provider, 'w-3 h-3')}
-                <span>{sc.provider}</span>
+                <span>{formatProv(sc.provider)}</span>
               </span>
             )}
             {sc.model && <span className="font-mono text-label-violet-700 bg-violet-50 border border-violet-100 px-2 py-0.5 rounded-md">{sc.model}</span>}
@@ -1109,7 +1118,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
             </button>
           </div>
           <div className="text-[11px] text-label-slate-500 flex items-center gap-2 flex-wrap">
-            {sc.provider && <span>{sc.provider}</span>}
+            {sc.provider && <span>{formatProv(sc.provider)}</span>}
             {sc.model && <span className="font-mono">{sc.model}</span>}
             {sc.progress > 0 && <span>{sc.progress}%</span>}
             {sc.expires_at && <span>exp: {sc.expires_at}</span>}
@@ -1156,7 +1165,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
         <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-2">
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-2 text-label-slate-500">
-              {sc.provider && <span className="font-medium text-label-slate-700">{sc.provider}</span>}
+              {sc.provider && <span className="font-medium text-label-slate-700">{formatProv(sc.provider)}</span>}
               {sc.model && <span className="font-mono">{sc.model}</span>}
               {sc.language && <span>({sc.language})</span>}
             </div>
@@ -1360,7 +1369,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
         </div>
 
         <div className="text-[11px] text-label-slate-500 flex items-center gap-3 flex-wrap">
-          <span>{task.provider}</span>
+          <span>{formatProv(task.provider)}</span>
           <span className="font-mono">{task.model}</span>
           {task.progress > 0 && <span>{task.progress}%</span>}
           {task.created_at > 0 && <span>{formatTaskTime(task.created_at)}</span>}
@@ -1468,10 +1477,10 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
       : selectedModel === 'auto'
         ? selectedProvider === 'auto'
           ? 'auto'
-          : `${selectedProvider} / auto`
+          : `${formatProv(selectedProvider)} / auto`
         : selectedProvider === 'auto'
           ? selectedModel
-          : `${selectedProvider} / ${selectedModel}`
+          : `${formatProv(selectedProvider)} / ${selectedModel}`
 
   const renderEmptyStage = (icon: React.ReactNode, message: string) => (
     <div className="min-h-[260px] flex-1 flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-violet-200/80 bg-violet-50/25 px-6 text-center">
@@ -2291,7 +2300,7 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
                                 setActiveTask(tk)
                                 setRawOutputJSON(summarizeForJSONView(tk))
                                 setMetaInfo({
-                                  provider: tk.model ? `${tk.provider} / ${tk.model}` : tk.provider || 'auto',
+                                  provider: formatProvModel(tk.provider, tk.model, 'auto'),
                                   latency: '-',
                                   detail: tk.status,
                                 })

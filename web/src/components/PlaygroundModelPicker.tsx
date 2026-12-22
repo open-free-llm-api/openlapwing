@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Cpu, Search, Sparkles, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getProviderIcon } from './ProviderIcons'
+import { getProviderDisplayName, matchesProviderQuery } from '../utils/providerDisplay'
 
 export interface PlaygroundModelOption {
   id: string
@@ -159,12 +160,10 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
     }
   }, [model, currentModelObj, currentProviders, selectedProvider, filterProvider, onChangeProvider])
 
-  const matchesProviderQuery = (provName: string, q: string): boolean => {
-    if (!q) return false
-    const lowerProv = provName.toLowerCase()
-    const lowerLabel = (providerLabels[provName] || '').toLowerCase()
-    return lowerProv.includes(q) || (lowerLabel !== '' && lowerLabel.includes(q))
-  }
+  const formatProv = (provName: string) => getProviderDisplayName(providerLabels, provName)
+
+  const matchesQuery = (provName: string, q: string): boolean =>
+    matchesProviderQuery(providerLabels, provName, q)
 
   const filteredModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase()
@@ -175,7 +174,7 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
       if (!matchProv) return false
       if (!q) return true
       const matchModelName = m.id.toLowerCase().includes(q)
-      const matchChannelName = !m.isRoute && m.providers.some((p) => matchesProviderQuery(p, q))
+      const matchChannelName = !m.isRoute && m.providers.some((p) => matchesQuery(p, q))
       return matchModelName || matchChannelName
     })
   }, [statusFilteredModels, modelSearch, filterProvider, providerLabels])
@@ -211,7 +210,7 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
     }
     const q = modelSearch.trim().toLowerCase()
     if (q && !m.id.toLowerCase().includes(q)) {
-      const matchedProvs = m.providers.filter((p) => matchesProviderQuery(p, q))
+      const matchedProvs = m.providers.filter((p) => matchesQuery(p, q))
       if (matchedProvs.length > 0) {
         if (!matchedProvs.includes(selectedProvider)) {
           onChangeProvider(matchedProvs[0])
@@ -232,8 +231,8 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
         : currentProviders.length > 1
           ? selectedProvider === 'auto'
             ? t('playground.auto_routing')
-            : `${t('playground.direct')}: ${selectedProvider}`
-          : `${t('playground.provider')}: ${selectedProvider === 'auto' ? currentProviders[0] : selectedProvider}`
+            : `${t('playground.direct')}: ${formatProv(selectedProvider)}`
+          : `${t('playground.provider')}: ${formatProv(selectedProvider === 'auto' ? currentProviders[0] : selectedProvider)}`
 
   const MAX_INLINE_PROVIDERS = 4
   const activeProviderList = allProviderNames.filter(
@@ -251,7 +250,7 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
     : topProviders
   const overflowCount = activeProviderList.filter((p) => !inlineProviders.includes(p)).length
   const pq = providerPickerQuery.trim().toLowerCase()
-  const matchedProviders = activeProviderList.filter((p) => !pq || matchesProviderQuery(p, pq))
+  const matchedProviders = activeProviderList.filter((p) => !pq || matchesQuery(p, pq))
   const allCountableCount = statusFilteredModels.length
 
   const showTargetChannelBar = (() => {
@@ -264,7 +263,7 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
       Boolean(currentModelObj) &&
       !currentModelObj!.id.toLowerCase().includes(q)
     const matchedSearchProviders = isChannelSearchMatch
-      ? currentProviders.filter((p) => matchesProviderQuery(p, q))
+      ? currentProviders.filter((p) => matchesQuery(p, q))
       : []
     const channelScoped = isChannelSearchMatch && matchedSearchProviders.length > 0
     const displayProviders = channelScoped ? matchedSearchProviders : currentProviders
@@ -289,21 +288,24 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
               {t('playground.auto_routing')}
             </button>
           )}
-          {displayProviders.map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => onChangeProvider(p)}
-              className={`px-2 py-1 rounded-lg transition-all cursor-pointer text-[11px] whitespace-nowrap max-w-[170px] truncate ${
-                selectedProvider === p
-                  ? 'bg-violet-600 text-white font-semibold shadow-2xs'
-                  : 'bg-panel text-label-slate-600 hover:text-label-slate-900 border border-slate-200/80'
-              }`}
-              title={t('playground.tip_force_provider', { name: p })}
-            >
-              {p}
-            </button>
-          ))}
+          {displayProviders.map((p) => {
+            const label = formatProv(p)
+            return (
+              <button
+                key={p}
+                type="button"
+                onClick={() => onChangeProvider(p)}
+                className={`px-2 py-1 rounded-lg transition-all cursor-pointer text-[11px] whitespace-nowrap max-w-[170px] truncate ${
+                  selectedProvider === p
+                    ? 'bg-violet-600 text-white font-semibold shadow-2xs'
+                    : 'bg-panel text-label-slate-600 hover:text-label-slate-900 border border-slate-200/80'
+                }`}
+                title={t('playground.tip_force_provider', { name: label })}
+              >
+                {label}
+              </button>
+            )
+          })}
         </div>
       </div>
     )
@@ -386,12 +388,13 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
           {inlineProviders.map((p) => {
             const isSel = filterProvider === p
             const count = providerCounts[p] || 0
+            const label = formatProv(p)
             return (
               <button
                 key={p}
                 type="button"
                 onClick={() => handleSelectFilterProvider(isSel ? 'all' : p)}
-                title={t('models.tip_status_count', { name: p, count })}
+                title={t('models.tip_status_count', { name: label, count })}
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer ${
                   isSel
                     ? 'bg-violet-600 text-white shadow-2xs font-semibold'
@@ -399,7 +402,7 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
                 }`}
               >
                 <span className="shrink-0">{getProviderIcon(p, 'w-3.5 h-3.5')}</span>
-                <span className="max-w-[160px] truncate">{p}</span>
+                <span className="max-w-[160px] truncate">{label}</span>
                 <span
                   className={`text-[10px] font-mono px-1 rounded-full shrink-0 ${
                     isSel ? 'bg-white/20 text-white' : 'bg-panel/80 text-label-slate-500'
@@ -478,12 +481,13 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
                 matchedProviders.map((p) => {
                   const isSel = filterProvider === p
                   const count = providerCounts[p] || 0
+                  const label = formatProv(p)
                   return (
                     <button
                       key={p}
                       type="button"
                       onClick={() => handleSelectFilterProvider(p)}
-                      title={p}
+                      title={label}
                       className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors cursor-pointer ${
                         isSel
                           ? 'bg-violet-50 text-label-violet-700 font-semibold'
@@ -492,7 +496,7 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <span className="shrink-0">{getProviderIcon(p)}</span>
-                        <span className="truncate">{p}</span>
+                        <span className="truncate">{label}</span>
                       </span>
                       <span className="flex items-center gap-1.5 shrink-0">
                         <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-slate-100 text-label-slate-500">
@@ -566,7 +570,7 @@ export const PlaygroundModelPicker: React.FC<PlaygroundModelPickerProps> = ({
                       ) : (
                         <div className="flex items-center gap-1 shrink-0">
                           {m.providers.slice(0, 2).map((p) => (
-                            <span key={p} title={p}>
+                            <span key={p} title={formatProv(p)}>
                               {getProviderIcon(p)}
                             </span>
                           ))}

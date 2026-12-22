@@ -208,7 +208,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
             setOpen(true)
           }
         }}
-        title={title}
+        title={title ?? selectedOption?.label}
         onClick={() => !disabled && setOpen((v) => !v)}
         className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border bg-panel text-xs transition-all cursor-pointer select-none ${
           open
@@ -306,6 +306,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                           onChange(opt.value)
                           setOpen(false)
                         }}
+                        title={opt.label}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
                           isSelected
                             ? 'bg-violet-50 text-label-violet-800 font-semibold'

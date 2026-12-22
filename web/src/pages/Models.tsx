@@ -33,6 +33,7 @@ import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
 import { copyToClipboard } from '../utils/clipboard'
 import { buildMultimodalCurl } from '../utils/multimodalCurl'
 import { formatLatencyMs } from '../utils/latency'
+import { buildProviderDisplayMap, getProviderDisplayName, matchesProviderQuery } from '../utils/providerDisplay'
 
 interface ModelRowData {
   id: string
@@ -82,6 +83,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
 
   const [modelList, setModelList] = useState<ModelRowData[]>([])
   const [providerOptions, setProviderOptions] = useState<{ id: string; name: string }[]>([])
+  const [providerLabels, setProviderLabels] = useState<Record<string, string>>({})
   const [moreProvidersOpen, setMoreProvidersOpen] = useState(false)
   const [providerPickerQuery, setProviderPickerQuery] = useState('')
   const [expandedRowProviders, setExpandedRowProviders] = useState<Record<string, boolean>>({})
@@ -179,8 +181,15 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
         }
       }
 
+      const nextProviderLabels = buildProviderDisplayMap(cfgRes?.config?.providers)
+      setProviderLabels(nextProviderLabels)
       if (cfgRes?.config?.providers) {
-        setProviderOptions(cfgRes.config.providers.map((p) => ({ id: p.name, name: p.name })))
+        setProviderOptions(
+          cfgRes.config.providers.map((p) => ({
+            id: p.name,
+            name: getProviderDisplayName(nextProviderLabels, p.name),
+          }))
+        )
       }
 
       if (modelsRes && modelsRes.data) {
@@ -264,7 +273,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
               : [item.owned_by || 'custom']
             ).map((pId) => ({
               id: pId,
-              name: pId,
+              name: getProviderDisplayName(nextProviderLabels, pId),
             }))
 
             const isAvailable = item.available !== false
@@ -453,9 +462,13 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
     (!search || 'auto'.includes(search.toLowerCase()))
 
   const filtered = React.useMemo(() => {
+    const q = search.trim().toLowerCase()
     let list = statusFilteredModels.filter((m) => {
       const matchModality = selectedModality === 'all' || m.modality === selectedModality
-      const matchSearch = m.id.toLowerCase().includes(search.toLowerCase())
+      const matchSearch =
+        !q ||
+        m.id.toLowerCase().includes(q) ||
+        (!m.isRoute && m.providers.some((p) => matchesProviderQuery(providerLabels, p.id, q)))
       const matchProv = selectedProvider === 'all' || m.providers.some((p) => p.id === selectedProvider)
       const matchCategory =
         selectedCategory === 'all' ||
@@ -488,7 +501,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
     }
 
     return list
-  }, [statusFilteredModels, selectedModality, selectedCategory, search, selectedProvider, sortLatency, sortScore, modelScores])
+  }, [statusFilteredModels, selectedModality, selectedCategory, search, selectedProvider, sortLatency, sortScore, modelScores, providerLabels])
 
   const activeMenuModel = openMenuId ? filtered.find((m) => m.id === openMenuId) || modelList.find((m) => m.id === openMenuId) : null
 
@@ -614,7 +627,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
             ).length
             const q = providerPickerQuery.trim().toLowerCase()
             const pickerItems = activeProviders.filter(
-              (p) => !q || p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)
+              (p) => !q || p.name.toLowerCase().includes(q) || matchesProviderQuery(providerLabels, p.id, q)
             )
 
             return (
