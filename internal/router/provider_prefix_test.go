@@ -65,4 +65,35 @@ func TestSplitExplicitProviderModelRouting(t *testing.T) {
 	if res3.ProviderUsed != "openrouter-v2" || stub.seen[0] != "openrouter-v2:google/gemini-2.5-flash" {
 		t.Fatalf("expected normal route openrouter-v2:google/gemini-2.5-flash, got provider=%q seen=%v", res3.ProviderUsed, stub.seen)
 	}
+
+	// 4. Vendor-prefixed model ID colliding with a provider name (e.g. "deepseek/deepseek-v4.1-flash")
+	// must NOT be hijacked by provider "deepseek" when it lacks the stripped model and another provider
+	// explicitly declares the full literal ID.
+	dsCfg := &config.Config{
+		ActiveProviders: []string{"deepseek", "openrouter-2"},
+		Providers: []config.ProviderConfig{
+			{Name: "deepseek", Type: "stub", Models: []string{"deepseek-flash", "deepseek-v4-pro"}},
+			{Name: "openrouter-2", Type: "stub", Models: []string{"deepseek/deepseek-v4.1-flash"}},
+		},
+	}
+	dsStub := &stubRecordModelAdapter{}
+	dsRouter := NewRouter(dsCfg, &http.Client{}, nil, map[string]adapter.UpstreamAdapter{"stub": dsStub})
+
+	res4, err := dsRouter.ExecuteWithRouting(context.Background(), "deepseek/deepseek-v4.1-flash", model.CodexRequest{})
+	if err != nil {
+		t.Fatalf("vendor-prefixed collision route failed: %v", err)
+	}
+	if res4.ProviderUsed != "openrouter-2" || dsStub.seen[0] != "openrouter-2:deepseek/deepseek-v4.1-flash" {
+		t.Fatalf("expected openrouter-2:deepseek/deepseek-v4.1-flash, got provider=%q seen=%v", res4.ProviderUsed, dsStub.seen)
+	}
+
+	// Explicit provider/model still pins to deepseek when deepseek actually lists the stripped model.
+	dsStub.seen = nil
+	res5, err := dsRouter.ExecuteWithRouting(context.Background(), "deepseek/deepseek-flash", model.CodexRequest{})
+	if err != nil {
+		t.Fatalf("explicit deepseek/deepseek-flash failed: %v", err)
+	}
+	if res5.ProviderUsed != "deepseek" || dsStub.seen[0] != "deepseek:deepseek-flash" {
+		t.Fatalf("expected deepseek:deepseek-flash, got provider=%q seen=%v", res5.ProviderUsed, dsStub.seen)
+	}
 }

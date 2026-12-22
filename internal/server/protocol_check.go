@@ -435,6 +435,9 @@ func (s *Server) handleAPIGatewayProtocolCheck(w http.ResponseWriter, r *http.Re
 			}
 
 			resolvedModel, inTok, outTok, errMsg := spec.validate(rec.body.Bytes())
+			if executedModel := strings.TrimSpace(rec.header.Get("X-Gateway-Model")); executedModel != "" {
+				resolvedModel = executedModel
+			}
 			res.ResolvedModel = resolvedModel
 			res.InputTokens = inTok
 			res.OutputTokens = outTok

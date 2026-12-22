@@ -1421,3 +1421,108 @@ func TestSortModelsSmartRanksCurrentModels(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordProviderModelProbeAutoReenablesFailedDisabledModelOnly(t *testing.T) {
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "gateway.db")
+	metricsMgr, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatalf("InitMetrics: %v", err)
+	}
+	defer metricsMgr.Close()
+
+	cfg := &config.Config{
+		DBPath:          dbPath,
+		ActiveProviders: []string{"p1"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:    "p1",
+				Type:    "openai_chat",
+				BaseURL: "https://p1.example/v1",
+				APIKey:  "sk-test",
+				Models:  []string{"auto-disabled", "manual-healthy", "manual-untested"},
+				ModelStatus: map[string]config.ModelHealth{
+					"auto-disabled":   {Available: false, Disabled: true, Error: "Upstream returned empty response (HTTP 200 with no content)", UpdatedAt: 100},
+					"manual-healthy":  {Available: true, Disabled: true, UpdatedAt: 100},
+					"manual-untested": {Available: false, Disabled: true, UpdatedAt: 100},
+				},
+			},
+		},
+	}
+	s := NewServer(cfg, router.NewRouter(cfg, http.DefaultClient, metricsMgr, adapter.NewRegistry()), metricsMgr, http.DefaultClient, adapter.NewRegistry(), "")
+
+	s.recordProviderModelProbe("p1", "auto-disabled", true, 120, "", false)
+	s.recordProviderModelProbe("p1", "manual-healthy", true, 90, "", false)
+	s.recordProviderModelProbe("p1", "manual-untested", true, 95, "", false)
+
+	ms := s.GetConfig().Providers[0].ModelStatus
+	if !ms["auto-disabled"].Available || ms["auto-disabled"].Disabled {
+		t.Fatalf("expected failed auto-disabled model to re-enable on healthy probe, got %+v", ms["auto-disabled"])
+	}
+	if !ms["manual-healthy"].Disabled {
+		t.Fatalf("expected manually disabled healthy model to stay disabled, got %+v", ms["manual-healthy"])
+	}
+	if !ms["manual-untested"].Disabled {
+		t.Fatalf("expected manually disabled untested model to stay disabled, got %+v", ms["manual-untested"])
+	}
+}
+
+func TestProtocolCheckReportsExecutedModelOnFallback(t *testing.T) {
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "gateway.db")
+	metricsMgr, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatalf("InitMetrics: %v", err)
+	}
+	defer metricsMgr.Close()
+
+	autoFallback := true
+	cfg := &config.Config{
+		DBPath:          dbPath,
+		AutoFallback:    &autoFallback,
+		ActiveProviders: []string{"fb"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:    "fb",
+				Type:    "openai_chat",
+				BaseURL: "https://fb.example/v1",
+				APIKey:  "sk-fb",
+				Models:  []string{"fallback-real-model"},
+				ModelStatus: map[string]config.ModelHealth{
+					"fallback-real-model": {Available: true, UpdatedAt: 100},
+				},
+			},
+		},
+	}
+	client := &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
+		body := `{"id":"c1","object":"chat.completion","model":"fallback-real-model","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}`
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})}
+	registry := adapter.NewRegistry()
+	s := NewServer(cfg, router.NewRouter(cfg, client, metricsMgr, registry), metricsMgr, client, registry, "")
+
+	for _, proto := range []string{"openai_chat", "openai_responses", "anthropic_messages", "gemini_native"} {
+		w := httptest.NewRecorder()
+		s.handleAPIGatewayProtocolCheck(w, httptest.NewRequest("POST", "/api/gateway/protocol-check", strings.NewReader(`{"model":"missing-model","protocol":"`+proto+`"}`)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s expected 200, got %d: %s", proto, w.Code, w.Body.String())
+		}
+		var resp protocolCheckResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("%s decode: %v", proto, err)
+		}
+		if len(resp.Results) != 1 || !resp.Results[0].OK {
+			t.Fatalf("%s expected ok result, got %+v", proto, resp)
+		}
+		if resp.Results[0].ResolvedModel != "fallback-real-model" {
+			t.Fatalf("%s expected resolved_model=fallback-real-model on fallback, got %+v", proto, resp.Results[0])
+		}
+		if resp.Results[0].Provider != "fb" {
+			t.Fatalf("%s expected provider=fb, got %+v", proto, resp.Results[0])
+		}
+	}
+}

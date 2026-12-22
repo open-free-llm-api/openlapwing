@@ -938,6 +938,9 @@ func (s *Server) handleGeminiGenerate(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Provider", res.ProviderUsed)
 		w.Header().Set("X-Gateway-Upstream", res.ProviderUsed)
 	}
+	if res.ExecutedModel != "" {
+		w.Header().Set("X-Gateway-Model", res.ExecutedModel)
+	}
 
 	var parts []map[string]interface{}
 	if res.ReasoningText != "" {

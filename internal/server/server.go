@@ -3206,16 +3206,23 @@ func (s *Server) recordProviderModelProbe(providerName, modelName string, availa
 				return prev.UpdatedAt, false
 			}
 			prevEffectiveAvail := hadPrev && prev.IsVerifiedHealthyAndEnabled()
-			nextEffectiveAvail := available && !prev.Disabled
+			// Re-enable models previously disabled by a failed probe when a fresh probe succeeds,
+			// while keeping manually disabled healthy or untested models disabled.
+			nextDisabled := prev.Disabled
+			if available && prev.Disabled && !prev.Available && strings.TrimSpace(prev.Error) != "" {
+				nextDisabled = false
+			}
+			nextEffectiveAvail := available && !nextDisabled
 			availabilityChanged = prevEffectiveAvail != nextEffectiveAvail
 			nextCfg.Providers[i].ModelStatus[modelName] = config.ModelHealth{
 				Available:      available,
-				Disabled:       prev.Disabled,
+				Disabled:       nextDisabled,
 				LatencyMs:      latencyMs,
 				Error:          errMsg,
 				UpdatedAt:      nowUnix,
 				SupportsVision: prev.SupportsVision,
 			}
+			wasDisabled = nextDisabled
 			break
 		}
 	}

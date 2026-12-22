@@ -1267,12 +1267,34 @@ func splitExplicitProviderModel(cfg *config.Config, targetModel string) (string,
 	if prefix == "" || rest == "" {
 		return "", targetModel
 	}
-	for _, p := range cfg.Providers {
-		if strings.EqualFold(strings.TrimSpace(p.Name), prefix) {
-			return p.Name, rest
+	var matched *config.ProviderConfig
+	for i := range cfg.Providers {
+		if strings.EqualFold(strings.TrimSpace(cfg.Providers[i].Name), prefix) {
+			matched = &cfg.Providers[i]
+			break
 		}
 	}
-	return "", targetModel
+	if matched == nil {
+		return "", targetModel
+	}
+	if strings.EqualFold(rest, "auto") {
+		return matched.Name, rest
+	}
+	if ok, _ := providerExplicitlyOrImplicitlySupports(*matched, rest, adapter.NormalizeModel(rest)); ok {
+		return matched.Name, rest
+	}
+	// Do not hijack vendor-prefixed model IDs (e.g. "deepseek/deepseek-v4.1-flash")
+	// when a provider shares the vendor prefix but lacks the stripped model and another
+	// provider explicitly declares the full literal ID.
+	trimmedTarget := strings.TrimSpace(targetModel)
+	for _, p := range cfg.Providers {
+		for _, m := range p.Models {
+			if strings.EqualFold(strings.TrimSpace(m), trimmedTarget) {
+				return "", targetModel
+			}
+		}
+	}
+	return matched.Name, rest
 }
 
 func summarizeAttemptError(err error) string {
