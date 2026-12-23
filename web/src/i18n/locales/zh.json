@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "有 {{count}} 项同步失败",
     "toast_imported": "已导入 {{count}} 个 MCP 服务器",
     "toast_nothing_imported": "没有可导入的新内容",
-    "explain": "勾选 = 把这个 MCP 的启动命令/地址写进该 Agent 的配置文件；取消勾选 = 删除这一条。不会复制或安装任何文件，也不改动其它配置；写入后新开会话生效。",
+    "explain": "勾选 = 把这个 MCP 的启动命令/地址写进该 Agent 的配置文件；取消勾选 = 仅从该 Agent 移除这一条（定义仍保留在 OpenLapwing 中，随时可重新启用）。不会复制或安装任何文件，也不改动其它配置；写入后新开会话生效。",
     "where": "配置文件在哪里？",
     "where_note": "首次写入前会备份原文件到 ~/.lapwing/mcp_backups/。含密钥的内容只保存在本机数据库。",
     "toast_written": "已写入 {{agent}} 配置，新开会话后生效",
@@ -2016,7 +2016,7 @@
     "subtitle": "已识别 {{count}} 个 skill",
     "search": "搜索 skill…",
     "refresh": "重新扫描",
-    "explain": "勾选 = 在该 Agent 的 skills 目录里建一个软链接，指向同一份源文件夹（源路径见每行下方）；取消勾选 = 只删除链接，源文件不动。不支持软链接的系统会自动退回复制（副本不会自动同步）。已有的 skills（包括 CC Switch 等工具管理的）会被自动识别，互不冲突。",
+    "explain": "勾选 = 在该 Agent 的 skills 目录里建一个软链接，指向同一份源文件夹（源路径见每行下方）；取消勾选 = 只删除链接，源文件不动，且 CC Switch 和已记录的外部源在全部关闭后仍保留在列表中可随时重开。真实文件夹停用时可选择迁入 ~/.lapwing/skills/，防止消失或断链。不支持软链接的系统会自动退回复制（副本不会自动同步）。",
     "where": "skills 目录在哪里？",
     "col_skill": "Skill",
     "undetected": "未检测到",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "已复制",
     "checklist_selected_summary": "已选 {{selected}} / {{total}}",
     "btn_select_all": "全选",
-    "btn_clear_selection": "清空"
+    "btn_clear_selection": "清空",
+    "confirm_desc_copy": "{{agent}} 里的「{{name}}」是独立副本（源文件夹仍存在）。确认后会先备份到 ~/.lapwing/skill-backups/ 再移除该副本，之后随时可重新启用（自动改为软链接）。",
+    "adopt_title": "停用这个真实文件夹 Skill？",
+    "adopt_desc": "{{agent}} 里的「{{name}}」是真实文件夹（不是软链接）。建议先迁入 ~/.lapwing/skills/ 再从该 Agent 停用，这样会保留在列表中随时可重新启用；若仅备份并移除，会移入 ~/.lapwing/skill-backups/ 并从列表消失。",
+    "adopt_desc_dependents": "{{agent}} 里的「{{name}}」是源文件夹，{{dependents}} 正在软链接使用它。迁入 ~/.lapwing/skills/ 会自动更新这些 Agent 的软链接（不断链），且可随时重开；若仅备份并移除，会导致这些链接失效。",
+    "adopt_btn": "迁入 Lapwing 并停用",
+    "adopt_backup_only_btn": "仅备份并移除",
+    "toast_adopted": "已将 {{name}} 迁入 ~/.lapwing/skills/ 并从 {{agent}} 停用"
   }
 }

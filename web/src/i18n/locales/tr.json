@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "{{count}} girdi eşitlenemedi",
     "toast_imported": "{{count}} MCP sunucusu içe aktarıldı",
     "toast_nothing_imported": "İçe aktarılacak yeni bir şey yok",
-    "explain": "İşaretle = bu MCP'nin komutunu/URL'sini ajanın yapılandırma dosyasına yaz; işareti kaldır = o kaydı sil. Hiçbir şey kopyalanmaz veya kurulmaz, diğer ayarlara dokunulmaz. Geçerli olması için yeni bir oturum başlatın.",
+    "explain": "Açık = bu MCP’nin komutunu/URL’sini ajanın yapılandırmasına yazar; kapalı = girdiyi yalnızca o ajandan kaldırır (tanım OpenLapwing içinde saklanır, istediğiniz zaman yeniden etkinleştirebilirsiniz). Hiçbir dosya kopyalanmaz/kurulmaz, diğer ayarlara dokunulmaz. Yeni oturumda geçerli olur.",
     "where": "Yapılandırma dosyaları nerede?",
     "where_note": "İlk yazmadan önce özgün dosya ~/.lapwing/mcp_backups/ içine yedeklenir. Gizli bilgiler yalnızca yerel veritabanında tutulur.",
     "toast_written": "{{agent}} yapılandırmasına yazıldı — kullanmak için yeni bir oturum başlatın",
@@ -2016,7 +2016,7 @@
     "subtitle": "{{count}} skill algılandı",
     "search": "Skill ara…",
     "refresh": "Yeniden tara",
-    "explain": "İşaretle = ajanın skills klasöründe aynı kaynak klasöre işaret eden bir sembolik bağlantı oluştur (kaynak yolu her satırın altında gösterilir); işareti kaldır = yalnızca bağlantıyı sil, kaynağa dokunulmaz. Sembolik bağlantı desteklenmiyorsa kopyalama yapılır (kopyalar otomatik eşitlenmez). CC Switch dahil mevcut skill'ler çakışmadan otomatik algılanır.",
+    "explain": "Açık = ajanın skills klasöründe aynı kaynak klasöre sembolik bağ oluşturur (yol her satırın altında görünür); kapalı = yalnızca bağı siler, kaynağı korur ve yeniden etkinleştirmek için listede tutar (CC Switch ve harici kaynaklar dahil). Gerçek klasörler devre dışı bırakılırken bağlantı kopmadan ~/.lapwing/skills/ içine taşınabilir. Sembolik bağ desteklenmiyorsa kopya oluşturulur (otomatik eşitlenmez).",
     "where": "Skills klasörleri nerede?",
     "col_skill": "Skill",
     "undetected": "Algılanmadı",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "Kopyalandı",
     "checklist_selected_summary": "{{selected}} / {{total}} seçili",
     "btn_select_all": "Tümünü seç",
-    "btn_clear_selection": "Temizle"
+    "btn_clear_selection": "Temizle",
+    "confirm_desc_copy": "{{agent}} içindeki “{{name}}” ayrı bir kopyadır (kaynak klasör hâlâ mevcuttur). Kaldırıldığında ~/.lapwing/skill-backups/ konumuna yedeklenir ve istediğiniz zaman sembolik bağ olarak yeniden etkinleştirilebilir.",
+    "adopt_title": "Gerçek skill klasörü devre dışı bırakılsın mı?",
+    "adopt_desc": "{{agent}} içindeki “{{name}}” sembolik bağ değil gerçek bir klasördür. ~/.lapwing/skills/ içine taşımak onu OpenLapwing listesinde tutarak yeniden etkinleştirmenizi sağlar; yalnızca yedekleyip kaldırmak ~/.lapwing/skill-backups/ içine taşır ve listeden çıkarır.",
+    "adopt_desc_dependents": "{{agent}} içindeki “{{name}}”, {{dependents}} tarafından bağlanan kaynak klasördür. ~/.lapwing/skills/ içine taşımak bağları kırmadan otomatik yönlendirir; yalnızca yedekleyip kaldırmak bu bağları kırar.",
+    "adopt_btn": "Lapwing’e taşı ve devre dışı bırak",
+    "adopt_backup_only_btn": "Yalnızca yedekle ve kaldır",
+    "toast_adopted": "{{name}}, ~/.lapwing/skills/ içine taşındı ve {{agent}} için devre dışı bırakıldı"
   }
 }

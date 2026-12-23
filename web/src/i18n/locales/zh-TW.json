@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "有 {{count}} 項同步失敗",
     "toast_imported": "已匯入 {{count}} 個 MCP 伺服器",
     "toast_nothing_imported": "沒有可匯入的新項目",
-    "explain": "勾選 = 將此 MCP 的指令／網址寫入該 Agent 的設定檔；取消勾選 = 移除該項目。不會複製或安裝任何檔案，也不會更動其他設定。開啟新工作階段後生效。",
+    "explain": "勾選 = 把這個 MCP 的啟動命令/位址寫進該 Agent 的設定檔；取消勾選 = 僅從該 Agent 移除這一條（定義仍保留在 OpenLapwing 中，隨時可重新啟用）。不會複製或安裝任何檔案，也不改動其他設定；寫入後新開工作階段生效。",
     "where": "設定檔位於哪裡？",
     "where_note": "首次寫入前，原始檔案會自動備份至 ~/.lapwing/mcp_backups/。金鑰與機密資料僅儲存在本機資料庫。",
     "toast_written": "已寫入 {{agent}} 設定檔——開啟新工作階段即可使用",
@@ -2016,7 +2016,7 @@
     "subtitle": "已偵測到 {{count}} 個 skills",
     "search": "搜尋 skills…",
     "refresh": "重新掃描",
-    "explain": "勾選 = 在該 Agent 的 skills 資料夾中建立指向同一份來源資料夾的符號連結（每列下方會顯示來源路徑）；取消勾選 = 僅移除連結，保留來源資料夾不動。在不支援符號連結的系統上，Lapwing 會自動改採複製方式（複本不會自動同步）。既有 skills（包含由 CC Switch 管理的項目）皆會自動偵測且互不衝突。",
+    "explain": "勾選 = 在該 Agent 的 skills 目錄裡建立一個軟連結，指向同一份來源資料夾（來源路徑見每列下方）；取消勾選 = 只刪除連結，來源檔案不動，且 CC Switch 與已記錄的外部來源在全部關閉後仍保留在清單中可隨時重開。真實資料夾停用時可選擇遷入 ~/.lapwing/skills/，防止消失或斷鏈。不支援軟連結的系統會自動退回複製（副本不會自動同步）。",
     "where": "skills 資料夾位於哪裡？",
     "col_skill": "Skill",
     "undetected": "未偵測到",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "已複製",
     "checklist_selected_summary": "已選 {{selected}} / {{total}}",
     "btn_select_all": "全選",
-    "btn_clear_selection": "清除"
+    "btn_clear_selection": "清除",
+    "confirm_desc_copy": "{{agent}} 裡的「{{name}}」是獨立副本（來源資料夾仍存在）。確認後會先備份到 ~/.lapwing/skill-backups/ 再移除該副本，之後隨時可重新啟用（自動改為軟連結）。",
+    "adopt_title": "停用這個真實資料夾 Skill？",
+    "adopt_desc": "{{agent}} 裡的「{{name}}」是真實資料夾（不是軟連結）。建議先遷入 ~/.lapwing/skills/ 再從該 Agent 停用，這樣會保留在清單中隨時可重新啟用；若僅備份並移除，會移入 ~/.lapwing/skill-backups/ 並從清單消失。",
+    "adopt_desc_dependents": "{{agent}} 裡的「{{name}}」是來源資料夾，{{dependents}} 正在軟連結使用它。遷入 ~/.lapwing/skills/ 會自動更新這些 Agent 的軟連結（不斷鏈），且可隨時重開；若僅備份並移除，會導致這些連結失效。",
+    "adopt_btn": "遷入 Lapwing 並停用",
+    "adopt_backup_only_btn": "僅備份並移除",
+    "toast_adopted": "已將 {{name}} 遷入 ~/.lapwing/skills/ 並從 {{agent}} 停用"
   }
 }

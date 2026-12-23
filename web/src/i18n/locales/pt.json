@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "{{count}} entradas falharam ao sincronizar",
     "toast_imported": "{{count}} servidores MCP importados",
     "toast_nothing_imported": "Nada novo para importar",
-    "explain": "Marcar = gravar o comando/URL deste MCP no arquivo de configuração do agente; desmarcar = remover essa entrada. Nada é copiado ou instalado e as demais configurações não mudam. Abra uma nova sessão para valer.",
+    "explain": "Marcar = gravar o comando/URL deste MCP na configuração do agente; desmarcar = remover apenas dessa entrada do agente (a definição permanece salva no OpenLapwing para reativar quando quiser). Nada é copiado ou instalado e outras configurações não mudam. Vale na próxima sessão.",
     "where": "Onde ficam os arquivos de configuração?",
     "where_note": "O arquivo original é copiado para ~/.lapwing/mcp_backups/ antes da primeira gravação. Segredos ficam apenas no banco de dados local.",
     "toast_written": "Gravado na configuração de {{agent}} — abra uma nova sessão para usar",
@@ -2016,7 +2016,7 @@
     "subtitle": "{{count}} skills detectados",
     "search": "Buscar skills…",
     "refresh": "Escanear novamente",
-    "explain": "Marcar = criar um link simbólico na pasta de skills do agente apontando para a mesma pasta de origem (caminho exibido sob cada linha); desmarcar = remover apenas o link, sem tocar na origem. Sem suporte a links simbólicos, o Lapwing copia a pasta (cópias não sincronizam automaticamente). Skills existentes (inclusive os do CC Switch) são detectados sem conflito.",
+    "explain": "Marcar = criar um link simbólico na pasta skills do agente apontando para a mesma pasta de origem (caminho abaixo de cada linha); desmarcar = remover apenas o link, preservando a origem visível para reativação (incluindo CC Switch e fontes externas). Pastas reais podem ser movidas para ~/.lapwing/skills/ ao desativar, evitando perda ou links quebrados. Em sistemas sem suporte a symlinks, é feita uma cópia (sem sincronização automática).",
     "where": "Onde ficam as pastas de skills?",
     "col_skill": "Skill",
     "undetected": "Não detectado",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "Copiado",
     "checklist_selected_summary": "{{selected}} / {{total}} selecionados",
     "btn_select_all": "Selecionar tudo",
-    "btn_clear_selection": "Limpar"
+    "btn_clear_selection": "Limpar",
+    "confirm_desc_copy": "“{{name}}” em {{agent}} é uma cópia independente cuja origem ainda existe em outro lugar. Ao remover, ela será salva em ~/.lapwing/skill-backups/ e poderá ser reativada a qualquer momento como link simbólico.",
+    "adopt_title": "Desativar pasta real do skill?",
+    "adopt_desc": "“{{name}}” em {{agent}} é uma pasta real, não um link simbólico. Movê-la para ~/.lapwing/skills/ mantém o skill no OpenLapwing para reativar quando quiser, ou você pode apenas fazer backup em ~/.lapwing/skill-backups/ e removê-lo da lista.",
+    "adopt_desc_dependents": "“{{name}}” em {{agent}} é a pasta de origem usada por {{dependents}}. Movê-la para ~/.lapwing/skills/ redireciona os links automaticamente sem quebrá-los; apenas fazer backup e remover vai quebrar esses links.",
+    "adopt_btn": "Mover para Lapwing e desativar",
+    "adopt_backup_only_btn": "Apenas backup e remover",
+    "toast_adopted": "{{name}} movido para ~/.lapwing/skills/ e desativado em {{agent}}"
   }
 }

@@ -28,6 +28,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onNotify }) => {
     name: string
     agentId: string
     dependents: string[]
+    isCopy: boolean
   } | null>(null)
   const [relinkTarget, setRelinkTarget] = useState<{
     name: string
@@ -84,18 +85,20 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onNotify }) => {
     )
   }, [view, query])
 
-  const toggle = async (name: string, agentId: string, enabled: boolean, confirm = false) => {
+  const toggle = async (name: string, agentId: string, enabled: boolean, confirm = false, adopt = false) => {
     setBusy(`${name}:${agentId}`)
     try {
-      await api.toggleSkill(name, agentId, enabled, confirm)
+      await api.toggleSkill(name, agentId, enabled, confirm, adopt)
       notify(
         enabled
           ? t('skills.toast_enabled', { name, agent: agentName(agentId) })
+          : adopt
+          ? t('skills.toast_adopted', { name, agent: agentName(agentId) })
           : t('skills.toast_disabled', { name, agent: agentName(agentId) })
       )
       await load()
     } catch (e: any) {
-      if (!enabled && !confirm && /real folder/i.test(e?.message || '')) {
+      if (!enabled && !confirm && !adopt && /real folder/i.test(e?.message || '')) {
         let latest = view
         try {
           latest = await api.getSkills()
@@ -103,8 +106,13 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onNotify }) => {
         } catch {
           // fall back to current view
         }
-        const deps = latest?.skills.find((x) => x.name === name)?.cells[agentId]?.dependents || []
-        setConfirmTarget({ name, agentId, dependents: deps })
+        const cell = latest?.skills.find((x) => x.name === name)?.cells[agentId]
+        setConfirmTarget({
+          name,
+          agentId,
+          dependents: cell?.dependents || [],
+          isCopy: !!cell?.is_copy,
+        })
       } else {
         notify(e?.message || 'Failed', 'error')
       }
@@ -540,30 +548,96 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onNotify }) => {
       />
 
       <ConfirmModal
-        isOpen={!!confirmTarget}
+        isOpen={!!confirmTarget && confirmTarget.isCopy}
         onClose={() => setConfirmTarget(null)}
         onConfirm={() => {
           const c = confirmTarget
           setConfirmTarget(null)
-          if (c) void toggle(c.name, c.agentId, false, true)
+          if (c) void toggle(c.name, c.agentId, false, true, false)
         }}
         title={t('skills.confirm_title')}
-        description={
-          confirmTarget && confirmTarget.dependents.length > 0
-            ? t('skills.confirm_desc_dependents', {
-                name: confirmTarget.name,
-                agent: agentName(confirmTarget.agentId),
-                dependents: confirmTarget.dependents.map(agentName).join(', '),
-              })
-            : t('skills.confirm_desc', {
-                name: confirmTarget?.name || '',
-                agent: confirmTarget ? agentName(confirmTarget.agentId) : '',
-              })
-        }
+        description={t('skills.confirm_desc_copy', {
+          name: confirmTarget?.name || '',
+          agent: confirmTarget ? agentName(confirmTarget.agentId) : '',
+        })}
         variant="danger"
         confirmText={t('skills.confirm_btn')}
         cancelText={t('mcplib.cancel')}
       />
+
+      {confirmTarget && !confirmTarget.isCopy && (
+        <ModalSurface
+          maxWidthClass="max-w-lg"
+          label={t('skills.adopt_title')}
+          onDismiss={() => setConfirmTarget(null)}
+        >
+          <div
+            className="bg-panel rounded-2xl border border-slate-200 shadow-2xl w-[calc(100vw-2rem)] max-w-lg overflow-hidden animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Folder className="w-4 h-4 text-label-violet-600 shrink-0" />
+                <h3 className="text-sm font-bold text-label-slate-900 truncate">{t('skills.adopt_title')}</h3>
+              </div>
+              <button
+                type="button"
+                aria-label={t('common.close')}
+                onClick={() => setConfirmTarget(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-label-slate-400 hover:text-label-slate-700 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="px-6 py-5 space-y-2">
+              <p className="text-xs text-label-slate-600 leading-relaxed">
+                {confirmTarget.dependents.length > 0
+                  ? t('skills.adopt_desc_dependents', {
+                      name: confirmTarget.name,
+                      agent: agentName(confirmTarget.agentId),
+                      dependents: confirmTarget.dependents.map(agentName).join(', '),
+                    })
+                  : t('skills.adopt_desc', {
+                      name: confirmTarget.name,
+                      agent: agentName(confirmTarget.agentId),
+                    })}
+              </p>
+            </div>
+            <div className="px-6 py-3.5 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmTarget(null)}
+                className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-700 transition-colors cursor-pointer"
+              >
+                {t('mcplib.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const c = confirmTarget
+                  setConfirmTarget(null)
+                  if (c) void toggle(c.name, c.agentId, false, true, false)
+                }}
+                className="px-3.5 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-700 transition-colors cursor-pointer"
+              >
+                {t('skills.adopt_backup_only_btn')}
+              </button>
+              <button
+                type="button"
+                data-initial-focus
+                onClick={() => {
+                  const c = confirmTarget
+                  setConfirmTarget(null)
+                  if (c) void toggle(c.name, c.agentId, false, false, true)
+                }}
+                className="px-4 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              >
+                {t('skills.adopt_btn')}
+              </button>
+            </div>
+          </div>
+        </ModalSurface>
+      )}
     </div>
   )
 }

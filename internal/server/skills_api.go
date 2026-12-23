@@ -46,6 +46,7 @@ func (s *Server) handleAPISkillsToggle(w http.ResponseWriter, r *http.Request) {
 		AgentID string `json:"agent_id"`
 		Enabled bool   `json:"enabled"`
 		Confirm bool   `json:"confirm"`
+		Adopt   bool   `json:"adopt"`
 	}
 	if !decodeMCPBody(w, r, &req) {
 		return
@@ -64,6 +65,8 @@ func (s *Server) handleAPISkillsToggle(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		err = agent.EnableSkill(req.Name, req.AgentID)
+	} else if req.Adopt {
+		err = agent.AdoptAndDisableSkill(req.Name, req.AgentID)
 	} else {
 		err = agent.DisableSkill(req.Name, req.AgentID, req.Confirm)
 	}

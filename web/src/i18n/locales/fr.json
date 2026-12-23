@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "{{count}} entrées n'ont pas pu être synchronisées",
     "toast_imported": "{{count}} serveurs MCP importés",
     "toast_nothing_imported": "Rien de nouveau à importer",
-    "explain": "Cocher = écrire la commande/l'URL de ce MCP dans le fichier de configuration de l'agent ; décocher = supprimer cette entrée. Rien n'est copié ni installé, le reste de la configuration est intact. Ouvrez une nouvelle session pour qu'il soit pris en compte.",
+    "explain": "Cocher = écrire la commande/URL de ce MCP dans la config de l’agent ; décocher = retirer cette entrée de l’agent (la définition reste enregistrée dans OpenLapwing pour être réactivée à tout moment). Rien n’est copié ni installé, les autres réglages restent intacts. Effectif dans une nouvelle session.",
     "where": "Où sont les fichiers de configuration ?",
     "where_note": "Le fichier d'origine est sauvegardé dans ~/.lapwing/mcp_backups/ avant la première écriture. Les secrets restent uniquement dans la base locale.",
     "toast_written": "Écrit dans la configuration de {{agent}} — ouvrez une nouvelle session pour l'utiliser",
@@ -2016,7 +2016,7 @@
     "subtitle": "{{count}} skills détectés",
     "search": "Rechercher des skills…",
     "refresh": "Rescanner",
-    "explain": "Cocher = créer dans le dossier skills de l'agent un lien symbolique vers le même dossier source (chemin indiqué sous chaque ligne) ; décocher = supprimer uniquement le lien, sans toucher à la source. Sans prise en charge des liens symboliques, Lapwing copie le dossier (copie non synchronisée). Les skills existants (y compris ceux de CC Switch) sont détectés sans conflit.",
+    "explain": "Cocher = créer un lien symbolique dans le dossier skills de l’agent vers le même dossier source (chemin indiqué sous chaque ligne) ; décocher = supprimer uniquement le lien, sans toucher à la source qui reste visible pour être réactivée (y compris CC Switch et les sources externes). Les vrais dossiers peuvent être déplacés vers ~/.lapwing/skills/ avant désactivation afin d’éviter toute perte ou lien cassé. Sans support des liens symboliques, une copie est utilisée (sans synchronisation automatique).",
     "where": "Où sont les dossiers skills ?",
     "col_skill": "Skill",
     "undetected": "Non détecté",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "Copié",
     "checklist_selected_summary": "{{selected}} / {{total}} sélectionné(s)",
     "btn_select_all": "Tout sélectionner",
-    "btn_clear_selection": "Effacer"
+    "btn_clear_selection": "Effacer",
+    "confirm_desc_copy": "« {{name}} » dans {{agent}} est une copie autonome dont la source existe toujours ailleurs. La suppression la sauvegarde dans ~/.lapwing/skill-backups/, et vous pourrez la réactiver à tout moment (en lien symbolique).",
+    "adopt_title": "Désactiver ce dossier skill réel ?",
+    "adopt_desc": "« {{name}} » dans {{agent}} est un vrai dossier, pas un lien symbolique. Le déplacer vers ~/.lapwing/skills/ le conserve dans OpenLapwing pour le réactiver à tout moment, ou vous pouvez simplement le sauvegarder dans ~/.lapwing/skill-backups/ et le retirer de la liste.",
+    "adopt_desc_dependents": "« {{name}} » dans {{agent}} est le dossier source lié par {{dependents}}. Le déplacer vers ~/.lapwing/skills/ redirige leurs liens automatiquement sans les casser ; une simple suppression avec sauvegarde cassera ces liens.",
+    "adopt_btn": "Déplacer dans Lapwing et désactiver",
+    "adopt_backup_only_btn": "Sauvegarder et retirer",
+    "toast_adopted": "{{name}} déplacé vers ~/.lapwing/skills/ et désactivé pour {{agent}}"
   }
 }

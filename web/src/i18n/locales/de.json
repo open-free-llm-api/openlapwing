@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "{{count}} Einträge konnten nicht synchronisiert werden",
     "toast_imported": "{{count}} MCP-Server importiert",
     "toast_nothing_imported": "Nichts Neues zum Importieren",
-    "explain": "Häkchen setzen = Befehl/URL dieses MCP-Servers in die Agenten-Konfiguration schreiben; entfernen = nur diesen Eintrag löschen. Es wird nichts kopiert oder installiert, andere Einstellungen bleiben unberührt. Starte eine neue Sitzung zum Übernehmen.",
+    "explain": "Aktivieren = Befehl/URL dieses MCP in die Agent-Konfiguration schreiben; Deaktivieren = Eintrag nur bei diesem Agent entfernen (die Definition bleibt in OpenLapwing gespeichert und kann jederzeit wieder aktiviert werden). Es wird nichts kopiert oder installiert, andere Einstellungen bleiben unberührt. Gilt ab einer neuen Sitzung.",
     "where": "Wo liegen die Konfigurationsdateien?",
     "where_note": "Die Originaldatei wird vor dem ersten Schreibvorgang in ~/.lapwing/mcp_backups/ gesichert. Geheimnisse bleiben ausschließlich in der lokalen Datenbank.",
     "toast_written": "In {{agent}}-Konfiguration geschrieben – starte zum Nutzen eine neue Sitzung",
@@ -2016,7 +2016,7 @@
     "subtitle": "{{count}} Skills erkannt",
     "search": "Skills suchen…",
     "refresh": "Neu scannen",
-    "explain": "Häkchen setzen = erstellt im Skills-Ordner dieses Agenten einen Symlink auf denselben Quellordner (Quellpfad steht unter jeder Zeile); entfernen = löscht nur den Link, die Quelle bleibt unberührt. Auf Systemen ohne Symlink-Unterstützung kopiert Lapwing stattdessen (Kopien synchronisieren sich nicht automatisch). Bestehende Skills (auch von CC Switch verwaltete) werden konfliktfrei automatisch erkannt.",
+    "explain": "Aktivieren = Symlink im Skills-Ordner des Agents auf denselben Quellordner erstellen (Pfad unter jeder Zeile); Deaktivieren = nur den Link entfernen, Quelle bleibt erhalten und zum erneuten Aktivieren sichtbar (auch CC Switch und externe Quellen). Echte Ordner können vor dem Deaktivieren nach ~/.lapwing/skills/ verschoben werden, damit keine Links brechen. Ohne Symlink-Unterstützung wird kopiert (ohne Auto-Sync).",
     "where": "Wo liegen die Skills-Ordner?",
     "col_skill": "Skill",
     "undetected": "Nicht erkannt",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "Kopiert",
     "checklist_selected_summary": "{{selected}} / {{total}} ausgewählt",
     "btn_select_all": "Alle auswählen",
-    "btn_clear_selection": "Leeren"
+    "btn_clear_selection": "Leeren",
+    "confirm_desc_copy": "„{{name}}“ in {{agent}} ist eine eigenständige Kopie (der Quellordner existiert weiter). Beim Entfernen wird sie in ~/.lapwing/skill-backups/ gesichert und kann jederzeit wieder als Symlink aktiviert werden.",
+    "adopt_title": "Echten Skill-Ordner deaktivieren?",
+    "adopt_desc": "„{{name}}“ in {{agent}} ist ein echter Ordner, kein Symlink. Das Verschieben nach ~/.lapwing/skills/ hält ihn in OpenLapwing zur späteren Reaktivierung bereit; reines Sichern und Entfernen verschiebt ihn nach ~/.lapwing/skill-backups/ und entfernt ihn aus der Liste.",
+    "adopt_desc_dependents": "„{{name}}“ in {{agent}} ist der Quellordner für {{dependents}}. Das Verschieben nach ~/.lapwing/skills/ leitet deren Symlinks automatisch ohne Bruch um; reines Sichern und Entfernen zerstört diese Links.",
+    "adopt_btn": "Nach Lapwing verschieben & deaktivieren",
+    "adopt_backup_only_btn": "Nur sichern & entfernen",
+    "toast_adopted": "{{name}} nach ~/.lapwing/skills/ verschoben und für {{agent}} deaktiviert"
   }
 }

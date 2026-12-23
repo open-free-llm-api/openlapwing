@@ -60,6 +60,53 @@ func TestSkillsAPI(t *testing.T) {
 	if rr := do(http.MethodPost, "/api/skills/toggle", `{"name":"demo","agent_id":"claude","enabled":false,"confirm":true}`); rr.Code != 200 {
 		t.Fatalf("confirmed disable: %s", rr.Body.String())
 	}
+	// Real folder adopted into ~/.lapwing/skills/ stays visible, keeps dependents intact, and can be re-enabled.
+	adoptDir := filepath.Join(agent.SkillsDir("claude"), "adopt-demo")
+	_ = os.MkdirAll(adoptDir, 0o755)
+	_ = os.WriteFile(filepath.Join(adoptDir, "SKILL.md"), []byte("---\ndescription: adopt\n---\n"), 0o644)
+	_ = os.MkdirAll(agent.SkillsDir("codex"), 0o755)
+	if err := os.Symlink(adoptDir, filepath.Join(agent.SkillsDir("codex"), "adopt-demo")); err != nil {
+		t.Fatal(err)
+	}
+	if rr := do(http.MethodPost, "/api/skills/toggle", `{"name":"adopt-demo","agent_id":"claude","enabled":false}`); rr.Code != http.StatusConflict {
+		t.Fatalf("expected 409 before adopt: %d", rr.Code)
+	}
+	if rr := do(http.MethodPost, "/api/skills/toggle", `{"name":"adopt-demo","agent_id":"claude","enabled":false,"adopt":true}`); rr.Code != 200 {
+		t.Fatalf("adopt disable failed: %d %s", rr.Code, rr.Body.String())
+	}
+	afterAdopt := decodeBody(t, do(http.MethodGet, "/api/skills", ""))
+	foundAdopted := false
+	for _, raw := range afterAdopt["skills"].([]interface{}) {
+		item := raw.(map[string]interface{})
+		if item["name"] == "adopt-demo" {
+			foundAdopted = true
+			cells := item["cells"].(map[string]interface{})
+			claudeCell := cells["claude"].(map[string]interface{})
+			codexCell := cells["codex"].(map[string]interface{})
+			if item["managed_by"] != "lapwing" || claudeCell["present"] != false || codexCell["present"] != true || codexCell["broken"] == true {
+				t.Fatalf("unexpected adopted view: %+v", item)
+			}
+		}
+	}
+	if !foundAdopted {
+		t.Fatal("adopt-demo disappeared from /api/skills after adopt")
+	}
+	if rr := do(http.MethodPost, "/api/skills/toggle", `{"name":"adopt-demo","agent_id":"claude","enabled":true}`); rr.Code != 200 {
+		t.Fatalf("re-enable adopted skill failed: %d %s", rr.Code, rr.Body.String())
+	}
+	// Disabling with adopt:true on a symlink unlinks cleanly; conflict returns 409; bad agent returns 400.
+	if rr := do(http.MethodPost, "/api/skills/toggle", `{"name":"adopt-demo","agent_id":"claude","enabled":false,"adopt":true}`); rr.Code != 200 {
+		t.Fatalf("adopt disable on symlink failed: %d %s", rr.Code, rr.Body.String())
+	}
+	dupDir := filepath.Join(agent.SkillsDir("claude"), "adopt-demo")
+	_ = os.MkdirAll(dupDir, 0o755)
+	_ = os.WriteFile(filepath.Join(dupDir, "SKILL.md"), []byte("---\ndescription: conflict\n---\n"), 0o644)
+	if rr := do(http.MethodPost, "/api/skills/toggle", `{"name":"adopt-demo","agent_id":"claude","enabled":false,"adopt":true}`); rr.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on adopt conflict, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := do(http.MethodPost, "/api/skills/toggle", `{"name":"adopt-demo","agent_id":"cursor","enabled":false,"adopt":true}`); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on unsupported agent, got %d %s", rr.Code, rr.Body.String())
+	}
 	for body, want := range map[string]int{
 		`{"name":"demo","agent_id":"cursor","enabled":true}`: 400,
 		`{"name":"ghost","agent_id":"codex","enabled":true}`: 400,

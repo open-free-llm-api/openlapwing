@@ -2,11 +2,13 @@ package agent
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -67,6 +69,126 @@ type SkillInfo struct {
 // LapwingSkillsDir returns the canonical directory where OpenLapwing stores skills it installs.
 func LapwingSkillsDir() string {
 	return filepath.Join(getGatewayPrivateDir(), "skills")
+}
+
+func ccSwitchSkillsDir() string {
+	home := getHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".cc-switch", "skills")
+}
+
+func skillSourcesFilePath() string {
+	priv := getGatewayPrivateDir()
+	if priv == "" {
+		return ""
+	}
+	return filepath.Join(priv, "skill-sources.json")
+}
+
+func canonicalPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(r)
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(p)
+}
+
+func normalizeForCompare(p string) string {
+	s := filepath.ToSlash(p)
+	if runtime.GOOS == "windows" {
+		s = strings.ToLower(s)
+	}
+	return s
+}
+
+func sameCanonicalPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	return normalizeForCompare(canonicalPath(a)) == normalizeForCompare(canonicalPath(b))
+}
+
+func isPathWithin(path, root string) bool {
+	if path == "" || root == "" {
+		return false
+	}
+	cp := normalizeForCompare(canonicalPath(path))
+	cr := strings.TrimRight(normalizeForCompare(canonicalPath(root)), "/")
+	if cr == "" {
+		return false
+	}
+	return cp == cr || strings.HasPrefix(cp, cr+"/")
+}
+
+func isValidSkillDir(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	md, err := os.Stat(filepath.Join(dir, "SKILL.md"))
+	return err == nil && !md.IsDir()
+}
+
+func loadExternalSkillSources() map[string]string {
+	p := skillSourcesFilePath()
+	if p == "" {
+		return map[string]string{}
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return map[string]string{}
+	}
+	var out map[string]string
+	if json.Unmarshal(raw, &out) != nil || out == nil {
+		return map[string]string{}
+	}
+	return out
+}
+
+// rememberExternalSkillSource records the resolved source directory of an external symlinked skill
+// (outside all agent dirs, ~/.lapwing/skills/, and ~/.cc-switch/skills/) so disabling it on all agents
+// does not make it vanish from OpenLapwing.
+func rememberExternalSkillSource(name, linkPath string) {
+	if !isValidSkillName(name) {
+		return
+	}
+	resolved, err := filepath.EvalSymlinks(linkPath)
+	if err != nil || !filepath.IsAbs(resolved) || !isValidSkillDir(resolved) {
+		return
+	}
+	if isPathWithin(resolved, LapwingSkillsDir()) || isPathWithin(resolved, ccSwitchSkillsDir()) {
+		return
+	}
+	for _, id := range SupportedSkillAgents() {
+		if isPathWithin(resolved, skillsDirFor(id)) {
+			return
+		}
+	}
+	p := skillSourcesFilePath()
+	if p == "" {
+		return
+	}
+	sources := loadExternalSkillSources()
+	if sources[name] == resolved {
+		return
+	}
+	sources[name] = resolved
+	data, err := json.MarshalIndent(sources, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	_ = writeFileAtomic(p, append(data, '\n'), 0o600)
 }
 
 // SupportedSkillAgents lists agents with a documented skills directory (claude/codex/agy verified locally).
@@ -131,8 +253,8 @@ func isValidSkillName(name string) bool {
 }
 
 func skillManagedBy(source string) string {
-	s := filepath.ToSlash(source)
-	lw := filepath.ToSlash(LapwingSkillsDir())
+	s := normalizeForCompare(source)
+	lw := strings.TrimRight(normalizeForCompare(LapwingSkillsDir()), "/")
 	switch {
 	case lw != "" && (strings.HasPrefix(s, lw+"/") || s == lw):
 		return "lapwing"
@@ -262,6 +384,52 @@ func ScanSkills() ([]SkillAgent, []SkillInfo) {
 					info.Origin = origin
 				}
 			}
+		}
+	}
+	// Read-only discovery of CC Switch's shared skills directory so CC Switch skills remain
+	// visible and re-enableable even when toggled off for all agents.
+	if ccDir := ccSwitchSkillsDir(); ccDir != "" {
+		if entries, err := os.ReadDir(ccDir); err == nil {
+			for _, e := range entries {
+				name := e.Name()
+				if !isValidSkillName(name) {
+					continue
+				}
+				p := filepath.Join(ccDir, name)
+				if !isValidSkillDir(p) {
+					continue
+				}
+				resolved := canonicalPath(p)
+				info := byName[name]
+				if info == nil {
+					info = &SkillInfo{Name: name, Cells: map[string]SkillCell{}}
+					byName[name] = info
+				}
+				if info.Source == "" {
+					info.Source = resolved
+				}
+				if info.Description == "" {
+					info.Description = skillDescription(resolved)
+				}
+			}
+		}
+	}
+	// Also surface previously disabled external symlink skills whose source directory still exists.
+	for name, src := range loadExternalSkillSources() {
+		if !isValidSkillName(name) || !filepath.IsAbs(src) || !isValidSkillDir(src) {
+			continue
+		}
+		resolved := canonicalPath(src)
+		info := byName[name]
+		if info == nil {
+			info = &SkillInfo{Name: name, Cells: map[string]SkillCell{}}
+			byName[name] = info
+		}
+		if info.Source == "" {
+			info.Source = resolved
+		}
+		if info.Description == "" {
+			info.Description = skillDescription(resolved)
 		}
 	}
 	out := make([]SkillInfo, 0, len(byName))
@@ -456,6 +624,7 @@ func DisableSkill(name, agentID string, confirmRealDir bool) error {
 		return err
 	}
 	if li.Mode()&os.ModeSymlink != 0 {
+		rememberExternalSkillSource(name, dest)
 		return os.Remove(dest)
 	}
 	if !confirmRealDir {
@@ -471,6 +640,177 @@ func DisableSkill(name, agentID string, confirmRealDir bool) error {
 	}
 	if err := copySkillDir(dest, bak); err != nil {
 		return err
+	}
+	return os.RemoveAll(dest)
+}
+
+func replaceSymlinkAtomic(linkPath, newTarget string) error {
+	tmp := filepath.Join(filepath.Dir(linkPath), fmt.Sprintf(".lapwing-relink-%d", time.Now().UnixNano()))
+	if err := os.Symlink(newTarget, tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, linkPath); err == nil {
+		return nil
+	} else if runtime.GOOS != "windows" {
+		_ = os.Remove(tmp)
+		return err
+	}
+	// Windows does not always allow replacing an existing directory symlink via Rename.
+	oldTarget, _ := os.Readlink(linkPath)
+	if err := os.Remove(linkPath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, linkPath); err != nil {
+		_ = os.Remove(tmp)
+		if oldTarget != "" {
+			_ = os.Symlink(oldTarget, linkPath)
+		}
+		return err
+	}
+	return nil
+}
+
+// AdoptAndDisableSkill moves a real skill folder from an agent's skills directory into
+// ~/.lapwing/skills/<name>, atomically redirects any other agent symlinks pointing at it so
+// none break, and leaves the skill visible and re-enableable in OpenLapwing.
+// If the entry is already a symlink, it records external sources and simply unlinks it.
+func AdoptAndDisableSkill(name, agentID string) error {
+	if !isValidSkillName(name) {
+		return fmt.Errorf("invalid skill name %q", name)
+	}
+	dir := skillsDirFor(agentID)
+	if dir == "" {
+		return fmt.Errorf("unsupported agent %q", agentID)
+	}
+	agentMu.Lock()
+	defer agentMu.Unlock()
+
+	dest := filepath.Join(dir, name)
+	li, err := os.Lstat(dest)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if li.Mode()&os.ModeSymlink != 0 {
+		rememberExternalSkillSource(name, dest)
+		return os.Remove(dest)
+	}
+	if !li.IsDir() || !isValidSkillDir(dest) {
+		return fmt.Errorf("skill %q in %s is not a valid skill folder", name, skillAgentName(agentID))
+	}
+
+	lwDir := LapwingSkillsDir()
+	if lwDir == "" {
+		return errors.New("cannot resolve OpenLapwing skills directory")
+	}
+	lwTarget := filepath.Join(lwDir, name)
+	destReal := canonicalPath(dest)
+	if sameCanonicalPath(destReal, lwTarget) {
+		return fmt.Errorf("%w: %s", ErrSkillConflict, lwTarget)
+	}
+	if _, err := os.Lstat(lwTarget); err == nil {
+		return fmt.Errorf("%w: %s", ErrSkillConflict, lwTarget)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	// Collect all agent symlinks that currently resolve to dest so none are broken by the move.
+	type depLink struct {
+		path      string
+		oldTarget string
+	}
+	var deps []depLink
+	for _, oid := range SupportedSkillAgents() {
+		odir := skillsDirFor(oid)
+		entries, rerr := os.ReadDir(odir)
+		if rerr != nil {
+			continue
+		}
+		for _, e := range entries {
+			if oid == agentID && e.Name() == name {
+				continue
+			}
+			link := filepath.Join(odir, e.Name())
+			oli, lerr := os.Lstat(link)
+			if lerr != nil || oli.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			if r, eerr := filepath.EvalSymlinks(link); eerr == nil && sameCanonicalPath(r, destReal) {
+				oldTarget, _ := os.Readlink(link)
+				deps = append(deps, depLink{path: link, oldTarget: oldTarget})
+			}
+		}
+	}
+
+	if err := os.MkdirAll(lwDir, 0o755); err != nil {
+		return err
+	}
+
+	redirectDeps := func() error {
+		var changed []depLink
+		for _, d := range deps {
+			if err := replaceSymlinkAtomic(d.path, lwTarget); err != nil {
+				for _, prev := range changed {
+					if prev.oldTarget != "" {
+						_ = replaceSymlinkAtomic(prev.path, prev.oldTarget)
+					}
+				}
+				return err
+			}
+			changed = append(changed, d)
+		}
+		return nil
+	}
+
+	now := time.Now().Unix()
+	if err := os.Rename(dest, lwTarget); err == nil {
+		wroteOrigin := false
+		if readSkillOrigin(lwTarget) == nil {
+			if oerr := writeSkillOrigin(lwTarget, SkillOrigin{
+				Type:        "local",
+				LocalPath:   dest,
+				InstalledAt: now,
+				UpdatedAt:   now,
+			}); oerr == nil {
+				wroteOrigin = true
+			}
+		}
+		if rerr := redirectDeps(); rerr != nil {
+			if wroteOrigin {
+				_ = os.Remove(filepath.Join(lwTarget, skillOriginFileName))
+			}
+			_ = os.Rename(lwTarget, dest)
+			return fmt.Errorf("failed to update dependent symlinks (%v); original folder restored", rerr)
+		}
+		return nil
+	}
+
+	// Cross-device fallback: copy to staging dir inside ~/.lapwing/skills/, atomically rename into place,
+	// redirect dependents, and only then remove the original folder.
+	tmp := filepath.Join(lwDir, fmt.Sprintf(".%s.adopt-%d", name, time.Now().UnixNano()))
+	if err := copySkillDir(dest, tmp); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	if err := writeSkillOrigin(tmp, SkillOrigin{
+		Type:        "local",
+		LocalPath:   dest,
+		InstalledAt: now,
+		UpdatedAt:   now,
+	}); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, lwTarget); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	if rerr := redirectDeps(); rerr != nil {
+		_ = os.RemoveAll(lwTarget)
+		return fmt.Errorf("failed to update dependent symlinks (%v); original folder preserved", rerr)
 	}
 	return os.RemoveAll(dest)
 }

@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "{{count}} entries failed to sync",
     "toast_imported": "Imported {{count}} MCP servers",
     "toast_nothing_imported": "Nothing new to import",
-    "explain": "Tick = write this MCP's command/URL into the agent's config file; untick = remove that entry. Nothing is copied or installed, other settings are untouched. Start a new session to take effect.",
+    "explain": "Tick = write this MCP’s command/URL into the agent’s config file; untick = remove that entry from the agent (the definition stays saved in OpenLapwing so you can re-enable it anytime). Nothing is copied or installed, other settings are untouched. Start a new session to take effect.",
     "where": "Where are the config files?",
     "where_note": "The original file is backed up to ~/.lapwing/mcp_backups/ before the first write. Secrets stay only in the local database.",
     "toast_written": "Written to {{agent}} config — start a new session to use it",
@@ -2016,7 +2016,7 @@
     "subtitle": "{{count}} skills detected",
     "search": "Search skills…",
     "refresh": "Rescan",
-    "explain": "Tick = create a symlink in that agent's skills folder pointing to the same source folder (source path shown under each row); untick = remove only the link, leaving the source untouched. On systems without symlink support, Lapwing falls back to copying (copies do not auto-sync). Existing skills (including ones managed by CC Switch) are detected automatically without conflict.",
+    "explain": "Tick = create a symlink in that agent’s skills folder pointing to the same source folder (source path shown under each row); untick = remove only the link, keeping the source intact and visible so you can re-enable it anytime (including CC Switch and external sources). Real folders can be moved into ~/.lapwing/skills/ before disabling so they stay re-enableable without breaking links. On systems without symlink support, Lapwing falls back to copying (copies do not auto-sync).",
     "where": "Where are the skills folders?",
     "col_skill": "Skill",
     "undetected": "Not detected",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "Copied",
     "checklist_selected_summary": "{{selected}} / {{total}} selected",
     "btn_select_all": "Select all",
-    "btn_clear_selection": "Clear"
+    "btn_clear_selection": "Clear",
+    "confirm_desc_copy": "\"{{name}}\" in {{agent}} is a standalone copy of a skill whose source still exists elsewhere. Removing it backs up the copy to ~/.lapwing/skill-backups/, and you can re-enable it anytime (as a symlink to the source).",
+    "adopt_title": "Disable real skill folder?",
+    "adopt_desc": "\"{{name}}\" in {{agent}} is a real folder, not a symlink. Moving it to ~/.lapwing/skills/ keeps it in OpenLapwing so you can re-enable it anytime as a symlink, or you can back it up to ~/.lapwing/skill-backups/ and remove it from the list.",
+    "adopt_desc_dependents": "\"{{name}}\" in {{agent}} is the source folder linked by {{dependents}}. Moving it to ~/.lapwing/skills/ redirects their symlinks automatically (zero broken links) and keeps it re-enableable; backing up and removing will break those links.",
+    "adopt_btn": "Move to Lapwing & disable",
+    "adopt_backup_only_btn": "Back up & remove",
+    "toast_adopted": "Moved {{name}} to ~/.lapwing/skills/ and disabled for {{agent}}"
   }
 }

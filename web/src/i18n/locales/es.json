@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "{{count}} entradas no se pudieron sincronizar",
     "toast_imported": "{{count}} servidores MCP importados",
     "toast_nothing_imported": "No hay nada nuevo que importar",
-    "explain": "Marcar = escribir el comando/URL de este MCP en el archivo de configuración del agente; desmarcar = eliminar esa entrada. No se copia ni instala nada y el resto de la configuración no cambia. Inicia una sesión nueva para que surta efecto.",
+    "explain": "Marcar = escribir el comando/URL de este MCP en la configuración del agente; desmarcar = quitar esa entrada del agente (la definición sigue guardada en OpenLapwing para reactivarla cuando quieras). No se copia ni instala nada y el resto de ajustes no se modifica. Surte efecto en una nueva sesión.",
     "where": "¿Dónde están los archivos de configuración?",
     "where_note": "Antes de la primera escritura se guarda una copia en ~/.lapwing/mcp_backups/. Los secretos solo se guardan en la base de datos local.",
     "toast_written": "Escrito en la configuración de {{agent}}; inicia una sesión nueva para usarlo",
@@ -2016,7 +2016,7 @@
     "subtitle": "{{count}} skills detectados",
     "search": "Buscar skills…",
     "refresh": "Volver a escanear",
-    "explain": "Marcar = crear un enlace simbólico en la carpeta de skills del agente apuntando a la misma carpeta de origen (la ruta de origen aparece bajo cada fila); desmarcar = eliminar solo el enlace sin tocar el origen. Si el sistema no admite enlaces simbólicos, se copia (las copias no se sincronizan solas). Los skills existentes (incluidos los de CC Switch) se detectan sin conflictos.",
+    "explain": "Marcar = crear un enlace simbólico en la carpeta skills del agente hacia la misma carpeta de origen (ruta debajo de cada fila); desmarcar = eliminar solo el enlace, conservando el origen visible para reactivarlo (incluyendo CC Switch y orígenes externos). Las carpetas reales se pueden mover a ~/.lapwing/skills/ antes de desactivar para evitar que desaparezcan o se rompan enlaces. Sin soporte de enlaces simbólicos se usa una copia (sin sincronización automática).",
     "where": "¿Dónde están las carpetas de skills?",
     "col_skill": "Skill",
     "undetected": "No detectado",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "Copiado",
     "checklist_selected_summary": "{{selected}} / {{total}} seleccionados",
     "btn_select_all": "Seleccionar todo",
-    "btn_clear_selection": "Limpiar"
+    "btn_clear_selection": "Limpiar",
+    "confirm_desc_copy": "«{{name}}» en {{agent}} es una copia independiente cuyo origen sigue existiendo en otro lugar. Al quitarla se respalda en ~/.lapwing/skill-backups/ y podrás reactivarla en cualquier momento como enlace simbólico.",
+    "adopt_title": "¿Desactivar esta carpeta real de skill?",
+    "adopt_desc": "«{{name}}» en {{agent}} es una carpeta real, no un enlace simbólico. Moverla a ~/.lapwing/skills/ la mantiene en OpenLapwing para reactivarla cuando quieras, o puedes respaldarla en ~/.lapwing/skill-backups/ y quitarla de la lista.",
+    "adopt_desc_dependents": "«{{name}}» en {{agent}} es la carpeta de origen enlazada por {{dependents}}. Moverla a ~/.lapwing/skills/ redirige sus enlaces automáticamente sin romperlos; respaldar y quitar romperá esos enlaces.",
+    "adopt_btn": "Mover a Lapwing y desactivar",
+    "adopt_backup_only_btn": "Solo respaldar y quitar",
+    "toast_adopted": "{{name}} movido a ~/.lapwing/skills/ y desactivado en {{agent}}"
   }
 }

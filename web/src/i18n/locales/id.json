@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "{{count}} entri gagal disinkronkan",
     "toast_imported": "{{count}} server MCP diimpor",
     "toast_nothing_imported": "Tidak ada hal baru untuk diimpor",
-    "explain": "Centang = tulis perintah/URL MCP ini ke file konfigurasi agen; hapus centang = hapus entri tersebut. Tidak ada yang disalin atau dipasang, pengaturan lain tidak tersentuh. Mulai sesi baru agar berlaku.",
+    "explain": "Centang = tulis perintah/URL MCP ini ke berkas konfigurasi agent; hapus centang = hapus entri dari agent tersebut (definisi tetap tersimpan di OpenLapwing agar bisa diaktifkan kembali kapan saja). Tidak ada berkas yang disalin atau diinstal. Berlaku di sesi baru.",
     "where": "Di mana lokasi file konfigurasinya?",
     "where_note": "File asli dicadangkan ke ~/.lapwing/mcp_backups/ sebelum penulisan pertama. Rahasia hanya disimpan di database lokal.",
     "toast_written": "Ditulis ke konfigurasi {{agent}} — mulai sesi baru untuk menggunakannya",
@@ -2016,7 +2016,7 @@
     "subtitle": "{{count}} skill terdeteksi",
     "search": "Cari skill…",
     "refresh": "Pindai Ulang",
-    "explain": "Centang = buat symlink di folder skills agen tersebut yang mengarah ke folder sumber yang sama (jalur sumber tampil di bawah tiap baris); hapus centang = hapus tautannya saja tanpa menyentuh sumber. Pada sistem tanpa dukungan symlink, Lapwing menyalin sebagai cadangan (salinan tidak sinkron otomatis). Skill yang sudah ada (termasuk yang dikelola CC Switch) otomatis terdeteksi tanpa konflik.",
+    "explain": "Centang = buat symlink di folder skills agent menuju folder sumber yang sama (jalur terlihat di bawah tiap baris); hapus centang = hapus tautannya saja, sumber tetap aman dan tampil agar bisa diaktifkan kembali (termasuk CC Switch dan sumber eksternal). Folder asli dapat dipindahkan ke ~/.lapwing/skills/ sebelum dinonaktifkan agar tidak hilang atau memutus tautan. Jika symlink tidak didukung, Lapwing menyalin folder (tanpa sinkronisasi otomatis).",
     "where": "Di mana lokasi folder skills?",
     "col_skill": "Skill",
     "undetected": "Tidak terdeteksi",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "Tersalin",
     "checklist_selected_summary": "{{selected}} / {{total}} dipilih",
     "btn_select_all": "Pilih semua",
-    "btn_clear_selection": "Kosongkan"
+    "btn_clear_selection": "Kosongkan",
+    "confirm_desc_copy": "“{{name}}” di {{agent}} adalah salinan terpisah (folder sumber masih ada). Menghapusnya akan mencadangkannya ke ~/.lapwing/skill-backups/ dan Anda dapat mengaktifkannya lagi kapan saja sebagai symlink.",
+    "adopt_title": "Nonaktifkan folder skill asli?",
+    "adopt_desc": "“{{name}}” di {{agent}} adalah folder asli, bukan symlink. Memindahkannya ke ~/.lapwing/skills/ membuatnya tetap ada di OpenLapwing untuk diaktifkan lagi kapan saja; hanya mencadangkan dan menghapus akan memindahkannya ke ~/.lapwing/skill-backups/ dan menghilangkannya dari daftar.",
+    "adopt_desc_dependents": "“{{name}}” di {{agent}} adalah folder sumber yang ditautkan oleh {{dependents}}. Memindahkannya ke ~/.lapwing/skills/ otomatis mengalihkan symlink tanpa terputus; mencadangkan dan menghapus akan memutus tautan tersebut.",
+    "adopt_btn": "Pindahkan ke Lapwing & nonaktifkan",
+    "adopt_backup_only_btn": "Cadangkan & hapus saja",
+    "toast_adopted": "{{name}} dipindahkan ke ~/.lapwing/skills/ dan dinonaktifkan untuk {{agent}}"
   }
 }

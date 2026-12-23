@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "{{count}} merkinnän synkronointi epäonnistui",
     "toast_imported": "Tuotu {{count}} MCP-palvelinta",
     "toast_nothing_imported": "Ei uutta tuotavaa",
-    "explain": "Valittu = kirjoita tämän MCP:n komento/URL agentin asetustiedostoon; pois valittu = poista kyseinen merkintä. Mitään ei kopioida tai asenneta, ja muut asetukset jäävät koskemattomiksi. Aloita uusi istunto muutosten voimaantuloksi.",
+    "explain": "Päällä = kirjoita tämän MCP:n komento/URL agentin asetustiedostoon; pois = poista merkintä vain kyseisestä agentista (määritys säilyy OpenLapwingissa, joten sen voi ottaa uudelleen käyttöön milloin tahansa). Mitään ei kopioida tai asenneta. Astuu voimaan uudessa istunnossa.",
     "where": "Missä asetustiedostot sijaitsevat?",
     "where_note": "Alkuperäinen tiedosto varmuuskopioidaan kansioon ~/.lapwing/mcp_backups/ ennen ensimmäistä kirjoitusta. Salaisuudet pysyvät vain paikallisessa tietokannassa.",
     "toast_written": "Kirjoitettu agentin {{agent}} asetuksiin — aloita uusi istunto käyttääksesi sitä",
@@ -2016,7 +2016,7 @@
     "subtitle": "{{count}} Skilliä havaittu",
     "search": "Hae Skillejä…",
     "refresh": "Skannaa uudelleen",
-    "explain": "Valittu = luo agentin skills-kansioon symbolisen linkin samaan lähdekansioon (lähdepolku näkyy jokaisen rivin alla); pois valittu = poistaa vain linkin jättäen lähteen koskemattomaksi. Järjestelmissä, jotka eivät tue symbolisia linkkejä, Lapwing kopioi tiedostot (kopiot eivät synkronoidu automaattisesti). Nykyiset Skillit (mukaan lukien CC Switchin hallitsemat) tunnistetaan automaattisesti ilman ristiriitoja.",
+    "explain": "Päällä = luo symlinkki agentin skills-kansioon samaan lähdekansioon (polku jokaisen rivin alla); pois = poista vain linkki, lähde säilyy ja pysyy näkyvissä uudelleenkäyttöönottoa varten (mukaan lukien CC Switch ja ulkoiset lähteet). Oikeat kansiot voi siirtää ~/.lapwing/skills/-hakemistoon ennen käytöstä poistoa ilman rikkinäisiä linkkejä. Ilman symlinkkitukea käytetään kopiota (ei automaattista synkronointia).",
     "where": "Missä skills-kansiot sijaitsevat?",
     "col_skill": "Skill",
     "undetected": "Ei havaittu",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "Kopioitu",
     "checklist_selected_summary": "{{selected}} / {{total}} valittu",
     "btn_select_all": "Valitse kaikki",
-    "btn_clear_selection": "Tyhjennä"
+    "btn_clear_selection": "Tyhjennä",
+    "confirm_desc_copy": "“{{name}}” kohteessa {{agent}} on erillinen kopio, jonka lähde on yhä olemassa muualla. Poisto varmuuskopioi sen hakemistoon ~/.lapwing/skill-backups/, ja sen voi ottaa uudelleen käyttöön symlinkkinä milloin tahansa.",
+    "adopt_title": "Poistetaanko oikea skill-kansio käytöstä?",
+    "adopt_desc": "“{{name}}” kohteessa {{agent}} on oikea kansio, ei symlinkki. Siirto hakemistoon ~/.lapwing/skills/ säilyttää sen OpenLapwingissa uudelleenkäyttöönottoa varten; pelkkä varmuuskopiointi ja poisto siirtää sen hakemistoon ~/.lapwing/skill-backups/ ja poistaa sen listalta.",
+    "adopt_desc_dependents": "“{{name}}” kohteessa {{agent}} on lähdekansio, johon {{dependents}} linkittävät. Siirto hakemistoon ~/.lapwing/skills/ ohjaa niiden symlinkit automaattisesti rikkoutumatta; pelkkä varmuuskopiointi ja poisto rikkoo linkit.",
+    "adopt_btn": "Siirrä Lapwingiin ja poista käytöstä",
+    "adopt_backup_only_btn": "Vain varmuuskopioi ja poista",
+    "toast_adopted": "{{name}} siirretty hakemistoon ~/.lapwing/skills/ ja poistettu käytöstä agentilla {{agent}}"
   }
 }

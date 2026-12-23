@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "{{count}} 件の同期に失敗しました",
     "toast_imported": "{{count}} 件の MCP サーバーをインポートしました",
     "toast_nothing_imported": "インポートする新しい項目はありません",
-    "explain": "チェック＝この MCP の起動コマンド/URL をエージェントの設定ファイルに書き込む、チェック解除＝その項目を削除。ファイルのコピーやインストールは行わず、他の設定も変更しません。新しいセッションで反映されます。",
+    "explain": "オン = この MCP の起動コマンド/URL を対象 Agent の設定ファイルに書き込みます。オフ = その Agent から項目を削除します（定義は OpenLapwing に残るためいつでも再有効化できます）。ファイルコピーや他設定の変更は行わず、新しいセッションで反映されます。",
     "where": "設定ファイルの場所は？",
     "where_note": "初回の書き込み前に元のファイルを ~/.lapwing/mcp_backups/ にバックアップします。シークレットはローカルのデータベースにのみ保存されます。",
     "toast_written": "{{agent}} の設定に書き込みました。新しいセッションで有効になります",
@@ -2016,7 +2016,7 @@
     "subtitle": "{{count}} 件の skill を検出",
     "search": "skills を検索…",
     "refresh": "再スキャン",
-    "explain": "チェック＝エージェントの skills フォルダに同じ元フォルダへのシンボリックリンクを作成（元パスは各行の下に表示）。チェック解除＝リンクのみ削除し、元ファイルは残します。シンボリックリンク非対応環境ではコピーになります（コピーは自動同期されません）。CC Switch 等が管理する既存の skills も自動検出され、競合しません。",
+    "explain": "オン = 対象 Agent の skills ディレクトリに同じソースフォルダへのシンボリックリンクを作成します（パスは各行の下に表示）。オフ = リンクのみ削除し、ソースはそのまま残して一覧に表示され続けます（CC Switch や外部ソースも含め再有効化可能）。実フォルダは無効化時に ~/.lapwing/skills/ へ移動してリンク切れや消失を防げます。シンボリックリンク非対応環境ではコピーにフォールバックします（自動同期なし）。",
     "where": "skills フォルダの場所は？",
     "col_skill": "Skill",
     "undetected": "未検出",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "コピー済み",
     "checklist_selected_summary": "{{selected}} / {{total}} 件選択",
     "btn_select_all": "すべて選択",
-    "btn_clear_selection": "クリア"
+    "btn_clear_selection": "クリア",
+    "confirm_desc_copy": "{{agent}} の「{{name}}」は独立したコピーです（ソースフォルダは別に存在します）。削除すると ~/.lapwing/skill-backups/ にバックアップされ、いつでもシンボリックリンクとして再有効化できます。",
+    "adopt_title": "実フォルダの Skill を無効化しますか？",
+    "adopt_desc": "{{agent}} の「{{name}}」はシンボリックリンクではなく実フォルダです。~/.lapwing/skills/ に移動すると一覧に残りいつでも再有効化できます。バックアップして削除のみ行うと ~/.lapwing/skill-backups/ へ移り一覧から消えます。",
+    "adopt_desc_dependents": "{{agent}} の「{{name}}」は {{dependents}} からリンクされているソースフォルダです。~/.lapwing/skills/ に移動するとリンクが自動更新されて切れません。バックアップして削除するとリンクが切れます。",
+    "adopt_btn": "Lapwing へ移動して無効化",
+    "adopt_backup_only_btn": "バックアップして削除のみ",
+    "toast_adopted": "{{name}} を ~/.lapwing/skills/ に移動し、{{agent}} で無効化しました"
   }
 }

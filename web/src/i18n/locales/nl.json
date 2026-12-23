@@ -1951,7 +1951,7 @@
     "toast_sync_failed": "Synchroniseren van {{count}} vermeldingen mislukt",
     "toast_imported": "{{count}} MCP-servers geïmporteerd",
     "toast_nothing_imported": "Niets nieuws om te importeren",
-    "explain": "Aanvinken = opdracht/URL van deze MCP naar het configuratiebestand van de agent schrijven; uitvinken = die vermelding verwijderen. Er wordt niets gekopieerd of geïnstalleerd, andere instellingen blijven ongemoeid. Start een nieuwe sessie om wijzigingen toe te passen.",
+    "explain": "Aan = schrijf het commando/de URL van deze MCP in de configuratie van de agent; uit = verwijder alleen dat item bij die agent (de definitie blijft bewaard in OpenLapwing zodat je hem altijd weer kunt inschakelen). Er wordt niets gekopieerd of geïnstalleerd. Geldt vanaf een nieuwe sessie.",
     "where": "Waar staan de configuratiebestanden?",
     "where_note": "Het oorspronkelijke bestand wordt vóór de eerste schrijfactie geback-upt naar ~/.lapwing/mcp_backups/. Geheimen blijven uitsluitend in de lokale database.",
     "toast_written": "Geschreven naar configuratie van {{agent}} — start een nieuwe sessie om deze te gebruiken",
@@ -2016,7 +2016,7 @@
     "subtitle": "{{count}} skills gedetecteerd",
     "search": "Skills zoeken…",
     "refresh": "Opnieuw scannen",
-    "explain": "Aanvinken = een symlink maken in de skills-map van die agent die verwijst naar dezelfde bronmap (bronpad staat onder elke rij); uitvinken = alleen de link verwijderen, terwijl de bron ongemoeid blijft. Op systemen zonder symlink-ondersteuning valt Lapwing terug op kopiëren (kopieën synchroniseren niet automatisch). Bestaande skills (inclusief die beheerd door CC Switch) worden automatisch zonder conflict gedetecteerd.",
+    "explain": "Aan = maak een symlink in de skills-map van de agent naar dezelfde bronmap (pad onder elke rij); uit = verwijder alleen de link, de bron blijft intact en zichtbaar om opnieuw in te schakelen (ook CC Switch en externe bronnen). Echte mappen kunnen vóór uitschakelen naar ~/.lapwing/skills/ worden verplaatst zodat links niet breken. Zonder symlink-ondersteuning wordt gekopieerd (geen automatische synchronisatie).",
     "where": "Waar staan de skills-mappen?",
     "col_skill": "Skill",
     "undetected": "Niet gedetecteerd",
@@ -2086,6 +2086,13 @@
     "copied_skill_md": "Gekopieerd",
     "checklist_selected_summary": "{{selected}} / {{total}} geselecteerd",
     "btn_select_all": "Alles selecteren",
-    "btn_clear_selection": "Wissen"
+    "btn_clear_selection": "Wissen",
+    "confirm_desc_copy": "“{{name}}” in {{agent}} is een losse kopie waarvan de bron elders nog bestaat. Verwijderen maakt eerst een back-up in ~/.lapwing/skill-backups/ en je kunt hem altijd opnieuw als symlink inschakelen.",
+    "adopt_title": "Echte skill-map uitschakelen?",
+    "adopt_desc": "“{{name}}” in {{agent}} is een echte map, geen symlink. Verplaatsen naar ~/.lapwing/skills/ bewaart hem in OpenLapwing om later opnieuw in te schakelen; alleen back-uppen en verwijderen verplaatst hem naar ~/.lapwing/skill-backups/ en haalt hem uit de lijst.",
+    "adopt_desc_dependents": "“{{name}}” in {{agent}} is de bronmap waarnaar {{dependents}} linken. Verplaatsen naar ~/.lapwing/skills/ past hun symlinks automatisch aan zonder te breken; alleen back-uppen en verwijderen breekt die links.",
+    "adopt_btn": "Verplaats naar Lapwing & schakel uit",
+    "adopt_backup_only_btn": "Alleen back-uppen & verwijderen",
+    "toast_adopted": "{{name}} verplaatst naar ~/.lapwing/skills/ en uitgeschakeld voor {{agent}}"
   }
 }

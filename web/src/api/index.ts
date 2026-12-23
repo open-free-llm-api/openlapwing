@@ -1283,10 +1283,10 @@ export const api = {
       body: JSON.stringify({ name, agent_id, prefer }),
     }),
   getSkills: () => request<SkillsView>('/api/skills'),
-  toggleSkill: (name: string, agent_id: string, enabled: boolean, confirm = false) =>
+  toggleSkill: (name: string, agent_id: string, enabled: boolean, confirm = false, adopt = false) =>
     request<{ ok: boolean }>('/api/skills/toggle', {
       method: 'POST',
-      body: JSON.stringify({ name, agent_id, enabled, confirm }),
+      body: JSON.stringify({ name, agent_id, enabled, confirm, adopt }),
     }),
   relinkSkill: (name: string, agent_id: string) =>
     request<{ ok: boolean }>('/api/skills/relink', {
