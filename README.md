@@ -19,7 +19,7 @@ with lossless cross-protocol translation, custom routing chains, prompt-cache st
 [![React](https://img.shields.io/badge/React%2019-TypeScript-61DAFB?logo=react&logoColor=black)](web/package.json)
 [![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
-**English** · [简体中文](README_ZH.md) · [Русский](docs/i18n/README.ru.md) · [Français](docs/i18n/README.fr.md) · [Português](docs/i18n/README.pt.md) · [Español](docs/i18n/README.es.md) · [日本語](docs/i18n/README.ja.md) · [Türkçe](docs/i18n/README.tr.md)
+**English** · [简体中文](README_ZH.md) · [繁體中文](docs/i18n/README.zh-TW.md) · [Русский](docs/i18n/README.ru.md) · [Français](docs/i18n/README.fr.md) · [Português](docs/i18n/README.pt.md) · [Español](docs/i18n/README.es.md) · [日本語](docs/i18n/README.ja.md) · [Türkçe](docs/i18n/README.tr.md) · [Deutsch](docs/i18n/README.de.md) · [Nederlands](docs/i18n/README.nl.md) · [Bahasa Indonesia](docs/i18n/README.id.md) · [Suomi](docs/i18n/README.fi.md)
 
 **[Website](https://openlapwing.org) · [Why OpenLapwing?](#why-openlapwing) · [Screenshots](#screenshots) · [Providers](#supported-providers) · [Download](#download--installation) · [Compare](#how-openlapwing-compares) · [FAQ](#faq)**
 
@@ -31,13 +31,13 @@ with lossless cross-protocol translation, custom routing chains, prompt-cache st
 
 Every coding agent stores its models, API keys, and base URLs in its own format (JSON, JSONC, TOML, YAML) and speaks its own wire protocol (OpenAI Chat, OpenAI Responses, Anthropic Messages, or Gemini Native). Switching providers, using Gemini or DeepSeek inside Claude Code, or recovering from `429` rate limits usually means hand-editing config files across every CLI.
 
-**OpenLapwing** puts a lightweight, single-binary local gateway (`127.0.0.1:8399`) and native desktop dashboard between your coding agents and your model providers:
+**OpenLapwing** puts a lightweight, single-binary local AI proxy (`127.0.0.1:8399`), bring-your-own-key (BYOK) multi-provider LLM router, and native Go desktop dashboard between your coding agents and your model providers—a zero-CGO LiteLLM alternative that works as a local Claude Code proxy, Codex proxy, OpenCode proxy, and OpenAI proxy:
 
 - **One App, Seven Coding Agents** — Manage **Claude Code, Codex, OpenCode, Pi, Antigravity CLI (`agy`), Hermes Agent, and OpenClaw** from one place. Non-destructive patching preserves your plugins, hooks, MCP servers, and comments, archives originals before the first write, and restores cleanly on exit.
 - **Gateway Routing or Direct Mode — Your Choice** — Route cross-protocol models (e.g., Gemini or DeepSeek in Claude Code, Claude in Codex) through the local gateway, or switch to **Protocol-Matched Direct Mode** to bypass the proxy whenever an upstream natively speaks the agent's protocol.
 - **Lossless Cross-Protocol Translation** — Bidirectional translation across OpenAI Chat, OpenAI Responses, Anthropic Messages, and Gemini Native—preserving multi-turn tool calls, Gemini `thoughtSignature` caches, reasoning/thinking streams, and JSON schemas.
-- **Custom Routing Chains & Smart Auto Pool** — Define virtual model IDs (like `coding-primary` or `fast-free`) with ordered priority failover or round-robin balancing. Enabled routes appear directly in `/v1/models` so any IDE or CLI can select them.
-- **Prompt-Cache Sticky Affinity & Smart Failover** — Fingerprints sessions (system prompt + first user message) to keep prompt caches warm on the same upstream, and fails over cleanly on `429` or upstream errors.
+- **Custom Routing Chains & Smart Auto Pool** — Use it as a local model router and API router: define virtual model IDs (like `coding-primary` or `fast-free`) for model routing across paid and free-tier models with ordered priority failover or round-robin balancing. Enabled routes appear directly in `/v1/models` so any IDE or CLI can select them.
+- **Prompt-Cache Sticky Affinity & Smart LLM Fallback** — Fingerprints sessions (system prompt + first user message) to keep prompt caches warm on the same upstream, and triggers automatic LLM fallback on `429` or upstream errors.
 - **Native Desktop + Official Headless CLI** — Pure-Go, zero-CGO single binary with an embedded React dashboard. Ships both a native desktop window + system tray (`lapwing-desktop`) and an official headless CLI server (`lapwing`) for Linux servers, SSH, and containers.
 - **Official APIs Only — No Subscription-Proxying Ban Risk** — OpenLapwing strictly uses your own official/third-party API keys (and official GCP ADC / Service Account auth) over documented API endpoints. It **never** hijacks or reverse-proxies consumer subscriptions (Claude Pro/Max, ChatGPT Plus/Pro, Copilot), routes all traffic directly from your own machine with no shared-IP relay, and runs **zero background health polling** that could trigger vendor anti-bot bans.
 - **Local-First Security & Privacy** — All API keys live strictly in your local SQLite database (`~/.lapwing/gateway.db`, zero plaintext secrets in `config.toml`), with password-encrypted `.lapwing-backup` exports (PBKDF2-SHA256 + AES-256-GCM).

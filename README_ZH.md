@@ -19,7 +19,7 @@
 [![React](https://img.shields.io/badge/React%2019-TypeScript-61DAFB?logo=react&logoColor=black)](web/package.json)
 [![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
-[English](README.md) · **简体中文** · [Русский](docs/i18n/README.ru.md) · [Français](docs/i18n/README.fr.md) · [Português](docs/i18n/README.pt.md) · [Español](docs/i18n/README.es.md) · [日本語](docs/i18n/README.ja.md) · [Türkçe](docs/i18n/README.tr.md)
+[English](README.md) · **简体中文** · [繁體中文](docs/i18n/README.zh-TW.md) · [Русский](docs/i18n/README.ru.md) · [Français](docs/i18n/README.fr.md) · [Português](docs/i18n/README.pt.md) · [Español](docs/i18n/README.es.md) · [日本語](docs/i18n/README.ja.md) · [Türkçe](docs/i18n/README.tr.md) · [Deutsch](docs/i18n/README.de.md) · [Nederlands](docs/i18n/README.nl.md) · [Bahasa Indonesia](docs/i18n/README.id.md) · [Suomi](docs/i18n/README.fi.md)
 
 **[官方网站](https://openlapwing.org/zh/) · [为什么选择 OpenLapwing](#为什么选择-openlapwing) · [界面预览](#界面预览) · [支持上游](#支持的上游渠道) · [下载与安装](#下载与安装) · [同类对比](#与同类项目的区别) · [常见问题](#常见问题)**
 
