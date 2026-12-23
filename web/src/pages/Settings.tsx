@@ -2060,7 +2060,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </label>
                 </div>
 
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200/60">
                   <div>
                     <span className="font-semibold text-label-slate-800 block text-xs">
                       {t('settings.lbl_verbose_log')}
@@ -2083,19 +2083,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-violet-600"></div>
                   </label>
                 </div>
-              </div>
 
-              <TelemetrySettingsCard
-                enabled={telemetryEnabled}
-                onToggle={async (next) => {
-                  const prev = telemetryEnabled
-                  setTelemetryEnabled(next)
-                  const outcome = await saveInstantPatch({ telemetry_enabled: next })
-                  if (outcome === 'failed') {
-                    setTelemetryEnabled(prev)
-                  }
-                }}
-              />
+                <TelemetrySettingsCard
+                  enabled={telemetryEnabled}
+                  onToggle={async (next) => {
+                    const prev = telemetryEnabled
+                    setTelemetryEnabled(next)
+                    const outcome = await saveInstantPatch({ telemetry_enabled: next })
+                    if (outcome === 'failed') {
+                      setTelemetryEnabled(prev)
+                    }
+                  }}
+                />
+              </div>
             </div>
           )}
 
