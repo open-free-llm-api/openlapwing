@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/open-free-llm-api/lapwing/internal/adapter"
 	"github.com/open-free-llm-api/lapwing/internal/config"
@@ -391,3 +392,279 @@ func TestInBandServerOutageNotMisclassifiedAsToolRejection(t *testing.T) {
 type mockErr struct{ msg string }
 
 func (e *mockErr) Error() string { return e.msg }
+
+func TestNonTool400CooledDownImmediatelyAndUnknownModelFallbackHonorsStickyAndFastestScore(t *testing.T) {
+	cfGuardHits := 0
+	nvFastHits := 0
+	nvSlowHits := 0
+	client := &http.Client{
+		Transport: mockRoundTripper(func(req *http.Request) (*http.Response, error) {
+			bodyBytes, _ := io.ReadAll(req.Body)
+			bodyStr := string(bodyBytes)
+			if strings.Contains(req.URL.Host, "cf.example") {
+				cfGuardHits++
+				return &http.Response{
+					StatusCode: http.StatusBadRequest,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader(`{"errors":[{"message":"AiError: Bad input: Error: enum system not in user,assistant at '/messages/0/role'","code":5006}]}`)),
+				}, nil
+			}
+			if strings.Contains(bodyStr, `"thinkingmachines/inkling-2-small"`) {
+				nvSlowHits++
+			} else if strings.Contains(bodyStr, `"nvidia/nemotron-3-nano"`) {
+				nvFastHits++
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)),
+			}, nil
+		}),
+	}
+
+	cfg := &config.Config{
+		ActiveProviders: []string{"cloudflare-workers-ai", "nvidia-nim"},
+		AffinityPolicy:  "sticky",
+		Providers: []config.ProviderConfig{
+			{
+				Name:    "cloudflare-workers-ai",
+				Type:    "openai_compatible",
+				BaseURL: "https://cf.example/v1",
+				APIKey:  "cf-key",
+				Models:  []string{"@cf/custom/broken-chat-8b"},
+				ModelStatus: map[string]config.ModelHealth{
+					"@cf/custom/broken-chat-8b": {Available: true, LatencyMs: 120},
+				},
+			},
+			{
+				Name:    "nvidia-nim",
+				Type:    "openai_compatible",
+				BaseURL: "https://nv.example/v1",
+				APIKey:  "nv-key",
+				Models:  []string{"nvidia/nemotron-3-nano", "thinkingmachines/inkling-2-small"},
+				ModelStatus: map[string]config.ModelHealth{
+					"nvidia/nemotron-3-nano":           {Available: true, LatencyMs: 900},
+					"thinkingmachines/inkling-2-small": {Available: true, LatencyMs: 38000},
+				},
+			},
+		},
+	}
+
+	r := NewRouter(cfg, client, nil, adapter.NewRegistry())
+	tools := []model.OpenAITool{{Type: "function", Function: model.OpenAIFunction{Name: "bash"}}}
+
+	// Turn 1: Pi requests unknown/unconfigured "gemini-4-helium" with tools + system prompt.
+	// 1) cf fails once with enum system not in user,assistant (HTTP 400) -> immediately cooled down (NOT misclassified as 3-strike tool rejection!).
+	// 2) Cross-provider failover picks latency-ranked "nvidia/nemotron-3-nano" (900ms) over slow tail model "thinkingmachines/inkling-2-small" (38000ms).
+	res1, err := r.ExecuteWithRouting(context.Background(), "gemini-4-helium", model.CodexRequest{
+		Client:    "Pi",
+		Model:     "gemini-4-helium",
+		SessionID: "pi-sess-1",
+		Tools:     tools,
+		Messages: []model.ChatMessage{
+			{Role: "system", Content: "You are Pi."},
+			{Role: "user", Content: "hello"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("turn 1 unexpected error: %v", err)
+	}
+	if res1.ProviderUsed != "nvidia-nim" || res1.ExecutedModel != "nvidia/nemotron-3-nano" {
+		t.Fatalf("turn 1 expected failover to fast nvidia/nemotron-3-nano, got provider=%s model=%s", res1.ProviderUsed, res1.ExecutedModel)
+	}
+	if cfGuardHits != 1 || nvFastHits != 1 || nvSlowHits != 0 {
+		t.Fatalf("turn 1 unexpected hit counts: cf=%d nvFast=%d nvSlow=%d", cfGuardHits, nvFastHits, nvSlowHits)
+	}
+
+	// Turn 2 & Turn 3 (same session + brand new session): cf must NEVER be hit again (both sticky affinity and 15m model_incompatible cooldown protect it!).
+	for turn, sess := range []string{"pi-sess-1", "pi-sess-brand-new"} {
+		resNext, err := r.ExecuteWithRouting(context.Background(), "gemini-4-helium", model.CodexRequest{
+			Client:    "Pi",
+			Model:     "gemini-4-helium",
+			SessionID: sess,
+			Tools:     tools,
+			Messages: []model.ChatMessage{
+				{Role: "system", Content: "You are Pi."},
+				{Role: "user", Content: "follow up"},
+			},
+		})
+		if err != nil || resNext.ProviderUsed != "nvidia-nim" || resNext.ExecutedModel != "nvidia/nemotron-3-nano" {
+			t.Fatalf("turn %d (%s) expected direct routing to nvidia/nemotron-3-nano, got res=%+v err=%v", turn+2, sess, resNext, err)
+		}
+	}
+	if cfGuardHits != 1 {
+		t.Fatalf("expected broken 400 model to be hit at most ONCE (not 3 times!), got cfGuardHits=%d", cfGuardHits)
+	}
+}
+
+func TestGeminiHeliumOfficialDualIDsStayIndependentWithSiblingFallback(t *testing.T) {
+	var requestedPaths []string
+	client := &http.Client{
+		Transport: mockRoundTripper(func(req *http.Request) (*http.Response, error) {
+			requestedPaths = append(requestedPaths, req.URL.Path)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)),
+			}, nil
+		}),
+	}
+
+	cfg := &config.Config{
+		ActiveProviders: []string{"aistudio"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:   "aistudio",
+				Type:   "google_ai_studio",
+				APIKey: "ai-key",
+				Models: []string{"gemini-helium", "gemini-4-helium"},
+				ModelStatus: map[string]config.ModelHealth{
+					"gemini-helium":   {Available: true, LatencyMs: 3200},
+					"gemini-4-helium": {Available: true, LatencyMs: 3099},
+				},
+			},
+		},
+	}
+	r := NewRouter(cfg, client, nil, adapter.NewRegistry())
+
+	// 1) When both official IDs are enabled on AI Studio, requesting gemini-4-helium calls models/gemini-4-helium directly.
+	if _, err := r.ExecuteWithRouting(context.Background(), "gemini-4-helium", model.CodexRequest{
+		Model:    "gemini-4-helium",
+		Messages: []model.ChatMessage{{Role: "user", Content: "hi"}},
+	}); err != nil {
+		t.Fatalf("expected gemini-4-helium direct execution to succeed: %v", err)
+	}
+	if len(requestedPaths) != 1 || !strings.Contains(requestedPaths[0], "models/gemini-4-helium:") {
+		t.Fatalf("expected upstream call to preserve models/gemini-4-helium, got %v", requestedPaths)
+	}
+
+	// 2) Disabling gemini-4-helium does NOT disable gemini-helium, and requesting gemini-4-helium cleanly falls back to sibling gemini-helium.
+	cfg.Providers[0].ModelStatus["gemini-4-helium"] = config.ModelHealth{Available: true, Disabled: true, LatencyMs: 3099}
+	r.UpdateConfig(cfg)
+	if _, err := r.ExecuteWithRouting(context.Background(), "gemini-4-helium", model.CodexRequest{
+		Model:    "gemini-4-helium",
+		Messages: []model.ChatMessage{{Role: "user", Content: "hi"}},
+	}); err != nil {
+		t.Fatalf("expected sibling fallback to gemini-helium to succeed: %v", err)
+	}
+	if len(requestedPaths) != 2 || !strings.Contains(requestedPaths[1], "models/gemini-helium:") {
+		t.Fatalf("expected sibling fallback to call models/gemini-helium, got %v", requestedPaths)
+	}
+
+	// 3) Explicit noFallback or disabled auto_fallback must not silently fall back to the sibling ID.
+	cfgNoExact := &config.Config{
+		ActiveProviders: []string{"aistudio"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:   "aistudio",
+				Type:   "google_ai_studio",
+				APIKey: "ai-key",
+				Models: []string{"gemini-helium"},
+				ModelStatus: map[string]config.ModelHealth{
+					"gemini-helium": {Available: true, LatencyMs: 3200},
+				},
+			},
+		},
+	}
+	rNoFB := NewRouter(cfgNoExact, client, nil, adapter.NewRegistry())
+	if _, err := rNoFB.ResolveRoute("gemini-4-helium", true); err == nil {
+		t.Fatalf("expected noFallback=true to reject sibling fallback from gemini-4-helium to gemini-helium")
+	}
+	autoFBOff := false
+	cfgNoExact.AutoFallback = &autoFBOff
+	rNoFB.UpdateConfig(cfgNoExact)
+	if _, err := rNoFB.ResolveRoute("gemini-4-helium", false); err == nil {
+		t.Fatalf("expected AutoFallback=false to reject sibling fallback from gemini-4-helium to gemini-helium")
+	}
+}
+
+func TestFallbackWebSearchOverrideResetsHasVerified(t *testing.T) {
+	cfg := &config.Config{
+		ActiveProviders: []string{"unverified-ws", "verified-ws"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:   "unverified-ws",
+				Type:   "google_ai_studio",
+				APIKey: "k1",
+				Models: []string{"gemma-3-27b", "gemini-2.5-flash"},
+				ModelStatus: map[string]config.ModelHealth{
+					"gemma-3-27b": {Available: true, LatencyMs: 100},
+				},
+			},
+			{
+				Name:   "verified-ws",
+				Type:   "google_ai_studio",
+				APIKey: "k2",
+				Models: []string{"gemini-2.5-pro"},
+				ModelStatus: map[string]config.ModelHealth{
+					"gemini-2.5-pro": {Available: true, LatencyMs: 200},
+				},
+			},
+		},
+	}
+	r := NewRouter(cfg, nil, nil, adapter.NewRegistry())
+	got := r.getFallbackCandidatesForOptions(cfg, map[string]bool{}, false, routeOptions{wantWebSearch: true})
+	if len(got) != 2 {
+		t.Fatalf("expected 2 fallback candidates, got %d", len(got))
+	}
+	if got[0].Provider.Name != "verified-ws" || got[0].Model != "gemini-2.5-pro" {
+		t.Fatalf("expected verified web-search provider first, got %s/%s (second=%s/%s)", got[0].Provider.Name, got[0].Model, got[1].Provider.Name, got[1].Model)
+	}
+}
+
+func TestClassifyCooldownAndHardToolGuardsAvoidFalsePositives(t *testing.T) {
+	// Client payload 400/422 errors must not cool down healthy models for 60s.
+	for _, msg := range []string{
+		"HTTP 400: invalid base64 image payload",
+		"HTTP 400: duplicate call id in messages",
+		"HTTP 422: invalid json schema",
+	} {
+		if dur, reason, _ := classifyCooldownForError(&mockErr{msg: msg}); dur != 0 {
+			t.Fatalf("expected no cooldown for client payload error %q, got dur=%s reason=%s", msg, dur, reason)
+		}
+	}
+
+	// Tool-call parameter errors mentioning "function id " must not be misclassified as 15m model_incompatible.
+	if dur, reason, _ := classifyCooldownForError(&mockErr{msg: "HTTP 400: invalid function id in tool_call"}); dur != 0 {
+		t.Fatalf("expected no model_incompatible cooldown for tool_call function id error, got dur=%s reason=%s", dur, reason)
+	}
+
+	// Genuine non-tool incompatible 400 still cools down immediately (including /temperature model errors).
+	if dur, reason, _ := classifyCooldownForError(&mockErr{msg: "HTTP 400: Function id 'abc' is disabled"}); dur != 15*time.Minute || reason != "model_incompatible" {
+		t.Fatalf("expected 15m model_incompatible cooldown, got dur=%s reason=%s", dur, reason)
+	}
+	for _, msg := range []string{
+		"HTTP 400: AiError: unexpected model input",
+		"HTTP 400: AiError: Bad input at /temperature",
+	} {
+		if dur, reason, _ := classifyCooldownForError(&mockErr{msg: msg}); dur != 60*time.Second || reason != "bad_request_4xx" {
+			t.Fatalf("expected 60s bad_request_4xx cooldown for %q, got dur=%s reason=%s", msg, dur, reason)
+		}
+	}
+
+	// Conditional tools+feature rejection must not trigger an immediate 2h tool bench.
+	if isHardToolUnsupportedError(&mockErr{msg: "HTTP 400: this model does not support tools with response_format"}) {
+		t.Fatalf("expected conditional tools+response_format error not to be treated as hard tool unsupported")
+	}
+	if !isHardToolUnsupportedError(&mockErr{msg: "HTTP 400: this model does not support tools"}) {
+		t.Fatalf("expected unconditional tools-unsupported error to remain hard unsupported")
+	}
+
+	// Updating a provider's BaseURL/credentials clears its model-level 404 cooldown immediately.
+	cfg := &config.Config{
+		ActiveProviders: []string{"nim"},
+		Providers: []config.ProviderConfig{
+			{Name: "nim", Type: "openai_compatible", BaseURL: "https://bad.example", APIKey: "k", Models: []string{"m1"}},
+		},
+	}
+	r := NewRouter(cfg, nil, nil, adapter.NewRegistry())
+	r.pool.markProviderFailure(cfg.Providers[0], "m1", &mockErr{msg: "HTTP 404: page not found"})
+	if r.pool.cooldownRemaining("nim", "m1", time.Now()) <= 0 {
+		t.Fatalf("expected 404 to set model-level cooldown")
+	}
+	cfg.Providers[0].BaseURL = "https://good.example/v1"
+	r.UpdateConfig(cfg)
+	if rem := r.pool.cooldownRemaining("nim", "m1", time.Now()); rem != 0 {
+		t.Fatalf("expected BaseURL fix in UpdateConfig to clear model-level cooldown, got %s", rem)
+	}
+}

@@ -871,4 +871,14 @@ func TestDeepSeekReasoningContentPreservationAndRecall(t *testing.T) {
 	if strings.Contains(string(oaBytes), "reasoning_content") {
 		t.Fatalf("expected reasoning_content stripped for official api.openai.com, got: %s", string(oaBytes))
 	}
+
+	// 4. Groq (api.groq.com) also rejects inbound reasoning_content with HTTP 400.
+	groqPayload, _ := buildOpenAIChatPayloadWithTarget("groq", "https://api.groq.com/openai/v1", "openai/gpt-oss-120b", model.CodexRequest{
+		Model:    "openai/gpt-oss-120b",
+		Messages: []model.ChatMessage{inboundMsg},
+	}, false)
+	groqBytes, _ := json.Marshal(groqPayload)
+	if strings.Contains(string(groqBytes), "reasoning_content") {
+		t.Fatalf("expected reasoning_content stripped for api.groq.com, got: %s", string(groqBytes))
+	}
 }

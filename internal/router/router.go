@@ -89,6 +89,7 @@ func (r *Router) UpdateConfig(cfg *config.Config) {
 				key := strings.ToLower(strings.TrimSpace(oldP.Name))
 				newP, exists := nextByLower[key]
 				if !exists || !activeNext[key] || providerCredsChanged(oldP, newP) {
+					r.pool.clearCooldownsForProvider(oldP.Name)
 					r.pool.unfreezeProvider(oldP.Name)
 				}
 			}
@@ -545,6 +546,61 @@ func (r *Router) selectAutoPoolCandidatesForOptions(cfg *config.Config, activeNa
 	return ordered, primaryModel
 }
 
+func (r *Router) tryResolveAutoPoolAffinity(cfg *config.Config, activeNames []string, providerByName map[string]config.ProviderConfig, preferredTarget, affinityKey string, opts routeOptions) ([]config.ProviderConfig, string, bool) {
+	if cfg == nil || (cfg.AffinityPolicy != "" && !strings.EqualFold(cfg.AffinityPolicy, "sticky")) {
+		return nil, "", false
+	}
+	rec, hasAff := r.lookupAffinity(affinityKey, opts.leadAffinityKey)
+	if !hasAff || rec.ProviderName == "" || rec.ModelName == "" {
+		return nil, "", false
+	}
+	isActive := false
+	for _, ap := range activeNames {
+		if ap == rec.ProviderName {
+			isActive = true
+			break
+		}
+	}
+	if !isActive {
+		return nil, "", false
+	}
+	p, exists := providerByName[rec.ProviderName]
+	if !exists || providerMissingRequiredCredentials(p) {
+		return nil, "", false
+	}
+	cleanRec := adapter.NormalizeModel(rec.ModelName)
+	supports, matchedM := providerExplicitlyOrImplicitlySupports(p, rec.ModelName, cleanRec)
+	now := time.Now()
+	if !supports || !isChatCapableModelName(matchedM) || !isModelVerifiedAvailableOnProvider(p, matchedM, rec.ModelName, cleanRec) || r.pool.cooldownRemaining(p.Name, rec.ModelName, now) > 0 {
+		return nil, "", false
+	}
+	needsBetterSearch := opts.wantWebSearch && !supportsNativeWebSearch(p, matchedM)
+	needsUnbenchedTools := opts.wantTools && r.pool.isToolBenched(p.Name, rec.ModelName, now)
+	if needsBetterSearch || needsUnbenchedTools {
+		pooled := r.rankPoolChoicesForOptions(cfg, activeNames, providerByName, preferredTarget, opts)
+		for _, pc := range pooled {
+			if pc.Cooldown > 0 {
+				continue
+			}
+			if needsBetterSearch && pc.WebSearchCapable {
+				return nil, "", false
+			}
+			if needsUnbenchedTools && !pc.ToolBenched {
+				return nil, "", false
+			}
+		}
+	}
+	allCands := r.findCandidatesForModel(cfg, rec.ModelName, cleanRec, false)
+	ordered := []config.ProviderConfig{p}
+	for _, c := range allCands {
+		if c.Name != p.Name && isModelVerifiedAvailableOnProvider(c, rec.ModelName, cleanRec) {
+			ordered = append(ordered, c)
+		}
+	}
+	ordered = r.deprioritizeCooledDown(ordered, rec.ModelName)
+	return ordered, rec.ModelName, true
+}
+
 func (r *Router) ResolveRouteWithAffinityKey(targetModel string, noFallback bool, affinityKey string) ([]config.ProviderConfig, string, error) {
 	return r.resolveRouteWithOptions(targetModel, noFallback, affinityKey, routeOptions{})
 }
@@ -563,57 +619,9 @@ func (r *Router) resolveRouteWithOptions(targetModel string, noFallback bool, af
 			autoTarget = ""
 		}
 
-		if cfg.AffinityPolicy == "" || strings.EqualFold(cfg.AffinityPolicy, "sticky") {
-			rec, hasAff := r.lookupAffinity(affinityKey, opts.leadAffinityKey)
-			if hasAff && rec.ProviderName != "" && rec.ModelName != "" {
-				isActive := false
-				for _, ap := range activeNames {
-					if ap == rec.ProviderName {
-						isActive = true
-						break
-					}
-				}
-				if isActive {
-					if p, exists := providerByName[rec.ProviderName]; exists && !providerMissingRequiredCredentials(p) {
-						cleanRec := adapter.NormalizeModel(rec.ModelName)
-						supports, matchedM := providerExplicitlyOrImplicitlySupports(p, rec.ModelName, cleanRec)
-						now := time.Now()
-						if supports && isChatCapableModelName(matchedM) && isModelVerifiedAvailableOnProvider(p, matchedM, rec.ModelName, cleanRec) && r.pool.cooldownRemaining(p.Name, rec.ModelName, now) == 0 {
-							skipSticky := false
-							needsBetterSearch := opts.wantWebSearch && !supportsNativeWebSearch(p, matchedM)
-							needsUnbenchedTools := opts.wantTools && r.pool.isToolBenched(p.Name, rec.ModelName, now)
-							if needsBetterSearch || needsUnbenchedTools {
-								pooled := r.rankPoolChoicesForOptions(cfg, activeNames, providerByName, autoTarget, opts)
-								for _, pc := range pooled {
-									if pc.Cooldown > 0 {
-										continue
-									}
-									if needsBetterSearch && pc.WebSearchCapable {
-										skipSticky = true
-										break
-									}
-									if needsUnbenchedTools && !pc.ToolBenched {
-										skipSticky = true
-										break
-									}
-								}
-							}
-							if !skipSticky {
-								log.Printf("[Router] auto affinity hit provider=%s model=%s", rec.ProviderName, rec.ModelName)
-								allCands := r.findCandidatesForModel(cfg, rec.ModelName, cleanRec, false)
-								ordered := []config.ProviderConfig{p}
-								for _, c := range allCands {
-									if c.Name != p.Name && isModelVerifiedAvailableOnProvider(c, rec.ModelName, cleanRec) {
-										ordered = append(ordered, c)
-									}
-								}
-								ordered = r.deprioritizeCooledDown(ordered, rec.ModelName)
-								return ordered, rec.ModelName, nil
-							}
-						}
-					}
-				}
-			}
+		if ordered, stickyModel, ok := r.tryResolveAutoPoolAffinity(cfg, activeNames, providerByName, autoTarget, affinityKey, opts); ok {
+			log.Printf("[Router] auto affinity hit provider=%s model=%s", ordered[0].Name, stickyModel)
+			return ordered, stickyModel, nil
 		}
 
 		// Rank active providers and models by capability, quota headroom, in-flight load, cooldown, and latency.
@@ -639,6 +647,17 @@ func (r *Router) resolveRouteWithOptions(targetModel string, noFallback bool, af
 		candidates = r.orderProvidersByCapabilities(candidates, targetModel, opts)
 		candidates = r.deprioritizeCooledDown(candidates, targetModel)
 		return candidates, targetModel, nil
+	}
+	if !noFallback && cfg.IsAutoFallbackEnabled() {
+		for _, sibling := range equivalentOfficialSiblingModels(cleanModel) {
+			sibCands := r.findCandidatesForModel(cfg, sibling, sibling, false)
+			if len(sibCands) > 0 {
+				sibCands = r.applyPolicyToCandidatesWithLead(cfg, sibCands, sibling, affinityKey, opts.leadAffinityKey)
+				sibCands = r.orderProvidersByCapabilities(sibCands, sibling, opts)
+				sibCands = r.deprioritizeCooledDown(sibCands, sibling)
+				return sibCands, sibling, nil
+			}
+		}
 	}
 
 	if noFallback || !cfg.IsAutoFallbackEnabled() {
@@ -666,6 +685,16 @@ func (r *Router) resolveRouteWithOptions(targetModel string, noFallback bool, af
 			} else {
 				deferredCheapCands = fbCandidates
 			}
+		}
+	}
+
+	// Honor sticky session affinity before re-ranking the auto pool on unknown-model
+	// fallback so multi-turn conversations stay on the working fallback provider/model
+	// and preserve upstream prompt caches instead of repeatedly re-probing rank #1.
+	if ordered, stickyModel, ok := r.tryResolveAutoPoolAffinity(cfg, activeNames, providerByName, cheapFallback, affinityKey, opts); ok {
+		if len(deferredCheapCands) == 0 || supportsNativeWebSearch(ordered[0], stickyModel) {
+			log.Printf("[Router] unknown model=%s, sticky auto-fallback hit provider=%s model=%s", targetModel, ordered[0].Name, stickyModel)
+			return ordered, stickyModel, nil
 		}
 	}
 
@@ -818,7 +847,11 @@ func (r *Router) autoPoolAllFrozenError(cfg *config.Config, activeNames []string
 // provider-wide exhaustion).
 func (r *Router) markExecFailure(cand config.ProviderConfig, modelName string, err error, wantTools bool, counted429 map[string]bool, forceEscalate bool) {
 	if isToolRejectionError(err, wantTools) {
-		r.pool.noteToolRejection(cand.Name, modelName)
+		if isHardToolUnsupportedError(err) {
+			r.pool.benchToolImmediately(cand.Name, modelName)
+		} else {
+			r.pool.noteToolRejection(cand.Name, modelName)
+		}
 		return
 	}
 	r.pool.markProviderFailure(cand, modelName, err)
@@ -1154,43 +1187,72 @@ func (r *Router) getFallbackCandidatesForOptions(cfg *config.Config, tried map[s
 		return nil
 	}
 	now := time.Now()
+	preferredTarget := ""
+	if cfg != nil {
+		preferredTarget = cfg.EffectiveFallbackModel()
+	}
+	defProv, defModel := splitExplicitProviderModel(cfg, preferredTarget)
+	if strings.EqualFold(defModel, "auto") {
+		defModel = ""
+	}
+	isDefaultModel := func(provName, m string) bool {
+		return defModel != "" && strings.EqualFold(m, defModel) && (defProv == "" || provName == defProv)
+	}
 	type scoredFallback struct {
 		rc          resolvedCandidate
 		cooldown    time.Duration
+		score       float64
+		hasVerified bool
 		webSearchOK bool
 		toolBenched bool
 	}
 	items := make([]scoredFallback, 0, len(raw))
 	for _, p := range raw {
 		var modelName string
-		if verifiedOnly {
+		var score float64
+		hasVerified := false
+		// Prefer latency/reliability-ranked verified models on this provider first
+		// so cross-provider failover picks a fast healthy model rather than blindly
+		// selecting the last untested/slow entry in p.Models.
+		if ranked := r.rankPoolChoicesForOptions(cfg, []string{p.Name}, map[string]config.ProviderConfig{p.Name: p}, preferredTarget, opts); len(ranked) > 0 {
+			modelName = ranked[0].Model
+			score = ranked[0].Score
+			hasVerified = true
+		} else if verifiedOnly {
 			var ok bool
 			modelName, ok = r.getVerifiedFallbackAvailableModel(cfg, p)
 			if !ok {
 				continue
 			}
+			hasVerified = true
+			score = r.pool.scoreMember(p, modelName, r.estimateProviderLatency(p, modelName), isDefaultModel(p.Name, modelName))
 		} else {
 			modelName = r.getCheapFallbackModel(cfg, p)
+			score = r.pool.scoreMember(p, modelName, r.estimateProviderLatency(p, modelName), isDefaultModel(p.Name, modelName))
 		}
 		if opts.wantWebSearch && !supportsNativeWebSearch(p, modelName) {
 			for _, m := range p.Models {
-				if !supportsNativeWebSearch(p, m) {
+				if !supportsNativeWebSearch(p, m) || !isChatCapableModelName(m) {
 					continue
 				}
 				if verifiedOnly {
-					if !isChatCapableModelName(m) || !isModelVerifiedAvailableOnProvider(p, m) {
+					if !isModelVerifiedAvailableOnProvider(p, m) {
 						continue
 					}
 				} else if isModelDisabledOnProvider(p, m) {
 					continue
 				}
 				modelName = m
+				hasVerified = isModelVerifiedAvailableOnProvider(p, m)
+				score = r.pool.scoreMember(p, modelName, r.estimateProviderLatency(p, modelName), isDefaultModel(p.Name, modelName))
 				break
 			}
 		}
 		items = append(items, scoredFallback{
 			rc:          resolvedCandidate{Provider: p, Model: modelName, FromRoute: false},
 			cooldown:    r.pool.cooldownRemaining(p.Name, modelName, now),
+			score:       score,
+			hasVerified: hasVerified,
 			webSearchOK: opts.wantWebSearch && supportsNativeWebSearch(p, modelName),
 			toolBenched: opts.wantTools && r.pool.isToolBenched(p.Name, modelName, now),
 		})
@@ -1207,6 +1269,12 @@ func (r *Router) getFallbackCandidatesForOptions(cfg *config.Config, tried map[s
 		}
 		if items[i].cooldown > 0 && items[j].cooldown > 0 && items[i].cooldown != items[j].cooldown {
 			return items[i].cooldown < items[j].cooldown
+		}
+		if items[i].hasVerified != items[j].hasVerified {
+			return items[i].hasVerified
+		}
+		if items[i].score != items[j].score {
+			return items[i].score > items[j].score
 		}
 		return false
 	})
@@ -2251,4 +2319,20 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 		return nil, ferr
 	}
 	return nil, fmt.Errorf("all candidate providers failed for stream request: %v", lastErr)
+}
+
+// equivalentOfficialSiblingModels returns official sibling IDs exposed for the
+// same underlying model (e.g. Google AI Studio exposes both "gemini-helium" and
+// "gemini-4-helium"). Exact IDs are always matched first so per-ID testing and
+// enable/disable controls stay independent; siblings are checked only when no
+// active provider has the exact requested ID enabled.
+func equivalentOfficialSiblingModels(cleanModel string) []string {
+	switch strings.ToLower(strings.TrimSpace(cleanModel)) {
+	case "gemini-4-helium":
+		return []string{"gemini-helium"}
+	case "gemini-helium":
+		return []string{"gemini-4-helium"}
+	default:
+		return nil
+	}
 }

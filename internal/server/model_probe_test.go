@@ -30,8 +30,8 @@ func TestVertexModelProbeUsesSavedCredentialsAndProject(t *testing.T) {
 			client := &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
 				deadline, ok := r.Context().Deadline()
-				if !ok || time.Until(deadline) < 14*time.Second || time.Until(deadline) > 15*time.Second {
-					t.Error("model probe must use a 15-second timeout")
+				if !ok || time.Until(deadline) < 44*time.Second || time.Until(deadline) > 45*time.Second {
+					t.Error("model probe must use a 45-second timeout")
 				}
 				if !strings.Contains(r.URL.Path, tc.path) || !strings.HasSuffix(r.URL.Path, "gemini-4-argon:generateContent") {
 					t.Errorf("unexpected path: %s", r.URL.Path)
@@ -986,7 +986,7 @@ func TestProviderTestAdvancesOnTimeoutAndFormatsErrors(t *testing.T) {
 	// 3. Single-model timeout returns a clean, readable timeout message.
 	wTimeout := httptest.NewRecorder()
 	s.handleAPIModelTest(wTimeout, httptest.NewRequest("POST", "/api/models/test", strings.NewReader(`{"provider":"nvidia-nim","model":"minimaxai/minimax-m3.1-flash","persist":false}`)))
-	if !strings.Contains(wTimeout.Body.String(), "Request timed out after 15s") {
+	if !strings.Contains(wTimeout.Body.String(), "Request timed out after 45s") {
 		t.Fatalf("expected formatted timeout error, got: %s", wTimeout.Body.String())
 	}
 
@@ -1524,5 +1524,85 @@ func TestProtocolCheckReportsExecutedModelOnFallback(t *testing.T) {
 		if resp.Results[0].Provider != "fb" {
 			t.Fatalf("%s expected provider=fb, got %+v", proto, resp.Results[0])
 		}
+	}
+}
+
+func TestFetchModelsFiltersProprietarySupportedEndpoints(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"object": "list",
+			"data": [
+				{"id": "qwen/qwen4-35b-a3b"},
+				{"id": "nvidia/nemotron-3.5-decision-8b", "supported_endpoints": ["/v1/decisions", "/v1/systemone"]},
+				{"id": "perplexity-ai/pplx-decider-v1.3", "supported_endpoints": ["/v1/decisions"]},
+				{"id": "vendor/error-messages-only", "supported_endpoints": ["/v1/error-messages"]},
+				{"id": "vendor/messages-count-only", "supported_endpoints": ["/v1/messages-count"]},
+				{"id": "z-ai/glm-5.3-flash", "supported_endpoints": ["/v1/chat/completions"]},
+				{"id": "openai/bare-responses", "supported_endpoints": ["responses"]},
+				{"id": "anthropic/bare-messages", "supported_endpoints": ["messages"]}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	cfg := &config.Config{}
+	s := NewServer(cfg, router.NewRouter(cfg, srv.Client(), nil, adapter.NewRegistry()), nil, srv.Client(), adapter.NewRegistry(), "")
+	w := httptest.NewRecorder()
+	s.handleAPIFetchModels(w, httptest.NewRequest(http.MethodPost, "/api/providers/fetch-models", strings.NewReader(`{"type":"nvidia","base_url":"`+srv.URL+`/v1","api_key":"nv-test-dummy"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("handleAPIFetchModels failed: code=%d body=%s", w.Code, w.Body.String())
+	}
+	var got struct {
+		Models []string `json:"models"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"qwen/qwen4-35b-a3b", "z-ai/glm-5.3-flash", "openai/bare-responses", "anthropic/bare-messages"}
+	if len(got.Models) != len(want) {
+		t.Fatalf("expected %v, got %v", want, got.Models)
+	}
+	for i := range want {
+		if got.Models[i] != want[i] {
+			t.Fatalf("expected %v, got %v", want, got.Models)
+		}
+	}
+}
+
+func TestV1ModelsExcludesLegacyVerifiedModalityOther(t *testing.T) {
+	cfg := &config.Config{
+		ActiveProviders: []string{"cf"},
+		Providers: []config.ProviderConfig{
+			{
+				Name:   "cf",
+				Type:   "openai_compatible",
+				APIKey: "cf-key",
+				Models: []string{"@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-guard-3-8b"},
+				ModelStatus: map[string]config.ModelHealth{
+					"@cf/meta/llama-3.3-70b-instruct-fp8-fast": {Available: true, LatencyMs: 120},
+					"@cf/meta/llama-guard-3-8b":                {Available: true, LatencyMs: 90},
+				},
+			},
+		},
+	}
+	s := NewServer(cfg, router.NewRouter(cfg, nil, nil, adapter.NewRegistry()), nil, nil, adapter.NewRegistry(), "")
+
+	wV1 := httptest.NewRecorder()
+	s.handleModels(wV1, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+	if wV1.Code != http.StatusOK {
+		t.Fatalf("/v1/models failed: %d %s", wV1.Code, wV1.Body.String())
+	}
+	if strings.Contains(wV1.Body.String(), "@cf/meta/llama-guard-3-8b") {
+		t.Fatalf("expected /v1/models to hide ModalityOther model even if previously verified, got %s", wV1.Body.String())
+	}
+	if !strings.Contains(wV1.Body.String(), "@cf/meta/llama-3.3-70b-instruct-fp8-fast") {
+		t.Fatalf("expected /v1/models to keep verified chat model, got %s", wV1.Body.String())
+	}
+
+	wDash := httptest.NewRecorder()
+	s.handleModels(wDash, httptest.NewRequest(http.MethodGet, "/api/models?all=true", nil))
+	if wDash.Code != http.StatusOK || !strings.Contains(wDash.Body.String(), "@cf/meta/llama-guard-3-8b") {
+		t.Fatalf("expected /api/models?all=true to retain ModalityOther model for dashboard visibility, code=%d", wDash.Code)
 	}
 }

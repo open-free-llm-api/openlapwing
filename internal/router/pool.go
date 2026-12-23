@@ -308,8 +308,77 @@ func (ps *poolState) markSuccessAt(providerName, modelName string, now time.Time
 	}
 }
 
-func classifyCooldownForError(err error) (time.Duration, string, bool) {
+func mentionsToolCapabilityError(lowerMsg string) bool {
+	for _, kw := range []string{
+		"tool", "function_call", "function_declarations", "functioncalling",
+		"function calling", "failed_generation",
+	} {
+		if strings.Contains(lowerMsg, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHardToolUnsupportedError(err error) bool {
 	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	// Conditional parameter-combo rejections (e.g. tools + response_format/thinking)
+	// do not mean the model lacks tool calling entirely; let them take the 3-strike
+	// path instead of an immediate 2h tool bench.
+	for _, cond := range []string{
+		"with response_format",
+		"with structured output",
+		"with json mode",
+		"with json_object",
+		"with json_schema",
+		"with thinking",
+		"with reasoning",
+		"with streaming",
+		"in stream",
+		"with web_search",
+		"with google_search",
+	} {
+		if strings.Contains(msg, cond) {
+			return false
+		}
+	}
+	for _, kw := range []string{
+		"does not support tools",
+		"tools is not supported",
+		"tools are not supported",
+		"tool calling is not supported",
+		"tool use is not supported",
+		"function calling is not supported",
+	} {
+		if strings.Contains(msg, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isClientPayloadBadRequest(lowerMsg string) bool {
+	for _, kw := range []string{
+		"invalid image",
+		"invalid_image",
+		"invalid base64",
+		"could not process image",
+		"unsupported image",
+		"invalid json schema",
+		"duplicate call id",
+	} {
+		if strings.Contains(lowerMsg, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyCooldownForError(err error) (time.Duration, string, bool) {
+	if err == nil || isNonRetryableClientError(err) {
 		return 0, "", false
 	}
 	msg := strings.ToLower(err.Error())
@@ -320,14 +389,18 @@ func classifyCooldownForError(err error) (time.Duration, string, bool) {
 		return 10 * time.Minute, "auth_forbidden", true
 	case strings.Contains(msg, "http 402") || strings.Contains(msg, "payment required") || strings.Contains(msg, "insufficient_quota"):
 		return 10 * time.Minute, "quota_revoked", true
-	case strings.Contains(msg, "http 410") || strings.Contains(msg, "410 gone") || strings.Contains(msg, "model_not_found") || strings.Contains(msg, "does not exist"):
+	case strings.Contains(msg, "http 404") || strings.Contains(msg, "404 page not found") || strings.Contains(msg, "not found for account") || strings.Contains(msg, "specified function in account") || strings.Contains(msg, "http 410") || strings.Contains(msg, "410 gone") || strings.Contains(msg, "model_not_found") || strings.Contains(msg, "does not exist"):
 		return 30 * time.Minute, "retired_or_not_found", false
+	case strings.Contains(msg, "not in user,assistant") || strings.Contains(msg, "enum system not in") || strings.Contains(msg, "system role is not supported") || strings.Contains(msg, "system message is not supported") || strings.Contains(msg, "developer role is not supported") || (!mentionsToolCapabilityError(msg) && strings.Contains(msg, "function id ")) || strings.Contains(msg, "invalid extra_body") || strings.Contains(msg, "unsupported endpoint"):
+		return 15 * time.Minute, "model_incompatible", false
 	case isQuotaExhausted(err):
 		return 60 * time.Second, "rate_limited", false
 	case strings.Contains(msg, "http 405") || strings.Contains(msg, "http 500") || strings.Contains(msg, "http 502") || strings.Contains(msg, "http 503") || strings.Contains(msg, "http 504"):
 		return 20 * time.Second, "upstream_5xx", false
 	case strings.Contains(msg, "connection refused") || strings.Contains(msg, "dial tcp") || strings.Contains(msg, "i/o timeout") || strings.Contains(msg, "tls handshake timeout") || strings.Contains(msg, "context deadline exceeded") || strings.Contains(msg, "no such host") || strings.Contains(msg, "eof"):
 		return 30 * time.Second, "transport_failure", false
+	case (strings.Contains(msg, "http 400") || strings.Contains(msg, "http 422")) && !mentionsToolCapabilityError(msg) && !isClientPayloadBadRequest(msg):
+		return 60 * time.Second, "bad_request_4xx", false
 	default:
 		return 0, "", false
 	}
@@ -513,8 +586,36 @@ func (ps *poolState) clearProviderCooldowns() {
 	ps.mu.Unlock()
 }
 
+func (ps *poolState) clearCooldownsForProvider(providerName string) {
+	if ps == nil {
+		return
+	}
+	prefix := strings.ToLower(strings.TrimSpace(providerName)) + "::"
+	if prefix == "::" {
+		return
+	}
+	ps.mu.Lock()
+	for k := range ps.cooldowns {
+		if strings.HasPrefix(k, prefix) {
+			delete(ps.cooldowns, k)
+		}
+	}
+	ps.mu.Unlock()
+}
+
 func (ps *poolState) noteToolRejection(providerName, modelName string) {
 	ps.noteToolRejectionAt(providerName, modelName, time.Now())
+}
+
+func (ps *poolState) benchToolImmediately(providerName, modelName string) {
+	if ps == nil || providerName == "" || modelName == "" {
+		return
+	}
+	mKey := poolMemberKey(providerName, modelName)
+	ps.mu.Lock()
+	ps.toolBenchedUntil[mKey] = time.Now().Add(toolBenchDuration)
+	delete(ps.toolRejections, mKey)
+	ps.mu.Unlock()
 }
 
 func (ps *poolState) noteToolRejectionAt(providerName, modelName string, now time.Time) {
@@ -880,21 +981,19 @@ func isToolRejectionError(err error, hasTools bool) bool {
 		strings.Contains(msg, `"type": "server_error"`) {
 		return false
 	}
-	if strings.Contains(msg, "tool_use_failed") ||
+	if isHardToolUnsupportedError(err) ||
+		strings.Contains(msg, "tool_use_failed") ||
 		strings.Contains(msg, "tool choice is none") ||
 		strings.Contains(msg, "failed_generation") ||
-		strings.Contains(msg, "does not support tools") ||
-		strings.Contains(msg, "tools is not supported") ||
-		strings.Contains(msg, "tool calling is not supported") ||
-		strings.Contains(msg, "function calling is not supported") ||
 		strings.Contains(msg, "tool_choice") {
 		return true
 	}
-	if strings.Contains(msg, "http 400") || strings.Contains(msg, "http 422") {
+	if (strings.Contains(msg, "http 400") || strings.Contains(msg, "http 422")) && mentionsToolCapabilityError(msg) {
 		return true
 	}
 	return strings.Contains(msg, "upstream error:") &&
-		(strings.Contains(msg, "invalid_request_error") || strings.Contains(msg, "invalid_argument"))
+		(strings.Contains(msg, "invalid_request_error") || strings.Contains(msg, "invalid_argument")) &&
+		mentionsToolCapabilityError(msg)
 }
 
 type routeOptions struct {

@@ -1275,6 +1275,9 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		for _, m := range prov.Models {
+			if !isDashboardAPI && !showAll && config.DetectModelModality(m) == config.ModalityOther {
+				continue
+			}
 			health, hasHealth := prov.ModelStatus[m]
 			var effAvail bool
 			if config.IsSupportedMultimodalModelName(m) {
@@ -3036,7 +3039,7 @@ func pickProviderTestModel(prov *config.ProviderConfig) string {
 
 const (
 	providerTestProbeTimeout   = 15 * time.Second
-	modelTestProbeTimeout      = 15 * time.Second
+	modelTestProbeTimeout      = 45 * time.Second
 	providerTestNotFoundLimit  = 5
 	providerTestTimeoutLimit   = 2
 	providerTestRefreshedLimit = 2
@@ -4059,6 +4062,25 @@ func (s *Server) handleAPIProviderModelsStatus(w http.ResponseWriter, r *http.Re
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+func supportsStandardGatewayEndpoints(endpoints []string) bool {
+	if len(endpoints) == 0 {
+		return true
+	}
+	for _, ep := range endpoints {
+		lower := strings.ToLower(strings.TrimSpace(ep))
+		if strings.Contains(lower, "chat/completions") || strings.Contains(lower, "generatecontent") {
+			return true
+		}
+		for _, seg := range strings.Split(strings.Trim(lower, "/"), "/") {
+			switch seg {
+			case "completions", "responses", "messages", "images", "audio", "videos", "embeddings", "rerank":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseURL, apiKey string) ([]string, int, string) {
 	provType = strings.ToLower(strings.TrimSpace(provType))
 	baseURL = strings.TrimSpace(baseURL)
@@ -4278,11 +4300,13 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 
 	var parsed struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID                 string   `json:"id"`
+			SupportedEndpoints []string `json:"supported_endpoints"`
 		} `json:"data"`
 		Models []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
+			ID                 string   `json:"id"`
+			Name               string   `json:"name"`
+			SupportedEndpoints []string `json:"supported_endpoints"`
 		} `json:"models"`
 	}
 	var stringList []string
@@ -4290,7 +4314,7 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 	var modelIDs []string
 	if err := json.Unmarshal(body, &parsed); err == nil && (len(parsed.Data) > 0 || len(parsed.Models) > 0) {
 		for _, item := range parsed.Data {
-			if item.ID != "" {
+			if item.ID != "" && supportsStandardGatewayEndpoints(item.SupportedEndpoints) {
 				modelIDs = append(modelIDs, item.ID)
 			}
 		}
@@ -4299,7 +4323,7 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 			if id == "" {
 				id = item.Name
 			}
-			if id != "" {
+			if id != "" && supportsStandardGatewayEndpoints(item.SupportedEndpoints) {
 				modelIDs = append(modelIDs, id)
 			}
 		}
@@ -5221,7 +5245,7 @@ func sortModelsSmart(models []string) []string {
 		}
 
 		switch {
-		case strings.Contains(nl, "gemini-helium"):
+		case strings.Contains(nl, "gemini-helium") || strings.Contains(nl, "gemini-4-helium"):
 			return 1010
 		case strings.Contains(nl, "gemini-4-neon"):
 			return 1005

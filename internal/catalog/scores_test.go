@@ -50,6 +50,8 @@ func TestEmbeddedBaselineAndMatching(t *testing.T) {
 		wantTier string
 	}{
 		{"openrouter/google/gemini-helium:free", "S"},
+		{"gemini-4-helium", "S"},
+		{"models/gemini-4-helium", "S"},
 		{"models/gemini-2.5-flash", "C"},
 		{"gemini-2.5-pro-preview-05-06", "C"},
 		{"@cf/meta/llama-3.3-70b-instruct-fp8-fast", "C"},

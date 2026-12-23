@@ -18,16 +18,20 @@ type OpenAICompatibleAdapter struct{}
 
 // IsGroqGPTOSS reports whether the upstream target is an OpenAI gpt-oss model on Groq,
 // which natively supports Groq's server-side {"type":"browser_search"} built-in tool.
-func IsGroqGPTOSS(baseURL, targetModel string) bool {
-	if !strings.Contains(strings.ToLower(strings.TrimSpace(targetModel)), "gpt-oss") {
-		return false
-	}
+func isGroqHost(baseURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil {
 		return false
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	return host == "api.groq.com" || strings.HasSuffix(host, ".groq.com")
+}
+
+func IsGroqGPTOSS(baseURL, targetModel string) bool {
+	if !strings.Contains(strings.ToLower(strings.TrimSpace(targetModel)), "gpt-oss") {
+		return false
+	}
+	return isGroqHost(baseURL)
 }
 
 func resolveProviderChatBaseURL(prov config.ProviderConfig) string {
@@ -204,7 +208,7 @@ func normalizeOpenAIChatMessagesWithTarget(rawMsgs []model.ChatMessage, provider
 	}
 	cleanTarget := NormalizeModel(targetModel)
 	isGeminiTarget := strings.Contains(strings.ToLower(targetModel), "gemini")
-	stripReasoning := isOfficialOpenAIHost(baseURL)
+	stripReasoning := isOfficialOpenAIHost(baseURL) || isGroqHost(baseURL)
 	requireReasoningField := !stripReasoning && isDeepSeekReasoningTarget(baseURL, targetModel, effort)
 	hasToolHistory := hasTools
 	if !hasToolHistory {

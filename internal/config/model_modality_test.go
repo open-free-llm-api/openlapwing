@@ -131,6 +131,11 @@ func TestDetectModelModality(t *testing.T) {
 		{"perplexity-ai/pplx-decider-v1.3", ModalityOther},
 		{"fastino/gliner2-pii", ModalityOther},
 		{"gemini-decision-1", ModalityOther},
+		{"@cf/meta/llama-guard-3-8b", ModalityOther},
+		{"nvidia/llama-3.1-nemoguard-8b-topic-control", ModalityOther},
+		{"nvidia/llama-3.1-nemotron-safety-guard-8b-v3", ModalityOther},
+		{"nvidia/nemotron-3.5-content-safety", ModalityOther},
+		{"google/shieldgemma-9b", ModalityOther},
 	}
 	for _, tc := range post38 {
 		if got := DetectModelModality(tc.model); got != tc.want {

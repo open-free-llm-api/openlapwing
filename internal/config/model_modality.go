@@ -101,10 +101,18 @@ func DetectModelModality(name string) ModelModality {
 	if strings.Contains(nl, "rerank") {
 		return ModalityRerank
 	}
-	for _, tok := range []string{"moderation", "-ocr", "ocr-", "/ocr", "detector", "classifier", "prompt-guard", "gliner2-pii", "pplx-decider", "-decider", "-decision", "decision-"} {
+	for _, tok := range []string{
+		"moderation", "-ocr", "ocr-", "/ocr", "detector", "classifier",
+		"prompt-guard", "llama-guard", "nemoguard", "safety-guard", "content-safety", "shieldgemma",
+		"-guard-", "/guard-",
+		"gliner2-pii", "pplx-decider", "-decider", "-decision", "decision-",
+	} {
 		if strings.Contains(nl, tok) {
 			return ModalityOther
 		}
+	}
+	if strings.HasSuffix(nl, "-guard") || strings.HasSuffix(nl, "/guard") {
+		return ModalityOther
 	}
 	// Real-time WebSocket / WebRTC streaming models (Gemini Live / Genie world models) do not support generateContent.
 	if strings.HasSuffix(nl, "-live") || strings.Contains(nl, "-live-") || strings.HasPrefix(nl, "gemini-live") || containsBoundaryToken(nl, "genie-") || nl == "genie-4" {
