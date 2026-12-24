@@ -12,6 +12,7 @@ jobs:
   build-main:
     name: Build macOS / Windows / Linux (.deb & CLI)
     runs-on: macos-latest
+    timeout-minutes: 45
     outputs:
       version: ${{ steps.get_version.outputs.version }}
       prerelease: ${{ steps.get_version.outputs.prerelease }}
