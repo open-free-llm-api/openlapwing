@@ -1,6 +1,5 @@
 # nfpm configuration for the OpenLapwing Linux desktop package (.deb).
-# The release workflow builds this on the macOS runner after build_all.sh
-# has produced dist/linux/lapwing (binary) — see .github/workflows/release.yml.
+# Built in .github/workflows/release.yml after build_all.sh produces dist/linux/lapwing.
 name: lapwing
 arch: amd64
 platform: linux
@@ -20,7 +19,13 @@ depends:
 contents:
   - src: dist/linux/lapwing
     dst: /usr/bin/lapwing-desktop
+    file_info:
+      mode: 0755
   - src: build/app_icon_linux_512.png
     dst: /usr/share/icons/hicolor/512x512/apps/lapwing.png
+    file_info:
+      mode: 0644
   - src: packaging/lapwing.desktop
     dst: /usr/share/applications/lapwing.desktop
+    file_info:
+      mode: 0644

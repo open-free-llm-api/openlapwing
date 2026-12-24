@@ -738,8 +738,16 @@ func TestRapidCancelAndRetryStartsCleanWithoutLeftoverInterference(t *testing.T)
 		t.Fatalf("expected attempt 3 to reach ready/100%%, got %+v", st)
 	}
 
-	// Verify only 1 staging directory exists (old failed/canceled dirs were deleted)
-	stagingDirs, _ := filepath.Glob(filepath.Join(tmp, stagingDirName+"-*"))
+	// Verify only 1 staging directory exists once the canceled attempt's defer cleanup finishes
+	var stagingDirs []string
+	cleanDeadline := time.Now().Add(2 * time.Second)
+	for {
+		stagingDirs, _ = filepath.Glob(filepath.Join(tmp, stagingDirName+"-*"))
+		if len(stagingDirs) == 1 || time.Now().After(cleanDeadline) {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
 	if len(stagingDirs) != 1 {
 		t.Fatalf("expected exactly 1 active staging dir, got %v", stagingDirs)
 	}

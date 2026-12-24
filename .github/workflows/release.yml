@@ -34,6 +34,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
 
       - name: Install Frontend Dependencies
         run: |
@@ -77,9 +79,10 @@ jobs:
         run: |
           export PATH="$PATH:$(go env GOPATH)/bin"
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          chmod 0755 dist/linux/lapwing
           nfpm pkg --config packaging/nfpm.yaml --packager deb --target dist/release/openlapwing-desktop-linux-x64.deb
 
-      - name: Build Headless CLI Binaries
+      - name: Build Headless CLI Binaries & Verify Cross-Compiled Formats
         env:
           VERSION: ${{ steps.get_version.outputs.version }}
           BUILD_TIME: ${{ steps.get_version.outputs.build_time }}
@@ -87,6 +90,7 @@ jobs:
           UPDATE_SIGNING_PUBKEY: ${{ vars.LAPWING_UPDATE_SIGNING_PUBKEY || '' }}
           LAPWING_TELEMETRY_ENDPOINT: ${{ vars.LAPWING_TELEMETRY_ENDPOINT || secrets.LAPWING_TELEMETRY_ENDPOINT || 'https://telemetry.freellm.net' }}
         run: |
+          set -euo pipefail
           source ./scripts/version.sh
           LDFLAGS="${LAPWING_LDFLAGS}"
           mkdir -p dist/cli-universal
@@ -94,6 +98,18 @@ jobs:
           CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/cli-universal/openlapwing-darwin-amd64 ./cmd/server
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/release/openlapwing-cli-linux-x64 ./cmd/server
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/release/openlapwing-cli-windows-x64.exe ./cmd/server
+
+          # Fail fast on Ubuntu before uploading if any cross-compiled binary has the wrong binary format
+          file dist/macos-desktop-universal/OpenLapwing-darwin-arm64 | grep -q "Mach-O 64-bit.*arm64"
+          file dist/macos-desktop-universal/OpenLapwing-darwin-amd64 | grep -q "Mach-O 64-bit.*x86_64"
+          file dist/cli-universal/openlapwing-darwin-arm64 | grep -q "Mach-O 64-bit.*arm64"
+          file dist/cli-universal/openlapwing-darwin-amd64 | grep -q "Mach-O 64-bit.*x86_64"
+          file dist/release/openlapwing-desktop-windows-x64.exe | grep -q "PE32+ executable.*x86-64"
+          file dist/release/openlapwing-cli-windows-x64.exe | grep -q "PE32+ executable.*x86-64"
+          file dist/linux/lapwing | grep -q "ELF 64-bit.*x86-64"
+          file dist/release/openlapwing-cli-linux-x64 | grep -q "ELF 64-bit.*x86-64"
+          chmod 0755 dist/release/openlapwing-cli-linux-x64
+          ./dist/release/openlapwing-cli-linux-x64 --version
 
       - name: Upload Main Release Artifacts
         uses: actions/upload-artifact@v4
@@ -106,14 +122,14 @@ jobs:
             dist/release/openlapwing-cli-windows-x64.exe
           if-no-files-found: error
 
-      - name: Upload macOS App Bundle & Darwin CLI for Packaging
+      - name: Upload macOS App Bundle Skeleton & Darwin Slices for Packaging
         uses: actions/upload-artifact@v4
         with:
           name: macos-packaging-input
           path: |
             dist/OpenLapwing.app
-            build/OpenLapwing-arm64
-            build/OpenLapwing-amd64
+            dist/macos-desktop-universal/OpenLapwing-darwin-arm64
+            dist/macos-desktop-universal/OpenLapwing-darwin-amd64
             dist/cli-universal/openlapwing-darwin-arm64
             dist/cli-universal/openlapwing-darwin-amd64
           if-no-files-found: error
@@ -126,7 +142,7 @@ jobs:
           if-no-files-found: error
 
   package-macos:
-    name: Package macOS (DMG, ZIP, universal CLI)
+    name: Package macOS (Universal App, Codesign, DMG, ZIP & CLI)
     needs: build-main
     runs-on: macos-latest
     timeout-minutes: 15
@@ -135,20 +151,57 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: macos-packaging-input
-          path: .
-      - name: Create DMG, ZIP and Universal CLI
+          path: dist
+      - name: Assemble Universal Mach-O, Codesign, Smoke-Test, and Create DMG & ZIP
         run: |
-          mkdir -p dist/release
-          lipo -create -output "dist/OpenLapwing.app/Contents/MacOS/OpenLapwing" build/OpenLapwing-arm64 build/OpenLapwing-amd64
-          chmod +x "dist/OpenLapwing.app/Contents/MacOS/OpenLapwing"
-          codesign --force --deep --sign - "dist/OpenLapwing.app" || true
+          set -euo pipefail
+          mkdir -p "dist/OpenLapwing.app/Contents/MacOS" dist/release
+
+          # 1. Merge arm64 + amd64 slices into Universal binaries and restore 0755 permissions
+          #    (actions/upload-artifact@v4 strips executable bits).
+          lipo -create \
+            -output "dist/OpenLapwing.app/Contents/MacOS/OpenLapwing" \
+            dist/macos-desktop-universal/OpenLapwing-darwin-arm64 \
+            dist/macos-desktop-universal/OpenLapwing-darwin-amd64
+          chmod 0755 "dist/OpenLapwing.app/Contents/MacOS/OpenLapwing"
+
+          lipo -create \
+            -output "dist/release/openlapwing-cli-macos" \
+            dist/cli-universal/openlapwing-darwin-arm64 \
+            dist/cli-universal/openlapwing-darwin-amd64
+          chmod 0755 "dist/release/openlapwing-cli-macos"
+
+          # 2. Ad-hoc sign both .app bundle (binding Info.plist + CFBundleIdentifier) and CLI
+          #    so Apple Silicon AMFI never rejects execution with SIGKILL (137).
+          codesign --force --deep --sign - "dist/OpenLapwing.app"
+          codesign --force --sign - "dist/release/openlapwing-cli-macos"
+
+          # 3. Verify architectures, bundle structure, code signatures, and live execution
+          test -f "dist/OpenLapwing.app/Contents/Info.plist"
+          DESKTOP_ARCHS="$(lipo -archs "dist/OpenLapwing.app/Contents/MacOS/OpenLapwing")"
+          CLI_ARCHS="$(lipo -archs "dist/release/openlapwing-cli-macos")"
+          echo "Verified Universal architectures — Desktop: [${DESKTOP_ARCHS}], CLI: [${CLI_ARCHS}]"
+          [[ " ${DESKTOP_ARCHS} " == *" arm64 "* && " ${DESKTOP_ARCHS} " == *" x86_64 "* ]]
+          [[ " ${CLI_ARCHS} " == *" arm64 "* && " ${CLI_ARCHS} " == *" x86_64 "* ]]
+          codesign --verify --deep --strict "dist/OpenLapwing.app"
+          codesign --verify --strict "dist/release/openlapwing-cli-macos"
+          "dist/OpenLapwing.app/Contents/MacOS/OpenLapwing" --version
+          "dist/release/openlapwing-cli-macos" --version
+
+          # 4. Package DMG (initial install) and ditto ZIP (in-app self-update)
           rm -rf dist/dmg-staging && mkdir -p dist/dmg-staging
           cp -R "dist/OpenLapwing.app" dist/dmg-staging/
           ln -s /Applications dist/dmg-staging/Applications
           hdiutil create -volname "OpenLapwing" -srcfolder dist/dmg-staging -ov -format UDZO "dist/release/openlapwing-desktop-macos.dmg"
           ditto -c -k --sequesterRsrc --keepParent "dist/OpenLapwing.app" "dist/release/openlapwing-desktop-macos.zip"
-          lipo -create -output dist/release/openlapwing-cli-macos dist/cli-universal/openlapwing-darwin-arm64 dist/cli-universal/openlapwing-darwin-amd64
-          chmod +x dist/release/openlapwing-cli-macos
+
+          # 5. Simulate the exact in-app self-updater ditto unpack + pre-flight execution
+          VERIFY_DIR="$(mktemp -d)"
+          ditto -x -k "dist/release/openlapwing-desktop-macos.zip" "$VERIFY_DIR"
+          test -x "$VERIFY_DIR/OpenLapwing.app/Contents/MacOS/OpenLapwing"
+          codesign --verify --deep --strict "$VERIFY_DIR/OpenLapwing.app"
+          "$VERIFY_DIR/OpenLapwing.app/Contents/MacOS/OpenLapwing" --version
+          rm -rf "$VERIFY_DIR"
       - name: Upload macOS Release Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -356,11 +409,24 @@ jobs:
           name: release-assets-linux-appimage
           path: dist/release
 
-      - name: Re-calculate SHA256 Checksums
+      - name: Re-calculate SHA256 Checksums & Verify All Release Assets Exist
         run: |
+          set -euo pipefail
           cd dist/release
+          for expected in \
+            openlapwing-desktop-macos.dmg \
+            openlapwing-desktop-macos.zip \
+            openlapwing-desktop-windows-x64.exe \
+            openlapwing-desktop-linux-x64.deb \
+            openlapwing-desktop-linux-x64.AppImage \
+            openlapwing-cli-macos \
+            openlapwing-cli-linux-x64 \
+            openlapwing-cli-windows-x64.exe; do
+            test -s "$expected"
+          done
           chmod +x openlapwing-desktop-linux-x64.AppImage openlapwing-cli-macos openlapwing-cli-linux-x64
           sha256sum openlapwing-* > checksums.sha256
+          cat checksums.sha256
 
       - name: Sign Checksums (Ed25519, optional)
         env:
@@ -382,7 +448,25 @@ jobs:
         run: |
           ./scripts/generate_release_notes.sh "${GITHUB_REF_NAME}" dist/release/release-notes.md
 
-      - name: Publish GitHub Release
+      - name: Verify Release Tag Is Not Already Published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          HTTP_CODE="$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}")"
+          if [ "${HTTP_CODE}" = "200" ]; then
+            echo "Error: release ${GITHUB_REF_NAME} is already published; refusing to overwrite." >&2
+            exit 1
+          elif [ "${HTTP_CODE}" != "404" ]; then
+            echo "Error: failed to check release status for ${GITHUB_REF_NAME} (HTTP ${HTTP_CODE})." >&2
+            exit 1
+          fi
+
+      - name: Upload GitHub Release Draft
+        id: upload_draft
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -395,6 +479,37 @@ jobs:
             dist/release/openlapwing-cli-linux-x64
             dist/release/openlapwing-cli-windows-x64.exe
             dist/release/checksums.sha256*
-          draft: false
+          draft: true
+          fail_on_unmatched_files: true
           prerelease: ${{ needs.build-main.outputs.prerelease }}
           body_path: dist/release/release-notes.md
+
+      - name: Publish Draft Release
+        id: publish_draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.upload_draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          test -n "${RELEASE_ID}"
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false >/dev/null
+
+      - name: Clean Up Incomplete Draft Release on Failure
+        if: failure() && (steps.upload_draft.outcome == 'failure' || steps.publish_draft.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.upload_draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          TARGET_ID="${RELEASE_ID}"
+          if [ -z "${TARGET_ID}" ]; then
+            TARGET_ID="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+              | jq -r -s --arg tag "${GITHUB_REF_NAME}" 'add | [.[] | select(.tag_name == $tag and .draft == true) | .id] | first // empty')"
+          fi
+          if [ -n "${TARGET_ID}" ]; then
+            IS_DRAFT="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${TARGET_ID}" --jq '.draft' 2>/dev/null || echo 'false')"
+            if [ "${IS_DRAFT}" = "true" ]; then
+              echo "Deleting incomplete draft release ${GITHUB_REF_NAME} (id=${TARGET_ID})..."
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${TARGET_ID}"
+            fi
+          fi

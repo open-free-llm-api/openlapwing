@@ -31,8 +31,10 @@ echo "[4/4] Packaging release files and checksums..."
 mkdir -p dist/release
 rm -rf dist/release/*
 
-# macOS: DMG for initial drag-to-Applications install + ditto zip for in-app self-update
-if [ -d "dist/OpenLapwing.app" ]; then
+# macOS: DMG for initial drag-to-Applications install + ditto zip for in-app self-update.
+# Only run when Contents/MacOS/OpenLapwing is already assembled on a macOS host; on Linux CI,
+# the macOS runner assembles Universal Mach-O via lipo, codesigns, and packages DMG + ZIP.
+if [ -f "dist/OpenLapwing.app/Contents/MacOS/OpenLapwing" ]; then
   if command -v hdiutil >/dev/null 2>&1; then
     rm -rf dist/dmg-staging && mkdir -p dist/dmg-staging
     cp -R "dist/OpenLapwing.app" dist/dmg-staging/
@@ -42,8 +44,6 @@ if [ -d "dist/OpenLapwing.app" ]; then
   fi
   if command -v ditto >/dev/null 2>&1; then
     ditto -c -k --sequesterRsrc --keepParent "dist/OpenLapwing.app" "dist/release/openlapwing-desktop-macos.zip"
-  elif [ ! -f "dist/release/openlapwing-desktop-macos.dmg" ]; then
-    tar -czf "dist/release/openlapwing-desktop-macos.tar.gz" -C dist "OpenLapwing.app"
   fi
 fi
 
@@ -57,10 +57,12 @@ fi
 # by scripts/build_appimage.sh in .github/workflows/release.yml). The bare
 # binary stays in dist/linux/ as the packaging input and is not published.
 
-if command -v shasum >/dev/null 2>&1; then
-  (cd dist/release && shasum -a 256 openlapwing-* > checksums.sha256 || true)
-elif command -v sha256sum >/dev/null 2>&1; then
-  (cd dist/release && sha256sum openlapwing-* > checksums.sha256 || true)
+if compgen -G "dist/release/openlapwing-*" >/dev/null; then
+  if command -v shasum >/dev/null 2>&1; then
+    (cd dist/release && shasum -a 256 openlapwing-* > checksums.sha256 || true)
+  elif command -v sha256sum >/dev/null 2>&1; then
+    (cd dist/release && sha256sum openlapwing-* > checksums.sha256 || true)
+  fi
 fi
 
 echo ""
@@ -68,4 +70,3 @@ echo "=========================================="
 echo "Release build complete:"
 echo "=========================================="
 ls -lh dist/release/
-
