@@ -11,7 +11,7 @@ permissions:
 jobs:
   build-main:
     name: Build macOS / Windows / Linux (.deb & CLI)
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       version: ${{ steps.get_version.outputs.version }}
@@ -92,8 +92,6 @@ jobs:
           mkdir -p dist/cli-universal
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/cli-universal/openlapwing-darwin-arm64 ./cmd/server
           CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/cli-universal/openlapwing-darwin-amd64 ./cmd/server
-          lipo -create -output dist/release/openlapwing-cli-macos dist/cli-universal/openlapwing-darwin-arm64 dist/cli-universal/openlapwing-darwin-amd64
-          rm -rf dist/cli-universal
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/release/openlapwing-cli-linux-x64 ./cmd/server
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/release/openlapwing-cli-windows-x64.exe ./cmd/server
 
@@ -102,13 +100,20 @@ jobs:
         with:
           name: release-assets-main
           path: |
-            dist/release/openlapwing-desktop-macos.dmg
-            dist/release/openlapwing-desktop-macos.zip
             dist/release/openlapwing-desktop-windows-x64.exe
             dist/release/openlapwing-desktop-linux-x64.deb
-            dist/release/openlapwing-cli-macos
             dist/release/openlapwing-cli-linux-x64
             dist/release/openlapwing-cli-windows-x64.exe
+          if-no-files-found: error
+
+      - name: Upload macOS App Bundle & Darwin CLI for Packaging
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-packaging-input
+          path: |
+            dist/OpenLapwing.app
+            dist/cli-universal/openlapwing-darwin-arm64
+            dist/cli-universal/openlapwing-darwin-amd64
           if-no-files-found: error
 
       - name: Upload Linux Desktop Binary for AppImage Packaging
@@ -116,6 +121,37 @@ jobs:
         with:
           name: linux-desktop-bin
           path: dist/linux/lapwing
+          if-no-files-found: error
+
+  package-macos:
+    name: Package macOS (DMG, ZIP, universal CLI)
+    needs: build-main
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download macOS Packaging Input
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-packaging-input
+          path: dist
+      - name: Create DMG, ZIP and Universal CLI
+        run: |
+          mkdir -p dist/release
+          rm -rf dist/dmg-staging && mkdir -p dist/dmg-staging
+          cp -R "dist/OpenLapwing.app" dist/dmg-staging/
+          ln -s /Applications dist/dmg-staging/Applications
+          hdiutil create -volname "OpenLapwing" -srcfolder dist/dmg-staging -ov -format UDZO "dist/release/openlapwing-desktop-macos.dmg"
+          ditto -c -k --sequesterRsrc --keepParent "dist/OpenLapwing.app" "dist/release/openlapwing-desktop-macos.zip"
+          lipo -create -output dist/release/openlapwing-cli-macos dist/cli-universal/openlapwing-darwin-arm64 dist/cli-universal/openlapwing-darwin-amd64
+          chmod +x dist/release/openlapwing-cli-macos
+      - name: Upload macOS Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-macos
+          path: |
+            dist/release/openlapwing-desktop-macos.dmg
+            dist/release/openlapwing-desktop-macos.zip
+            dist/release/openlapwing-cli-macos
           if-no-files-found: error
 
   build-linux-appimage:
@@ -282,8 +318,8 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [build-main, build-linux-appimage]
-    runs-on: macos-latest
+    needs: [build-main, package-macos, build-linux-appimage]
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Code
@@ -303,6 +339,12 @@ jobs:
           name: release-assets-main
           path: dist/release
 
+      - name: Download macOS Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets-macos
+          path: dist/release
+
       - name: Download Linux AppImage Artifact
         uses: actions/download-artifact@v4
         with:
@@ -313,7 +355,7 @@ jobs:
         run: |
           cd dist/release
           chmod +x openlapwing-desktop-linux-x64.AppImage openlapwing-cli-macos openlapwing-cli-linux-x64
-          shasum -a 256 openlapwing-* > checksums.sha256
+          sha256sum openlapwing-* > checksums.sha256
 
       - name: Sign Checksums (Ed25519, optional)
         env:
