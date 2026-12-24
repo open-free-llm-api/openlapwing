@@ -26,8 +26,12 @@ if command -v lipo >/dev/null 2>&1; then
     LOCAL_BIN="build/OpenLapwing-${HOST_ARCH}"
   fi
 else
-  echo "Building Go desktop binary (v$VERSION)..."
-  CGO_ENABLED=0 go build -ldflags="$LDFLAGS" -o "build/OpenLapwing" ./cmd/desktop
+  # No lipo (e.g. Linux CI): cross-compile both darwin arches; the macOS
+  # packaging job lipos them into the universal binary inside the .app.
+  echo "Building macOS desktop binaries for later lipo (arm64 + amd64, v$VERSION)..."
+  CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="$LDFLAGS" -o "build/OpenLapwing-arm64" ./cmd/desktop
+  CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="$LDFLAGS" -o "build/OpenLapwing-amd64" ./cmd/desktop
+  cp "build/OpenLapwing-arm64" "build/OpenLapwing"
 fi
 
 echo "Creating macOS app bundle (OpenLapwing.app v$VERSION)..."
@@ -93,7 +97,9 @@ fi
 mkdir -p bin
 rm -f "bin/lapwing-desktop"
 cp "$LOCAL_BIN" "bin/lapwing-desktop"
-rm -f "build/OpenLapwing-arm64" "build/OpenLapwing-amd64"
+if command -v lipo >/dev/null 2>&1; then
+  rm -f "build/OpenLapwing-arm64" "build/OpenLapwing-amd64"
+fi
 
 echo "Build complete: dist/OpenLapwing.app"
 

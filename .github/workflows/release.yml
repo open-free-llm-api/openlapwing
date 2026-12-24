@@ -112,6 +112,8 @@ jobs:
           name: macos-packaging-input
           path: |
             dist/OpenLapwing.app
+            build/OpenLapwing-arm64
+            build/OpenLapwing-amd64
             dist/cli-universal/openlapwing-darwin-arm64
             dist/cli-universal/openlapwing-darwin-amd64
           if-no-files-found: error
@@ -133,10 +135,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: macos-packaging-input
-          path: dist
+          path: .
       - name: Create DMG, ZIP and Universal CLI
         run: |
           mkdir -p dist/release
+          lipo -create -output "dist/OpenLapwing.app/Contents/MacOS/OpenLapwing" build/OpenLapwing-arm64 build/OpenLapwing-amd64
+          chmod +x "dist/OpenLapwing.app/Contents/MacOS/OpenLapwing"
+          codesign --force --deep --sign - "dist/OpenLapwing.app" || true
           rm -rf dist/dmg-staging && mkdir -p dist/dmg-staging
           cp -R "dist/OpenLapwing.app" dist/dmg-staging/
           ln -s /Applications dist/dmg-staging/Applications
