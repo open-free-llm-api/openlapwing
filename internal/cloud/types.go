@@ -15,12 +15,30 @@ const (
 )
 
 var (
-	ErrNotLoggedIn    = errors.New("not logged in to FreeLLM.net")
-	ErrProRequired    = errors.New("FreeLLM Pro subscription is required for cloud sync")
-	ErrSessionRevoked = errors.New("FreeLLM.net session expired or revoked")
-	ErrInvalidState   = errors.New("invalid or expired OAuth state")
-	ErrInvalidLink    = errors.New("invalid lapwing:// deep link")
+	ErrNotLoggedIn       = errors.New("not logged in to FreeLLM.net")
+	ErrProRequired       = errors.New("FreeLLM Pro subscription is required for cloud sync")
+	ErrSessionRevoked    = errors.New("FreeLLM.net session expired or revoked")
+	ErrInvalidState      = errors.New("invalid or expired OAuth state")
+	ErrInvalidLink       = errors.New("invalid lapwing:// deep link")
+	ErrCallbackRetryable = errors.New("retryable OAuth callback failure")
 )
+
+type retryableCallbackError struct {
+	err error
+}
+
+func (e retryableCallbackError) Error() string { return e.err.Error() }
+func (e retryableCallbackError) Unwrap() error { return e.err }
+func (e retryableCallbackError) Is(target error) bool {
+	return target == ErrCallbackRetryable
+}
+
+func wrapCallbackRetryable(err error) error {
+	if err == nil {
+		return nil
+	}
+	return retryableCallbackError{err: err}
+}
 
 type CatalogSyncMeta struct {
 	CatalogVersion           string   `json:"catalog_version,omitempty"`

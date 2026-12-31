@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1120,5 +1121,85 @@ func TestCloudPublicCatalogFreeTierPlusGatesRestoreAndRouterDeprecation(t *testi
 	candsRecovered, err := rtr.ResolveRoute("deprecated-shared-model", false)
 	if err != nil || len(candsRecovered) != 2 {
 		t.Fatalf("expected recovered model to route to both LocalManual and NVIDIA NIM again, got %+v err=%v", candsRecovered, err)
+	}
+}
+
+type cloudRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f cloudRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestCloudCallbackNetworkTimeoutPreservesStateAndRendersRetryGuidance(t *testing.T) {
+	var failDial bool = true
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/oauth/token" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "flm_recovered_tok",
+				"plan":  "free",
+				"user":  map[string]any{"id": "u_retry", "email": "retry@example.com"},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer upstream.Close()
+
+	baseTr := upstream.Client().Transport
+	flakyClient := &http.Client{
+		Transport: cloudRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if failDial {
+				return nil, errors.New(`Post "https://freellm.net/api/v1/oauth/token": proxyconnect tcp via http://proxyuser:superSecretProxyPass@127.0.0.1:7890: dial tcp 188.114.96.6:443: i/o timeout`)
+			}
+			return baseTr.RoundTrip(req)
+		}),
+	}
+
+	srv := NewServer(&config.Config{Host: "127.0.0.1", Port: "8399", ProxyURL: "http://proxyuser:superSecretProxyPass@127.0.0.1:7890"}, nil, nil, flakyClient, nil, filepath.Join(t.TempDir(), "config.toml"))
+	srv.Cloud().SetBaseURL(upstream.URL)
+	mux := srv.Routes()
+
+	authURL, err := srv.Cloud().StartLogin("8399")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, _ := url.Parse(authURL)
+	state := parsed.Query().Get("state")
+	cbPath := "/api/cloud/callback?code=code_net_1&state=" + url.QueryEscape(state)
+
+	// 1st attempt fails with dial timeout -> renders actionable Retry guidance with security headers & redacted proxy credentials
+	w1 := httptest.NewRecorder()
+	req1 := httptest.NewRequest(http.MethodGet, cbPath, nil)
+	req1.RemoteAddr = "127.0.0.1:54321"
+	mux.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusBadRequest ||
+		!strings.Contains(w1.Body.String(), "Retry Token Exchange") ||
+		!strings.Contains(w1.Body.String(), "Upstream HTTP / SOCKS5 Proxy URL") {
+		t.Fatalf("expected actionable retry HTML on network timeout, got %d: %s", w1.Code, w1.Body.String())
+	}
+	if strings.Contains(w1.Body.String(), "superSecretProxyPass") || strings.Contains(w1.Body.String(), "proxyuser:") {
+		t.Fatalf("callback error HTML leaked proxy credentials: %s", w1.Body.String())
+	}
+	if w1.Header().Get("Cache-Control") != "no-store" || w1.Header().Get("Referrer-Policy") != "no-referrer" || w1.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("missing security headers on /api/cloud/callback: %+v", w1.Header())
+	}
+
+	// 2nd attempt (user fixes network/proxy and clicks Retry) succeeds without re-authorizing!
+	failDial = false
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodGet, cbPath, nil)
+	req2.RemoteAddr = "127.0.0.1:54321"
+	mux.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK || !strings.Contains(w2.Body.String(), "Sign-In Successful") {
+		t.Fatalf("expected callback retry to succeed with 200 Sign-In Successful, got %d: %s", w2.Code, w2.Body.String())
+	}
+
+	// 3rd attempt (replaying consumed state) returns standard non-retryable failure page without Retry button
+	w3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest(http.MethodGet, cbPath, nil)
+	req3.RemoteAddr = "127.0.0.1:54321"
+	mux.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusBadRequest || strings.Contains(w3.Body.String(), "Retry Token Exchange") {
+		t.Fatalf("expected consumed state replay to omit Retry button, got %d: %s", w3.Code, w3.Body.String())
 	}
 }

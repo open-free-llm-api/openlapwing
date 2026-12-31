@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/open-free-llm-api/lapwing/internal/config"
@@ -452,5 +453,146 @@ func TestFetchSyncProRequiredMetadataAndDeprecatedWireContract(t *testing.T) {
 	}
 	if !decoded.NotModified || len(decoded.Providers) != 1 || !decoded.Providers[0].ProviderDeprecated || len(decoded.Providers[0].DeprecatedModelIDs) != 1 || decoded.Providers[0].DeprecatedModelIDs[0] != "m-old" {
 		t.Fatalf("unexpected decoded SyncResponse: %+v", decoded)
+	}
+}
+
+type cloudTestRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f cloudTestRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestPKCEStatePreservedOnNetworkTimeoutAndConsumedOnDefinitiveResponse(t *testing.T) {
+	var mode atomic.Int32 // 0 = dial timeout, 1 = HTTP 502, 2 = HTTP 200 OK, 3 = HTTP 400 invalid_grant
+	inFlightStarted := make(chan struct{}, 1)
+	unblockInFlight := make(chan struct{})
+	var blockRequest atomic.Bool
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if blockRequest.Load() {
+			inFlightStarted <- struct{}{}
+			<-unblockInFlight
+		}
+		switch mode.Load() {
+		case 1:
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`upstream gateway timeout`))
+		case 3:
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "flm_retry_ok",
+				"plan":  "free",
+				"user":  map[string]any{"id": "u_linux", "email": "linux@example.com"},
+			})
+		}
+	}))
+	defer upstream.Close()
+
+	baseTr := upstream.Client().Transport
+	client := &http.Client{
+		Transport: cloudTestRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if mode.Load() == 0 {
+				return nil, errors.New(`Post "https://freellm.net/api/v1/oauth/token": dial tcp 188.114.96.6:443: i/o timeout`)
+			}
+			return baseTr.RoundTrip(req)
+		}),
+	}
+
+	mgr := NewManager(openTestDB(t), client)
+	mgr.SetBaseURL(upstream.URL)
+
+	loginURL, err := mgr.StartLogin("8399")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uLogin, _ := url.Parse(loginURL)
+	state := uLogin.Query().Get("state")
+
+	// 1. Network dial timeout preserves pending PKCE state so user can configure proxy / retry.
+	mode.Store(0)
+	if _, err := mgr.HandleCallback(context.Background(), "code_1", state); !errors.Is(err, ErrCallbackRetryable) {
+		t.Fatalf("expected retryable dial timeout error, got %v", err)
+	}
+
+	// 2. Temporary upstream HTTP 502 also preserves pending PKCE state.
+	mode.Store(1)
+	if _, err := mgr.HandleCallback(context.Background(), "code_1", state); !errors.Is(err, ErrCallbackRetryable) {
+		t.Fatalf("expected retryable HTTP 502 error, got %v", err)
+	}
+
+	// 3. Concurrent duplicate callback while one is InFlight is rejected without corrupting state.
+	mode.Store(2)
+	blockRequest.Store(true)
+	doneCh := make(chan error, 1)
+	go func() {
+		_, cbErr := mgr.HandleCallback(context.Background(), "code_1", state)
+		doneCh <- cbErr
+	}()
+	<-inFlightStarted
+	if _, dupErr := mgr.HandleCallback(context.Background(), "code_1", state); dupErr == nil || !strings.Contains(dupErr.Error(), "already in progress") {
+		t.Fatalf("expected concurrent in-flight rejection, got %v", dupErr)
+	}
+	close(unblockInFlight)
+	if cbErr := <-doneCh; cbErr != nil {
+		t.Fatalf("expected retry callback to succeed once network recovered, got %v", cbErr)
+	}
+	blockRequest.Store(false)
+	if !mgr.Status().LoggedIn || mgr.Status().UserID != "u_linux" {
+		t.Fatalf("unexpected session after retry: %+v", mgr.Status())
+	}
+
+	// 4. Once 200 OK succeeded, PKCE state is permanently consumed.
+	if _, err := mgr.HandleCallback(context.Background(), "code_1", state); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("expected consumed PKCE state replay to return ErrInvalidState, got %v", err)
+	}
+
+	// 5. Definitive HTTP 400 invalid_grant immediately consumes PKCE state.
+	loginURL2, _ := mgr.StartLogin("8399")
+	uLogin2, _ := url.Parse(loginURL2)
+	state2 := uLogin2.Query().Get("state")
+	mode.Store(3)
+	if _, err := mgr.HandleCallback(context.Background(), "bad_code", state2); err == nil {
+		t.Fatal("expected HTTP 400 error")
+	}
+	mode.Store(2)
+	if _, err := mgr.HandleCallback(context.Background(), "bad_code", state2); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("expected HTTP 400 invalid_grant to consume PKCE state, got %v", err)
+	}
+
+	// 6. Code substitution against a retryable state is immediately rejected and burns the state.
+	loginURL3, _ := mgr.StartLogin("8399")
+	uLogin3, _ := url.Parse(loginURL3)
+	state3 := uLogin3.Query().Get("state")
+	mode.Store(0)
+	if _, err := mgr.HandleCallback(context.Background(), "legit_code_3", state3); !errors.Is(err, ErrCallbackRetryable) {
+		t.Fatalf("expected retryable timeout on legit_code_3, got %v", err)
+	}
+	if _, err := mgr.HandleCallback(context.Background(), "substituted_attacker_code", state3); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("expected code substitution to fail with ErrInvalidState, got %v", err)
+	}
+	mode.Store(2)
+	if _, err := mgr.HandleCallback(context.Background(), "legit_code_3", state3); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("expected burned state after code substitution attempt, got %v", err)
+	}
+
+	// 7. Transient retry cap (maxPKCECallbackAttempts = 5) evicts state after 5 failed attempts.
+	loginURL4, _ := mgr.StartLogin("8399")
+	uLogin4, _ := url.Parse(loginURL4)
+	state4 := uLogin4.Query().Get("state")
+	mode.Store(0)
+	for attempt := 1; attempt <= maxPKCECallbackAttempts; attempt++ {
+		_, err := mgr.HandleCallback(context.Background(), "code_4", state4)
+		if attempt < maxPKCECallbackAttempts && !errors.Is(err, ErrCallbackRetryable) {
+			t.Fatalf("attempt %d should remain retryable, got %v", attempt, err)
+		}
+		if attempt == maxPKCECallbackAttempts && errors.Is(err, ErrCallbackRetryable) {
+			t.Fatalf("final attempt %d should evict state and not mark retryable, got %v", attempt, err)
+		}
+	}
+	mode.Store(2)
+	if _, err := mgr.HandleCallback(context.Background(), "code_4", state4); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("expected state evicted after max retry attempts, got %v", err)
 	}
 }

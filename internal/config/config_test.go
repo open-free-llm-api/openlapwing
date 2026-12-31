@@ -756,6 +756,94 @@ func TestSystemProxyParsersAndAutoProxyPrecedence(t *testing.T) {
 		t.Fatalf("unexpected Windows mapped proxy: %+v", winMapped)
 	}
 
+	// 2b. Parse Linux GNOME gsettings & KDE Plasma kioslaverc system proxy settings
+	gnomeSample := `org.gnome.system.proxy mode 'manual'
+org.gnome.system.proxy use-same-proxy true
+org.gnome.system.proxy ignore-hosts ['localhost', '127.0.0.0/8', '*.internal']
+org.gnome.system.proxy.http host '127.0.0.1'
+org.gnome.system.proxy.http port 7890
+org.gnome.system.proxy.https host ''
+org.gnome.system.proxy.https port 0
+org.gnome.system.proxy.socks host '127.0.0.1'
+org.gnome.system.proxy.socks port uint32 7891`
+	gnomeCfg := parseLinuxGSettingsProxy(gnomeSample)
+	if gnomeCfg.HTTPProxy == nil || gnomeCfg.HTTPProxy.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("unexpected GNOME HTTP proxy: %v", gnomeCfg.HTTPProxy)
+	}
+	if gnomeCfg.HTTPSProxy == nil || gnomeCfg.HTTPSProxy.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("expected GNOME use-same-proxy HTTPS fallback to 7890, got %v", gnomeCfg.HTTPSProxy)
+	}
+	if gnomeCfg.SOCKSProxy == nil || gnomeCfg.SOCKSProxy.String() != "socks5://127.0.0.1:7891" {
+		t.Fatalf("unexpected GNOME SOCKS proxy: %v", gnomeCfg.SOCKSProxy)
+	}
+	if got := gnomeCfg.proxyForRequest(reqBypass); got != nil {
+		// reqBypass is api.internal.corp; test *.internal specifically:
+	}
+	reqGnomeBypass, _ := http.NewRequest("GET", "https://svc.internal/v1", nil)
+	if got := gnomeCfg.proxyForRequest(reqGnomeBypass); got != nil {
+		t.Fatalf("expected GNOME *.internal ignore-hosts to bypass, got %v", got)
+	}
+	if disabledGnome := parseLinuxGSettingsProxy("org.gnome.system.proxy mode 'none'\norg.gnome.system.proxy.http host '127.0.0.1'\norg.gnome.system.proxy.http port 7890"); disabledGnome.hasAnyProxy() {
+		t.Fatalf("expected GNOME mode='none' to disable proxy, got %+v", disabledGnome)
+	}
+
+	kdeSample := `[Proxy Settings]
+ProxyType=1
+httpProxy=http://127.0.0.1 7890
+httpsProxy=http://127.0.0.1:7890
+socksProxy=socks://127.0.0.1 1080
+NoProxyFor=localhost,127.0.0.0/8,.kde.local`
+	kdeCfg := parseKDEKioslavercProxy(kdeSample)
+	if kdeCfg.HTTPProxy == nil || kdeCfg.HTTPProxy.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("unexpected KDE space-port HTTP proxy: %v", kdeCfg.HTTPProxy)
+	}
+	if kdeCfg.HTTPSProxy == nil || kdeCfg.HTTPSProxy.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("unexpected KDE colon-port HTTPS proxy: %v", kdeCfg.HTTPSProxy)
+	}
+	if kdeCfg.SOCKSProxy == nil || kdeCfg.SOCKSProxy.String() != "socks5://127.0.0.1:1080" {
+		t.Fatalf("unexpected KDE socks->socks5 proxy: %v", kdeCfg.SOCKSProxy)
+	}
+	if disabledKDE := parseKDEKioslavercProxy("[Proxy Settings]\nProxyType=0\nhttpProxy=http://127.0.0.1:7890"); disabledKDE.hasAnyProxy() {
+		t.Fatalf("expected KDE ProxyType=0 to disable proxy, got %+v", disabledKDE)
+	}
+	// Reject unsupported/unsafe proxy schemes (file://, ftp://, pac+http://, socks4://)
+	for _, bad := range []string{"file:///etc/passwd", "ftp://127.0.0.1:21", "pac+http://127.0.0.1/proxy.pac", "socks4://127.0.0.1 1080"} {
+		if got := parseKDEProxyEntry("http", bad); got != nil {
+			t.Fatalf("expected disallowed proxy scheme %q to be rejected, got %v", bad, got)
+		}
+	}
+
+	// Verify resolveLinuxDesktopProxy desktop priority (KDE vs GNOME) and bounded regular-file guard
+	tmpOversized := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tmpOversized, "kioslaverc"), []byte("[Proxy Settings]\nProxyType=1\nhttpsProxy=http://127.0.0.1:10808\n"+strings.Repeat("#", 300*1024)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if overCfg := resolveLinuxDesktopProxy("KDE", tmpOversized, "", nil); overCfg.hasAnyProxy() {
+		t.Fatalf("expected oversized kioslaverc (>256KB) to be ignored safely, got %+v", overCfg)
+	}
+	tmpLinux := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tmpLinux, "kioslaverc"), []byte("[Proxy Settings]\nProxyType=1\nhttpsProxy=http://127.0.0.1:10808\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kdeResolved := resolveLinuxDesktopProxy("KDE", tmpLinux, "", func() (string, error) {
+		return gnomeSample, nil
+	})
+	if kdeResolved.HTTPSProxy == nil || kdeResolved.HTTPSProxy.String() != "http://127.0.0.1:10808" {
+		t.Fatalf("expected KDE desktop to prefer kioslaverc 10808, got %v", kdeResolved.HTTPSProxy)
+	}
+	gnomeResolved := resolveLinuxDesktopProxy("ubuntu:GNOME", tmpLinux, "", func() (string, error) {
+		return gnomeSample, nil
+	})
+	if gnomeResolved.HTTPSProxy == nil || gnomeResolved.HTTPSProxy.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("expected GNOME desktop to prefer gsettings 7890, got %v", gnomeResolved.HTTPSProxy)
+	}
+	fallbackKDEResolved := resolveLinuxDesktopProxy("ubuntu:GNOME", tmpLinux, "", func() (string, error) {
+		return "org.gnome.system.proxy mode 'none'", nil
+	})
+	if fallbackKDEResolved.HTTPSProxy == nil || fallbackKDEResolved.HTTPSProxy.String() != "http://127.0.0.1:10808" {
+		t.Fatalf("expected GNOME mode='none' to fall back to kioslaverc when present, got %v", fallbackKDEResolved.HTTPSProxy)
+	}
+
 	// 3. AutoProxyFunc precedence: loopback always direct -> env beats OS -> OS fallback -> direct
 	origFetch := sysProxyFetchFn
 	origOverridden := sysProxyFetchOverridden

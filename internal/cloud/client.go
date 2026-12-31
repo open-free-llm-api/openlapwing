@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -19,11 +20,16 @@ import (
 	"time"
 )
 
+const maxPKCECallbackAttempts = 5
+
 type pendingPKCE struct {
 	CodeVerifier string
 	RedirectURI  string
+	BoundCode    string
 	Epoch        uint64
 	CreatedAt    time.Time
+	Attempts     int
+	InFlight     bool
 }
 
 type Manager struct {
@@ -171,16 +177,52 @@ func (m *Manager) HandleCallback(ctx context.Context, code, state string) (Sessi
 
 	m.mu.Lock()
 	pkce, ok := m.pendingAuth[state]
-	if ok {
-		delete(m.pendingAuth, state)
-	}
-	expectedEpoch := pkce.Epoch
 	curEpoch := m.authEpoch
 	baseURL := m.baseURL
+	if !ok || time.Since(pkce.CreatedAt) > 10*time.Minute || pkce.Epoch != curEpoch {
+		delete(m.pendingAuth, state)
+		m.mu.Unlock()
+		return Session{}, ErrInvalidState
+	}
+	if pkce.BoundCode != "" && subtle.ConstantTimeCompare([]byte(pkce.BoundCode), []byte(code)) != 1 {
+		// Reject authorization code substitution against a retryable PKCE state and burn the state.
+		delete(m.pendingAuth, state)
+		m.mu.Unlock()
+		return Session{}, ErrInvalidState
+	}
+	if pkce.InFlight {
+		m.mu.Unlock()
+		return Session{}, wrapCallbackRetryable(fmt.Errorf("FreeLLM.net OAuth token exchange is already in progress; please wait"))
+	}
+	pkce.BoundCode = code
+	pkce.Attempts++
+	pkce.InFlight = true
+	m.pendingAuth[state] = pkce
+	expectedEpoch := pkce.Epoch
 	m.mu.Unlock()
 
-	if !ok || time.Since(pkce.CreatedAt) > 10*time.Minute || expectedEpoch != curEpoch {
-		return Session{}, ErrInvalidState
+	releaseOrWrapRetry := func(cause error) error {
+		m.mu.Lock()
+		stillRetryable := false
+		if cur, exists := m.pendingAuth[state]; exists && cur.Epoch == expectedEpoch {
+			if cur.Attempts >= maxPKCECallbackAttempts {
+				delete(m.pendingAuth, state)
+			} else {
+				cur.InFlight = false
+				m.pendingAuth[state] = cur
+				stillRetryable = true
+			}
+		}
+		m.mu.Unlock()
+		if stillRetryable {
+			return wrapCallbackRetryable(cause)
+		}
+		return cause
+	}
+	consumePending := func() {
+		m.mu.Lock()
+		delete(m.pendingAuth, state)
+		m.mu.Unlock()
 	}
 
 	reqBody, _ := json.Marshal(map[string]string{
@@ -195,20 +237,27 @@ func (m *Manager) HandleCallback(ctx context.Context, code, state string) (Sessi
 
 	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+"/api/v1/oauth/token", bytes.NewReader(reqBody))
 	if err != nil {
-		return Session{}, err
+		return Session{}, releaseOrWrapRetry(err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
 	resp, err := m.httpClient.Do(httpReq)
 	if err != nil {
-		return Session{}, err
+		// Preserve pending PKCE state (pinned to BoundCode and capped at maxPKCECallbackAttempts)
+		// on transient network/dial timeouts so refreshing the callback tab succeeds.
+		return Session{}, releaseOrWrapRetry(err)
 	}
 	defer resp.Body.Close()
 
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return Session{}, err
+		return Session{}, releaseOrWrapRetry(err)
 	}
+	if resp.StatusCode >= 500 {
+		return Session{}, releaseOrWrapRetry(fmt.Errorf("FreeLLM.net OAuth token exchange failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes))))
+	}
+	// Consume one-time PKCE state once upstream responds definitively (200 OK or 4xx invalid_grant).
+	consumePending()
 	if resp.StatusCode != http.StatusOK {
 		return Session{}, fmt.Errorf("FreeLLM.net OAuth token exchange failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
 	}

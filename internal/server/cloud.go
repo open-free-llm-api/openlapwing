@@ -10,12 +10,33 @@ import (
 	"html"
 	"log"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/open-free-llm-api/lapwing/internal/cloud"
 	"github.com/open-free-llm-api/lapwing/internal/config"
+	"github.com/open-free-llm-api/lapwing/internal/trace"
 )
+
+var urlUserInfoPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]+@`)
+
+func (s *Server) sanitizeCloudCallbackError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var secrets []string
+	if cfg := s.GetConfig(); cfg != nil && strings.TrimSpace(cfg.ProxyURL) != "" {
+		if u, parseErr := url.Parse(strings.TrimSpace(cfg.ProxyURL)); parseErr == nil && u.User != nil {
+			if pw, ok := u.User.Password(); ok && pw != "" {
+				secrets = append(secrets, pw, url.QueryEscape(pw))
+			}
+		}
+	}
+	msg := trace.Redact(err, secrets...).Error()
+	return urlUserInfoPattern.ReplaceAllString(msg, "${1}[REDACTED]@")
+}
 
 func (s *Server) Cloud() *cloud.Manager {
 	return s.cloud
@@ -188,6 +209,9 @@ func (s *Server) handleAPICloudLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAPICloudCallback(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.Method != http.MethodGet {
 		writeJSONError(w, http.StatusMethodNotAllowed, "Method Not Allowed")
 		return
@@ -215,9 +239,14 @@ func (s *Server) handleAPICloudCallback(w http.ResponseWriter, r *http.Request) 
 	_, err := s.cloud.HandleCallback(r.Context(), code, state)
 	if err != nil {
 		s.trackCloudSync("login_failed")
+		safeErrText := html.EscapeString(s.sanitizeCloudCallbackError(err))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)
-		fmt.Fprintf(w, `<!doctype html><html><body style="font-family:sans-serif;text-align:center;padding:60px"><h2>FreeLLM.net Authorization Failed</h2><p>%s</p></body></html>`, html.EscapeString(err.Error()))
+		if errors.Is(err, cloud.ErrCallbackRetryable) {
+			fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><title>FreeLLM.net Authorization Failed</title></head><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;text-align:center;padding:56px 24px;color:#1e293b;max-width:560px;margin:0 auto;line-height:1.6"><h2 style="margin-bottom:12px">FreeLLM.net Authorization Failed</h2><p style="color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px 14px;font-family:monospace;font-size:13px;word-break:break-word">%s</p><p style="font-size:14px;color:#475569;margin-top:16px">Your browser signed in to FreeLLM.net, but the local OpenLapwing service could not reach FreeLLM.net directly (for example, if your ISP blocks certain Cloudflare edge IPs or your browser uses a separate VPN extension / DNS-over-HTTPS).</p><p style="font-size:13px;color:#64748b">You can click <b>Retry Token Exchange</b> below, or configure a local proxy in <b>OpenLapwing &rarr; Settings &rarr; Upstream HTTP / SOCKS5 Proxy URL</b> (e.g. <code>http://127.0.0.1:7890</code>) and then click Retry without signing in again.</p><div style="margin-top:22px;display:flex;gap:12px;justify-content:center"><button onclick="window.location.reload()" style="padding:10px 20px;border-radius:10px;border:none;background:#7c3aed;color:#fff;font-weight:600;font-size:14px;cursor:pointer">Retry Token Exchange</button><a href="/" style="padding:10px 18px;border-radius:10px;border:1px solid #cbd5e1;color:#334155;text-decoration:none;font-size:14px">Open Dashboard</a></div></body></html>`, safeErrText)
+			return
+		}
+		fmt.Fprintf(w, `<!doctype html><html><body style="font-family:sans-serif;text-align:center;padding:60px"><h2>FreeLLM.net Authorization Failed</h2><p>%s</p></body></html>`, safeErrText)
 		return
 	}
 
@@ -230,7 +259,7 @@ func (s *Server) handleAPICloudCallback(w http.ResponseWriter, r *http.Request) 
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(`<!doctype html><html><body style="font-family:sans-serif;text-align:center;padding:60px"><h2>Sign-In Successful</h2><p>Connected to FreeLLM.net. You can return to Lapwing.</p><script>setTimeout(function(){window.close()},1200);</script></body></html>`))
+	_, _ = w.Write([]byte(`<!doctype html><html><body style="font-family:sans-serif;text-align:center;padding:60px"><h2>Sign-In Successful</h2><p>Connected to FreeLLM.net. You can return to Lapwing.</p><script>if(window.history&&window.history.replaceState){window.history.replaceState(null,"","/api/cloud/callback");}setTimeout(function(){window.close()},1200);</script></body></html>`))
 }
 
 func (s *Server) handleAPICloudSync(w http.ResponseWriter, r *http.Request) {
