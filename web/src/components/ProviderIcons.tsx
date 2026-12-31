@@ -446,8 +446,52 @@ export const MistralIcon: React.FC<{ className?: string }> = ({ className = 'w-5
   </svg>
 )
 
+export const VolcengineIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 2.5L3 19.5h6.1L12 13.8V2.5Z" fill="#1664FF" />
+    <path d="M12 2.5v11.3l2.9 5.7H21L12 2.5Z" fill="#00B2FF" />
+    <path d="M12 10.6L8.4 19.5h7.2L12 10.6Z" fill="#FF6A00" />
+  </svg>
+)
+
+export const KiloCodeIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="2" y="2" width="20" height="20" rx="5" fill="#18181B" />
+    <path d="M7.2 6.5h2.7v4.7l4.4-4.7h3.3l-4.8 5 5.1 6h-3.4l-3.7-4.4-.9.9v3.5H7.2v-11Z" fill="#FACC15" />
+  </svg>
+)
+
+export const AgnesAiIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="2" y="2" width="20" height="20" rx="5" fill="#6D28D9" />
+    <path d="M12 6.2L17.4 17.8h-2.7l-1.1-2.5h-3.2l-1.1 2.5H6.6L12 6.2Zm0 3.7l-1.1 2.8h2.2L12 9.9Z" fill="#FFFFFF" />
+    <circle cx="17.3" cy="6.8" r="1.4" fill="#C4B5FD" />
+  </svg>
+)
+
 export const getProviderIcon = (id: string, className = 'w-4 h-4 shrink-0') => {
   const lower = id?.toLowerCase() || ''
+  if (
+    lower.includes('volcengine') ||
+    lower.includes('volces.com') ||
+    lower.includes('byteplus') ||
+    lower.includes('doubao') ||
+    /(?:^|[-_/])ark(?:$|[-_/])/.test(lower)
+  ) {
+    return <VolcengineIcon className={className} />
+  }
+  if (
+    lower.includes('kilocode') ||
+    lower.includes('kilo-code') ||
+    lower.includes('kilo_code') ||
+    lower.includes('kilo.ai') ||
+    lower === 'kilo'
+  ) {
+    return <KiloCodeIcon className={className} />
+  }
+  if (lower.includes('agnes')) {
+    return <AgnesAiIcon className={className} />
+  }
   if (lower.includes('seeapi') || lower.includes('see-api') || lower.includes('see_api')) {
     return <SeeApiIcon className={className} />
   }

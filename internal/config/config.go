@@ -1188,6 +1188,10 @@ func DetectSystemLanguage() string {
 
 const macLaunchAgentLabel = "net.freellm.lapwing"
 
+// buildDarwinLaunchAgentPlist generates the macOS LaunchAgent plist for login auto-start.
+// Includes AssociatedBundleIdentifiers matching CFBundleIdentifier ("net.freellm.lapwing") per Apple's
+// launchd.plist(5) & Background Task Management spec so macOS System Settings -> Login Items displays
+// the OpenLapwing.app bundle name and AppIcon.icns instead of a generic Unix "exec" terminal icon.
 func buildDarwinLaunchAgentPlist(exe string) (string, error) {
 	var escExe bytes.Buffer
 	if err := xml.EscapeText(&escExe, []byte(exe)); err != nil {
@@ -1199,6 +1203,10 @@ func buildDarwinLaunchAgentPlist(exe string) (string, error) {
 <dict>
     <key>Label</key>
     <string>%s</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <array>
+        <string>%s</string>
+    </array>
     <key>ProgramArguments</key>
     <array>
         <string>%s</string>
@@ -1207,7 +1215,7 @@ func buildDarwinLaunchAgentPlist(exe string) (string, error) {
     <true/>
 </dict>
 </plist>
-`, macLaunchAgentLabel, escExe.String()), nil
+`, macLaunchAgentLabel, macLaunchAgentLabel, escExe.String()), nil
 }
 
 func syncDarwinLaunchAtLogin(home, exe string, enabled bool) error {
@@ -1274,6 +1282,11 @@ func resolveLaunchAtLoginExecutable(exe, goos, appImageEnv string) string {
 	return exe
 }
 
+func isBundledDarwinAppExecutable(exe string) bool {
+	clean := filepath.ToSlash(strings.TrimSpace(exe))
+	return strings.Contains(clean, ".app/Contents/MacOS/")
+}
+
 // SyncLaunchAtLogin updates OS auto-start configuration (macOS LaunchAgents, Windows Run registry, or Linux XDG autostart).
 func SyncLaunchAtLogin(enabled bool) error {
 	exe, err := os.Executable()
@@ -1283,9 +1296,20 @@ func SyncLaunchAtLogin(enabled bool) error {
 	if strings.Contains(exe, ".test") {
 		return nil
 	}
+	// Never overwrite the user's real OS login items from ephemeral/dev sessions (make run-desktop / make tmp-desktop).
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("GATEWAY_ENV")), "development") ||
+		strings.TrimSpace(os.Getenv("GATEWAY_DATA_DIR")) != "" ||
+		strings.TrimSpace(os.Getenv("GATEWAY_HOME")) != "" {
+		return nil
+	}
 	home := getHomeDir()
 	switch runtime.GOOS {
 	case "darwin":
+		// Skip registering bare CLI/dev binaries (e.g. ./bin/lapwing-desktop outside an .app bundle),
+		// which lack Info.plist/AppIcon.icns and show up in macOS Login Items with a generic "exec" icon.
+		if enabled && !isBundledDarwinAppExecutable(exe) {
+			return nil
+		}
 		return syncDarwinLaunchAtLogin(home, exe, enabled)
 	case "windows":
 		return syncWindowsLaunchAtLogin(exe, enabled)

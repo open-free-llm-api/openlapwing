@@ -59,6 +59,9 @@ import {
   OpenAIIcon,
   GroqIcon,
   MistralIcon,
+  VolcengineIcon,
+  KiloCodeIcon,
+  AgnesAiIcon,
   OpenCodeMark,
   FalIcon,
   KieIcon,
@@ -519,11 +522,13 @@ const hasUnfilledCloudflareAccountID = (rawUrl?: string): boolean =>
 type ProviderPresetId =
   | 'deepseek'
   | 'anthropic'
-  | 'openai_chat'
-  | 'openai_responses'
+  | 'openai'
+  | 'volcengine'
   | 'openrouter'
+  | 'kilocode'
   | 'groq'
   | 'mistral'
+  | 'agnes'
   | 'opencode'
   | 'opencode_go'
   | 'aistudio'
@@ -539,6 +544,10 @@ type ProviderPresetId =
 const VERTEX_AI_GUIDE_URL = 'https://openlapwing.org/guides/claude-code-vertex-ai/'
 const ANTHROPIC_KEYS_URL = 'https://console.anthropic.com/settings/keys'
 const OPENAI_KEYS_URL = 'https://platform.openai.com/api-keys'
+const VOLCENGINE_ARK_KEYS_URL = 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey'
+const BYTEPLUS_ARK_KEYS_URL = 'https://console.byteplus.com/ark'
+const KILO_CODE_KEYS_URL = 'https://app.kilo.ai'
+const AGNES_AI_KEYS_URL = 'https://platform.agnes-ai.com'
 
 const VertexFieldHelpTip: React.FC<{
   text: string
@@ -605,6 +614,18 @@ const resolveProviderKeyGuideUrl = (p: {
   if (p.preset === 'mistral' || url.includes('mistral.ai')) {
     return `${buildFreeLLMProviderUrl('mistral-ai', 'get_key')}#quick-start`
   }
+  if (url.includes('bytepluses.com')) {
+    return BYTEPLUS_ARK_KEYS_URL
+  }
+  if (p.preset === 'volcengine' || url.includes('volces.com')) {
+    return VOLCENGINE_ARK_KEYS_URL
+  }
+  if (p.preset === 'kilocode' || url.includes('kilo.ai') || url.includes('kilocode.ai')) {
+    return KILO_CODE_KEYS_URL
+  }
+  if (p.preset === 'agnes' || url.includes('agnes-ai.com')) {
+    return AGNES_AI_KEYS_URL
+  }
   if (isVertexProviderType(type)) {
     if (!url || isOfficialVertexHostURL(url)) {
       return VERTEX_AI_GUIDE_URL
@@ -619,7 +640,7 @@ const resolveProviderKeyGuideUrl = (p: {
   }
   if (
     url.includes('api.openai.com') ||
-    (!url && (p.preset === 'openai_chat' || p.preset === 'openai_responses' || type === 'openai_responses'))
+    (!url && (p.preset === 'openai' || type === 'openai_responses'))
   ) {
     return OPENAI_KEYS_URL
   }
@@ -634,6 +655,9 @@ const inferProviderPreset = (type?: string, baseURL?: string, name?: string): Pr
   if (t === 'google_ai_studio' || t === 'ai_studio') return 'aistudio'
   if (u.includes('opencode.ai/inference/go') || u.includes('opencode.ai/zen/go')) return 'opencode_go'
   if (u.includes('opencode.ai/zen') || u.includes('opencode.ai/inference')) return 'opencode'
+  if (u.includes('volces.com') || u.includes('bytepluses.com')) return 'volcengine'
+  if (u.includes('kilo.ai') || u.includes('kilocode.ai')) return 'kilocode'
+  if (u.includes('agnes-ai.com')) return 'agnes'
   if (u.includes('deepseek.com')) return 'deepseek'
   if (t === 'openrouter' || u.includes('openrouter.ai')) return 'openrouter'
   if (u.includes('groq.com')) return 'groq'
@@ -645,9 +669,11 @@ const inferProviderPreset = (type?: string, baseURL?: string, name?: string): Pr
   if (t === 'replicate' || u.includes('replicate.com')) return 'replicate'
   if (t === 'seeapi' || t === 'see_api' || u.includes('seeapi.com')) return 'seeapi'
   if (t === 'anthropic' || t === 'anthropic_messages' || t === 'anthropic_compatible' || u.includes('anthropic.com')) return 'anthropic'
-  if (t === 'openai_responses' || t === 'responses') return 'openai_responses'
-  if (u.includes('api.openai.com')) return 'openai_chat'
+  if (t === 'openai_responses' || t === 'responses' || u.includes('api.openai.com')) return 'openai'
   if (!u && n) {
+    if (n === 'volcengine' || n.startsWith('volcengine-') || n === 'ark' || n.startsWith('ark-')) return 'volcengine'
+    if (n === 'kilo-code' || n.startsWith('kilo-code-') || n === 'kilocode' || n.startsWith('kilocode-')) return 'kilocode'
+    if (n === 'agnes' || n.startsWith('agnes-')) return 'agnes'
     if (n === 'openrouter' || n.startsWith('openrouter-')) return 'openrouter'
     if (n === 'nvidia' || n.startsWith('nvidia-')) return 'nvidia'
     if (n === 'cloudflare' || n.startsWith('cloudflare-')) return 'cloudflare'
@@ -660,7 +686,7 @@ const inferProviderPreset = (type?: string, baseURL?: string, name?: string): Pr
     if (n === 'deepseek' || n.startsWith('deepseek-')) return 'deepseek'
     if (n === 'opencode-go' || n.startsWith('opencode-go-')) return 'opencode_go'
     if (n === 'opencode' || n.startsWith('opencode-')) return 'opencode'
-    if (n === 'openai' || n.startsWith('openai-')) return 'openai_chat'
+    if (n === 'openai' || n.startsWith('openai-')) return 'openai'
   }
   return null
 }
@@ -677,13 +703,13 @@ const resolveEffectivePreset = (opts: {
   if (isVertexProviderType(t)) return 'vertex'
   if (isAiStudioProviderType(t)) return 'aistudio'
   if (t === 'anthropic' || t === 'anthropic_messages' || t === 'anthropic_compatible') {
-    if (inferred === 'opencode_go' || inferred === 'opencode') return inferred
-    if (opts.preset === 'opencode_go' || opts.preset === 'opencode') return opts.preset
+    if (inferred === 'opencode_go' || inferred === 'opencode' || inferred === 'volcengine') return inferred
+    if (opts.preset === 'opencode_go' || opts.preset === 'opencode' || opts.preset === 'volcengine') return opts.preset
     return 'anthropic'
   }
   if (rawT === 'openrouter') return 'openrouter'
   if (rawT === 'nvidia') return 'nvidia'
-  if (inferred && inferred !== 'openai_responses') return inferred
+  if (inferred) return inferred
   if (
     opts.preset &&
     opts.preset !== 'vertex' &&
@@ -713,6 +739,7 @@ const resolveDefaultBaseURL = (opts: {
   if (t === 'anthropic' || t === 'anthropic_messages' || t === 'anthropic_compatible') {
     if (opts.preset === 'opencode_go') return 'https://opencode.ai/inference/go/anthropic/v1'
     if (opts.preset === 'opencode') return 'https://opencode.ai/zen/v1'
+    if (opts.preset === 'volcengine') return 'https://ark.cn-beijing.volces.com/api/compatible'
     return 'https://api.anthropic.com'
   }
   if (rawT === 'openrouter' || opts.preset === 'openrouter') {
@@ -724,6 +751,12 @@ const resolveDefaultBaseURL = (opts: {
   switch (opts.preset) {
     case 'deepseek':
       return 'https://api.deepseek.com/v1'
+    case 'volcengine':
+      return 'https://ark.cn-beijing.volces.com/api/v3'
+    case 'kilocode':
+      return 'https://ai-gateway.kilo.ai/api/v1'
+    case 'agnes':
+      return 'https://apihub.agnes-ai.com/v1'
     case 'groq':
       return 'https://api.groq.com/openai/v1'
     case 'mistral':
@@ -742,8 +775,7 @@ const resolveDefaultBaseURL = (opts: {
       return 'https://api.replicate.com/v1'
     case 'seeapi':
       return 'https://api.seeapi.com/v1'
-    case 'openai_chat':
-    case 'openai_responses':
+    case 'openai':
       return 'https://api.openai.com/v1'
   }
   return 'https://api.openai.com/v1'
@@ -765,12 +797,41 @@ const isKnownOpenAIPresetBaseURL = (rawUrl?: string): boolean => {
   const u = (rawUrl || '').trim().replace(/\/+$/, '').toLowerCase()
   return (
     u === 'https://api.deepseek.com/v1' ||
+    u === 'https://ark.cn-beijing.volces.com/api/v3' ||
+    u === 'https://ark.cn-beijing.volces.com/api/coding/v3' ||
+    u === 'https://ark.cn-beijing.volces.com/api/plan/v3' ||
+    u === 'https://ai-gateway.kilo.ai/api/v1' ||
+    u === 'https://api.kilo.ai/api/gateway' ||
+    u === 'https://apihub.agnes-ai.com/v1' ||
     u === 'https://openrouter.ai/api/v1' ||
     u === 'https://api.groq.com/openai/v1' ||
     u === 'https://api.mistral.ai/v1' ||
     u === 'https://integrate.api.nvidia.com/v1' ||
     hasUnfilledCloudflareAccountID(rawUrl)
   )
+}
+
+const resolveVolcenginePlanMode = (rawUrl?: string): 'payg' | 'coding' | 'agent' => {
+  const lower = (rawUrl || '').trim().toLowerCase().replace(/\/+$/, '')
+  if (lower.includes('/api/coding')) return 'coding'
+  if (lower.includes('/api/plan')) return 'agent'
+  return 'payg'
+}
+
+const buildVolcenginePlanBaseURL = (currentBaseURL: string, plan: 'payg' | 'coding' | 'agent', protocolType: string): string => {
+  let origin = 'https://ark.cn-beijing.volces.com'
+  try {
+    const parsed = new URL(currentBaseURL.trim())
+    if (parsed.hostname.toLowerCase().endsWith('.volces.com') || parsed.hostname.toLowerCase().endsWith('.bytepluses.com')) {
+      origin = `${parsed.protocol}//${parsed.host}`
+    }
+  } catch {
+    // keep default Beijing Ark origin
+  }
+  const isAnth = protocolType.trim().toLowerCase().startsWith('anthropic')
+  if (plan === 'coding') return isAnth ? `${origin}/api/coding` : `${origin}/api/coding/v3`
+  if (plan === 'agent') return isAnth ? `${origin}/api/plan` : `${origin}/api/plan/v3`
+  return isAnth ? `${origin}/api/compatible` : `${origin}/api/v3`
 }
 
 const resolveBaseURLOnProtocolChange = (
@@ -780,6 +841,10 @@ const resolveBaseURLOnProtocolChange = (
 ): string => {
   const trimmed = currentBaseURL.trim()
   const lower = trimmed.toLowerCase()
+
+  if (lower.includes('.volces.com') || lower.includes('.bytepluses.com')) {
+    return buildVolcenginePlanBaseURL(trimmed, resolveVolcenginePlanMode(trimmed), nextType)
+  }
 
   if (nextType === 'anthropic' && lower.includes('opencode.ai/inference/go/openai/v1')) {
     return trimmed.replace(/opencode\.ai\/inference\/go\/openai\/v1/i, 'opencode.ai/inference/go/anthropic/v1')
@@ -863,6 +928,11 @@ const resolveApiKeyPlaceholder = (opts: {
   if (preset === 'anthropic' || u.includes('anthropic.com')) return 'sk-ant-...'
   if (preset === 'openrouter' || u.includes('openrouter.ai')) return 'sk-or-...'
   if (preset === 'groq' || u.includes('groq.com')) return 'gsk_...'
+  if (preset === 'volcengine' || u.includes('volces.com') || u.includes('bytepluses.com')) {
+    return 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
+  }
+  if (preset === 'kilocode' || u.includes('kilo.ai') || u.includes('kilocode.ai')) return 'Kilo API key...'
+  if (preset === 'agnes' || u.includes('agnes-ai.com')) return 'sk-...'
   if (preset === 'mistral' || u.includes('mistral.ai')) return 'Mistral API key...'
   if (preset === 'nvidia' || u.includes('nvidia.com')) return 'nvapi-...'
   if (preset === 'cloudflare' || u.includes('cloudflare.com')) return 'cf_...'
@@ -884,9 +954,16 @@ const resolveModelsPlaceholder = (opts: {
       return 'deepseek-chat, deepseek-reasoner'
     case 'anthropic':
       return 'claude-sonnet-4-6, claude-opus-4-6'
-    case 'openai_chat':
-    case 'openai_responses':
-      return 'gpt-5.4, gpt-5.4-mini'
+    case 'openai':
+      return 'gpt-5.4, gpt-5.3-codex, gpt-5.4-mini'
+    case 'volcengine':
+      return (opts.baseURL || '').toLowerCase().includes('/api/coding')
+        ? 'ark-code-latest, doubao-seed-2-0-pro-260215, deepseek-v4-1-flash-260115'
+        : 'doubao-seed-2-0-pro-260215, deepseek-v4-1-flash-260115'
+    case 'kilocode':
+      return 'kilo-auto/efficient, kilo-auto/free, anthropic/claude-sonnet-4.6'
+    case 'agnes':
+      return 'agnes-3.0-flash, agnes-2.5-flash, agnes-video-3.0-preview'
     case 'openrouter':
       return 'openai/gpt-4o-mini, anthropic/claude-sonnet-4'
     case 'groq':
@@ -4067,6 +4144,30 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
       } else if (lowerNameForIcon.includes('groq') || lowerBaseForIcon.includes('groq.com')) {
         icon = <GroqIcon className="w-5 h-5 shrink-0" />
         typeLabel = 'Groq'
+      } else if (
+        lowerBaseForIcon.includes('volces.com') ||
+        lowerBaseForIcon.includes('bytepluses.com') ||
+        lowerNameForIcon.includes('volcengine') ||
+        lowerNameForIcon.includes('doubao') ||
+        /(?:^|[-_/])ark(?:$|[-_/])/.test(lowerNameForIcon)
+      ) {
+        icon = <VolcengineIcon className="w-5 h-5 shrink-0" />
+        typeLabel = lowerBaseForIcon.includes('bytepluses.com')
+          ? 'BytePlus Ark'
+          : lowerBaseForIcon.includes('/api/coding')
+            ? 'Volcengine Coding'
+            : 'Volcengine Ark'
+      } else if (
+        lowerBaseForIcon.includes('kilo.ai') ||
+        lowerBaseForIcon.includes('kilocode.ai') ||
+        lowerNameForIcon.includes('kilo-code') ||
+        lowerNameForIcon.includes('kilocode')
+      ) {
+        icon = <KiloCodeIcon className="w-5 h-5 shrink-0" />
+        typeLabel = 'Kilo Code'
+      } else if (lowerBaseForIcon.includes('agnes-ai.com') || lowerNameForIcon.includes('agnes')) {
+        icon = <AgnesAiIcon className="w-5 h-5 shrink-0" />
+        typeLabel = 'Agnes AI'
       } else if (lowerNameForIcon.includes('mistral') || lowerBaseForIcon.includes('mistral.ai')) {
         icon = <MistralIcon className="w-5 h-5 shrink-0" />
         typeLabel = 'Mistral AI'
@@ -4536,20 +4637,25 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         setFormType('anthropic')
         setFormBaseURL('https://api.anthropic.com')
         break
-      case 'openai_chat':
-        setFormName(nextUniqueProviderName('openai-chat'))
+      case 'openai':
+        setFormName(nextUniqueProviderName('openai'))
         setFormType('openai_chat')
         setFormBaseURL('https://api.openai.com/v1')
         break
-      case 'openai_responses':
-        setFormName(nextUniqueProviderName('openai-responses'))
-        setFormType('openai_responses')
-        setFormBaseURL('https://api.openai.com/v1')
+      case 'volcengine':
+        setFormName(nextUniqueProviderName('volcengine'))
+        setFormType('openai_chat')
+        setFormBaseURL('https://ark.cn-beijing.volces.com/api/v3')
         break
       case 'openrouter':
         setFormName(nextUniqueProviderName('openrouter'))
         setFormType('openai_chat')
         setFormBaseURL('https://openrouter.ai/api/v1')
+        break
+      case 'kilocode':
+        setFormName(nextUniqueProviderName('kilo-code'))
+        setFormType('openai_chat')
+        setFormBaseURL('https://ai-gateway.kilo.ai/api/v1')
         break
       case 'groq':
         setFormName(nextUniqueProviderName('groq'))
@@ -4560,6 +4666,11 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         setFormName(nextUniqueProviderName('mistral-ai'))
         setFormType('openai_chat')
         setFormBaseURL('https://api.mistral.ai/v1')
+        break
+      case 'agnes':
+        setFormName(nextUniqueProviderName('agnes-ai'))
+        setFormType('openai_chat')
+        setFormBaseURL('https://apihub.agnes-ai.com/v1')
         break
       case 'opencode':
         setFormName(nextUniqueProviderName('opencode'))
@@ -7824,8 +7935,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
         const presetEntries: { id: ProviderPresetId; label: string; icon: React.ReactNode }[] = [
           { id: 'deepseek', label: 'DeepSeek', icon: <DeepSeekIcon className="w-3.5 h-3.5 shrink-0" /> },
           { id: 'anthropic', label: 'Anthropic', icon: <AnthropicIcon className="w-3.5 h-3.5 shrink-0" /> },
-          { id: 'openai_chat', label: 'OpenAI (Chat)', icon: <OpenAIIcon className="w-3.5 h-3.5 shrink-0" /> },
-          { id: 'openai_responses', label: 'OpenAI (Responses)', icon: <OpenAIIcon className="w-3.5 h-3.5 shrink-0" /> },
+          { id: 'openai', label: 'OpenAI', icon: <OpenAIIcon className="w-3.5 h-3.5 shrink-0" /> },
+          { id: 'volcengine', label: t('providers.preset_volcengine'), icon: <VolcengineIcon className="w-3.5 h-3.5 shrink-0" /> },
           { id: 'openrouter', label: 'OpenRouter', icon: <OpenRouterIcon className="w-3.5 h-3.5 shrink-0" /> },
           { id: 'groq', label: 'Groq', icon: <GroqIcon className="w-3.5 h-3.5 shrink-0" /> },
           { id: 'mistral', label: 'Mistral AI', icon: <MistralIcon className="w-3.5 h-3.5 shrink-0" /> },
@@ -8116,6 +8227,91 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                           setFormBaseURL((prev) => resolveBaseURLOnProtocolChange(next, prev, formLocation))
                         }}
                       />
+                    </div>
+                  )}
+
+                  {selectedPreset === 'openai' && isPresetSummaryCompact && (
+                    <div>
+                      <label className="block font-semibold text-label-slate-700 mb-1">
+                        {t('providers.openai_api_mode_label')}
+                      </label>
+                      <div
+                        role="tablist"
+                        aria-label={t('providers.openai_api_mode_label')}
+                        className="grid grid-cols-2 p-[2px] h-[30px] rounded-[9px] bg-slate-200/75 dark:bg-canvas/90 ring-1 ring-inset ring-black/[0.05] dark:ring-white/[0.06] select-none"
+                      >
+                        {(
+                          [
+                            { value: 'openai_chat', label: 'Chat Completions', baseName: 'openai' },
+                            { value: 'openai_responses', label: 'Responses API', baseName: 'openai-responses' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = formType === opt.value
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              onClick={() => {
+                                setFormType(opt.value)
+                                if (/^openai(?:-(?:chat|responses))?(?:-\d+)?$/.test(formName.trim())) {
+                                  setFormName(nextUniqueProviderName(opt.baseName))
+                                }
+                              }}
+                              className={`w-full h-full rounded-[7px] text-xs font-medium leading-none transition-all duration-150 cursor-pointer ${active
+                                ? 'bg-white dark:bg-slate-100 text-label-slate-900 shadow-[0_1px_2px_rgba(0,0,0,0.09),0_0_0_0.5px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
+                                : 'text-label-slate-500 dark:text-zinc-400 hover:text-label-slate-800 dark:hover:text-zinc-200'
+                                }`}
+                            >
+                              {opt.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedPreset === 'volcengine' && (
+                    <div>
+                      <label className="block font-semibold text-label-slate-700 mb-1">
+                        {t('providers.ark_plan_mode_label')}
+                      </label>
+                      <div
+                        role="tablist"
+                        aria-label={t('providers.ark_plan_mode_label')}
+                        className="grid grid-cols-3 p-[2px] h-[30px] rounded-[9px] bg-slate-200/75 dark:bg-canvas/90 ring-1 ring-inset ring-black/[0.05] dark:ring-white/[0.06] select-none"
+                      >
+                        {(
+                          [
+                            { id: 'payg', label: t('providers.ark_plan_payg'), baseName: 'volcengine' },
+                            { id: 'coding', label: t('providers.ark_plan_coding'), baseName: 'volcengine-coding' },
+                            { id: 'agent', label: t('providers.ark_plan_agent'), baseName: 'volcengine-plan' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = resolveVolcenginePlanMode(formBaseURL) === opt.id
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              onClick={() => {
+                                setFormBaseURL((prev) => buildVolcenginePlanBaseURL(prev, opt.id, formType))
+                                if (/^volcengine(?:-(?:coding|plan))?(?:-\d+)?$/.test(formName.trim())) {
+                                  setFormName(nextUniqueProviderName(opt.baseName))
+                                }
+                              }}
+                              className={`w-full h-full px-1.5 truncate rounded-[7px] text-[11px] font-medium leading-none transition-all duration-150 cursor-pointer ${active
+                                ? 'bg-white dark:bg-slate-100 text-label-slate-900 shadow-[0_1px_2px_rgba(0,0,0,0.09),0_0_0_0.5px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.12)]'
+                                : 'text-label-slate-500 dark:text-zinc-400 hover:text-label-slate-800 dark:hover:text-zinc-200'
+                                }`}
+                            >
+                              {opt.label}
+                            </button>
+                          )
+                        })}
+                      </div>
                     </div>
                   )}
 

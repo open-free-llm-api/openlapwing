@@ -64,7 +64,9 @@ export function getModelCategoryInfo(name: string): ModelCategoryInfo {
     nl.includes('chatterbox') ||
     nl.includes('f5-tts') ||
     nl.includes('dia-tts') ||
-    nl.includes('playai-tts')
+    nl.includes('playai-tts') ||
+    nl.includes('doubao-seed-audio') ||
+    nl.includes('seed-audio')
   ) {
     return {
       type: 'tts',
@@ -137,6 +139,14 @@ export function getModelCategoryInfo(name: string): ModelCategoryInfo {
       badgeStyle: 'bg-indigo-50 text-label-indigo-700 border-indigo-200/80',
     }
   }
+  const isChatVisionOcr =
+    nl.includes('deepseek-ocr') ||
+    nl.endsWith('/deepseek-ocr') ||
+    nl.includes('got-ocr-chat') ||
+    nl.includes('olmocr') ||
+    nl.includes('dots.ocr')
+  const isDedicatedOcr = !isChatVisionOcr && (nl.includes('-ocr') || nl.includes('ocr-') || nl.includes('/ocr'))
+  const is3dGen = hasBoundaryToken(nl, 'seed3d') || nl.includes('3d-generation') || nl.includes('-3d-gen')
   if (
     nl.includes('embedding') ||
     nl.includes('nv-embed') ||
@@ -146,9 +156,8 @@ export function getModelCategoryInfo(name: string): ModelCategoryInfo {
     nl.includes('/embed') ||
     nl.includes('rerank') ||
     nl.includes('moderation') ||
-    nl.includes('-ocr') ||
-    nl.includes('ocr-') ||
-    nl.includes('/ocr') ||
+    isDedicatedOcr ||
+    is3dGen ||
     nl.includes('detector') ||
     nl.includes('classifier')
   ) {
@@ -161,7 +170,7 @@ export function getModelCategoryInfo(name: string): ModelCategoryInfo {
       nl.includes('embed-') ||
       nl.includes('/embed')
     const isModeration = nl.includes('moderation')
-    const isOcr = nl.includes('-ocr') || nl.includes('ocr-') || nl.includes('/ocr')
+    const isOcr = isDedicatedOcr
     const label = isRerank
       ? 'Rerank'
       : isEmbed

@@ -374,6 +374,12 @@ func TestLaunchAtLoginEscapingAndLabelAlignment(t *testing.T) {
 	if !strings.Contains(plistStr, "<string>net.freellm.lapwing</string>") {
 		t.Fatalf("plist Label not aligned with CFBundleIdentifier:\n%s", plistStr)
 	}
+	if !strings.Contains(plistStr, "<key>AssociatedBundleIdentifiers</key>") {
+		t.Fatalf("plist missing AssociatedBundleIdentifiers for macOS Login Items icon association:\n%s", plistStr)
+	}
+	if !isBundledDarwinAppExecutable(exeWithSpecials) || isBundledDarwinAppExecutable("/opt/lapwing/bin/lapwing-desktop") {
+		t.Fatalf("unexpected isBundledDarwinAppExecutable classification")
+	}
 	if !strings.Contains(plistStr, "Lapwing &amp; &lt;Gateway&gt;.app") {
 		t.Fatalf("plist exe path not XML-escaped:\n%s", plistStr)
 	}
