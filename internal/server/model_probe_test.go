@@ -1536,6 +1536,7 @@ func TestFetchModelsFiltersProprietarySupportedEndpoints(t *testing.T) {
 				{"id": "qwen/qwen4-35b-a3b"},
 				{"id": "nvidia/nemotron-3.5-decision-8b", "supported_endpoints": ["/v1/decisions", "/v1/systemone"]},
 				{"id": "perplexity-ai/pplx-decider-v1.3", "supported_endpoints": ["/v1/decisions"]},
+				{"id": "vendor/systemone-only", "supported_endpoints": ["/v1/systemone"]},
 				{"id": "vendor/error-messages-only", "supported_endpoints": ["/v1/error-messages"]},
 				{"id": "vendor/messages-count-only", "supported_endpoints": ["/v1/messages-count"]},
 				{"id": "z-ai/glm-5.3-flash", "supported_endpoints": ["/v1/chat/completions"]},
@@ -1559,7 +1560,7 @@ func TestFetchModelsFiltersProprietarySupportedEndpoints(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"qwen/qwen4-35b-a3b", "z-ai/glm-5.3-flash", "openai/bare-responses", "anthropic/bare-messages"}
+	want := []string{"qwen/qwen4-35b-a3b", "nvidia/nemotron-3.5-decision-8b", "perplexity-ai/pplx-decider-v1.3", "z-ai/glm-5.3-flash", "openai/bare-responses", "anthropic/bare-messages"}
 	if len(got.Models) != len(want) {
 		t.Fatalf("expected %v, got %v", want, got.Models)
 	}

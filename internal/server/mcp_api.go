@@ -51,14 +51,25 @@ func (b serverMCPBackend) ListModels(modality string) []mcp.ModelInfo {
 				continue
 			}
 			mod := string(config.DetectModelModality(mTrim))
-			if want != "" && want != "all" && mod != want {
+			lm := strings.ToLower(mTrim)
+			// OpenAI's gpt-6-luna is primarily a general chat model (/v1/responses & /v1/chat/completions)
+			// that also natively serves POST /v1/decisions on official OpenAI endpoints (https://platform.openai.com/docs/api-reference/decisions).
+			// Expose it when an MCP coding agent queries list_models({"modality":"decision"}).
+			rawBase := strings.ToLower(strings.TrimSpace(prov.BaseURL))
+			isOfficialOAI := rawBase == "" || strings.Contains(rawBase, "api.openai.com") || strings.Contains(rawBase, "127.0.0.1") || strings.Contains(rawBase, "localhost")
+			isDualDecision := want == "decision" && isOfficialOAI && (lm == "gpt-6-luna" || strings.HasSuffix(lm, "/gpt-6-luna") || strings.HasPrefix(lm, "gpt-6-luna-20"))
+			if want != "" && want != "all" && mod != want && !isDualDecision {
 				continue
 			}
 			st, hasSt := config.LookupModelStatus(prov.ModelStatus, mTrim)
 			if hasSt && st.IsServingDisabledForModel(mTrim) {
 				continue
 			}
-			avail := mod != "chat" || (hasSt && st.IsVerifiedHealthyAndEnabled())
+			effMod := mod
+			if isDualDecision {
+				effMod = "decision"
+			}
+			avail := mod != "chat" || isDualDecision || (hasSt && st.IsVerifiedHealthyAndEnabled())
 			key := strings.ToLower(mTrim)
 			if existing, ok := seen[key]; ok {
 				found := false
@@ -78,7 +89,7 @@ func (b serverMCPBackend) ListModels(modality string) []mcp.ModelInfo {
 			}
 			seen[key] = &mcp.ModelInfo{
 				ID:        mTrim,
-				Modality:  mod,
+				Modality:  effMod,
 				Providers: []string{prov.Name},
 				Available: avail,
 			}
@@ -186,6 +197,14 @@ func (b serverMCPBackend) TranscribeAudio(ctx context.Context, req model.AudioTr
 
 func (b serverMCPBackend) GenerateMusic(ctx context.Context, req model.MusicGenRequest) (*model.MusicGenResponse, error) {
 	return b.s.router.ExecuteMusicGen(ctx, req)
+}
+
+func (b serverMCPBackend) GenerateEmbeddings(ctx context.Context, req model.EmbeddingRequest) (*model.EmbeddingResponse, error) {
+	return b.s.router.ExecuteEmbeddings(ctx, req)
+}
+
+func (b serverMCPBackend) EvaluateDecisions(ctx context.Context, req model.DecisionRequest) (*model.DecisionResponse, error) {
+	return b.s.router.ExecuteDecisions(ctx, req)
 }
 
 func (b serverMCPBackend) CreateMediaTask(ctx context.Context, req model.MediaTaskRequest) (*model.MediaTask, error) {

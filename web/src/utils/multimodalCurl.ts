@@ -1,4 +1,4 @@
-export type CurlModality = 'chat' | 'image' | 'tts' | 'transcribe' | 'music' | 'video' | 'other'
+export type CurlModality = 'chat' | 'image' | 'tts' | 'transcribe' | 'music' | 'video' | 'embedding' | 'decision' | 'other'
 
 export interface MultimodalCurlOptions {
   baseOrigin: string
@@ -7,6 +7,10 @@ export interface MultimodalCurlOptions {
   hasApiKey?: boolean
   targetProvider?: string
   prompt?: string
+  secondText?: string
+  dimensions?: number
+  encodingFormat?: string
+  decisionPayload?: Record<string, unknown>
   size?: string
   aspectRatio?: string
   n?: number
@@ -41,6 +45,10 @@ export function multimodalEndpointPath(modality: CurlModality): string {
       return '/v1/audio/music'
     case 'video':
       return '/v1/videos'
+    case 'embedding':
+      return '/v1/embeddings'
+    case 'decision':
+      return '/v1/decisions'
     default:
       return '/v1/chat/completions'
   }
@@ -109,6 +117,30 @@ export function buildMultimodalCurl(opts: MultimodalCurlOptions): string {
         `# Poll status: curl ${shellSingleQuote(`${base}/v1/tasks/<TASK_ID>`)}${inlineAuth}\n` +
         `# Download:    curl -L ${shellSingleQuote(`${base}/v1/tasks/<TASK_ID>/content`)}${inlineAuth} --output video.mp4`
       )
+    }
+    case 'embedding': {
+      const textA = (opts.prompt || '').trim() || 'OpenLapwing unifies local coding agent gateways.'
+      const textB = (opts.secondText || '').trim()
+      const payload: Record<string, unknown> = {
+        model: modelId,
+        input: textB ? [textA, textB] : textA,
+      }
+      if (opts.dimensions && opts.dimensions > 0) payload.dimensions = opts.dimensions
+      if (opts.encodingFormat && opts.encodingFormat !== 'float') payload.encoding_format = opts.encodingFormat
+      return `curl ${shellSingleQuote(`${base}/v1/embeddings`)} \\\n  -H 'Content-Type: application/json'${authHeader}${provHeader} \\\n  -d ${shellSingleQuote(JSON.stringify(payload))}`
+    }
+    case 'decision': {
+      const payload: Record<string, unknown> = opts.decisionPayload || {
+        model: modelId,
+        input: (opts.prompt || '').trim() || 'The customer received a cracked screen and wants an immediate replacement.',
+        questions: {
+          is_damaged: {
+            type: 'noul',
+            instructions: 'Did the item arrive physically damaged?',
+          },
+        },
+      }
+      return `curl ${shellSingleQuote(`${base}/v1/decisions`)} \\\n  -H 'Content-Type: application/json'${authHeader}${provHeader} \\\n  -d ${shellSingleQuote(JSON.stringify(payload))}`
     }
     default: {
       const payload = {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -56,6 +57,8 @@ type Backend interface {
 	GenerateSpeech(ctx context.Context, req model.SpeechRequest) (*model.SpeechResponse, error)
 	TranscribeAudio(ctx context.Context, req model.AudioTranscribeRequest) (*model.AudioTranscribeResponse, error)
 	GenerateMusic(ctx context.Context, req model.MusicGenRequest) (*model.MusicGenResponse, error)
+	GenerateEmbeddings(ctx context.Context, req model.EmbeddingRequest) (*model.EmbeddingResponse, error)
+	EvaluateDecisions(ctx context.Context, req model.DecisionRequest) (*model.DecisionResponse, error)
 	CreateMediaTask(ctx context.Context, req model.MediaTaskRequest) (*model.MediaTask, error)
 	GetMediaTask(ctx context.Context, taskID string) (*model.MediaTask, error)
 	FetchRemoteBytes(ctx context.Context, rawURL string, maxBytes int64) ([]byte, string, error)
@@ -244,13 +247,13 @@ func (s *Server) ToolDefinitions() []ToolDefinition {
 	return []ToolDefinition{
 		{
 			Name:        "list_models",
-			Description: "List models and virtual routes configured in the local OpenLapwing gateway, optionally filtered by modality (chat, image, audio_tts, audio_stt, music, video).",
+			Description: "List models and virtual routes configured in the local OpenLapwing gateway, optionally filtered by modality (chat, image, audio_tts, audio_stt, music, video, embedding, decision).",
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
 					"modality": map[string]interface{}{
 						"type":        "string",
-						"enum":        []string{"chat", "image", "audio_tts", "audio_stt", "music", "video"},
+						"enum":        []string{"chat", "image", "audio_tts", "audio_stt", "music", "video", "embedding", "decision"},
 						"description": "Optional modality filter.",
 					},
 				},
@@ -354,6 +357,38 @@ func (s *Server) ToolDefinitions() []ToolDefinition {
 				"required": []string{"task_id"},
 				"properties": map[string]interface{}{
 					"task_id": map[string]interface{}{"type": "string", "description": "Task ID returned by generate_video, generate_music, or async generate_image."},
+				},
+			},
+		},
+		// Flat JSON Schema properties (avoiding top-level anyOf/type-tuples) for universal compatibility
+		// across MCP 2025-06-18 clients (Claude Code, Codex strict schema, Antigravity CLI, OpenCode, Pi, OpenClaw, Hermes):
+		// https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+		{
+			Name:        "create_embeddings",
+			Description: "Generate vector embeddings (and automatic cosine similarity when comparing 2 texts) via the local OpenLapwing gateway across configured embedding providers (OpenAI, Gemini Embedding 2, NVIDIA NIM, Volcengine Ark, Mistral, Voyage AI, Cohere, Cloudflare, OpenRouter).",
+			InputSchema: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"input":          map[string]interface{}{"type": "string", "description": "Single text string to embed (provide either input or inputs)."},
+					"inputs":         map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Optional batch of text strings to embed (passing 2 texts automatically computes cosine_similarity)."},
+					"model":          map[string]interface{}{"type": "string", "description": "Optional embedding model ID or custom route (defaults to auto)."},
+					"provider":       map[string]interface{}{"type": "string", "description": "Optional explicit provider name."},
+					"dimensions":     map[string]interface{}{"type": "integer", "description": "Optional target output vector dimensionality (e.g. 768, 1024, 1536, 3072)."},
+					"return_vectors": map[string]interface{}{"type": "boolean", "description": "Set true to include full float64 embedding vectors in the response (omitted by default to keep agent context compact)."},
+				},
+			},
+		},
+		{
+			Name:        "evaluate_decisions",
+			Description: "Evaluate calibrated binary (yes/no noul), categorical (choice), or rubric (score) decision questions over shared input text via the local OpenLapwing gateway (Gemini Decision, OpenRouter pplx-decider, NVIDIA Nemotron Decision, OpenAI Decisions).",
+			InputSchema: map[string]interface{}{
+				"type":     "object",
+				"required": []string{"input", "questions"},
+				"properties": map[string]interface{}{
+					"input":     map[string]interface{}{"type": "string", "description": "Shared input text or JSON context to evaluate."},
+					"questions": map[string]interface{}{"type": "object", "description": "Keyed map of decision questions (each with type: noul|choice|score, instructions, and optional criteria)."},
+					"model":     map[string]interface{}{"type": "string", "description": "Optional decision model ID (defaults to auto)."},
+					"provider":  map[string]interface{}{"type": "string", "description": "Optional explicit provider name."},
 				},
 			},
 		},
@@ -901,6 +936,98 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]inte
 			out["expires_at"] = time.Unix(task.ExpiresAt, 0).UTC().Format(time.RFC3339)
 		}
 		return toolJSONResult(out, extra...)
+
+	case "create_embeddings":
+		var inputs []string
+		if arr, ok := args["inputs"].([]interface{}); ok {
+			for _, item := range arr {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					inputs = append(inputs, s)
+				}
+			}
+		}
+		if len(inputs) == 0 {
+			if arr, ok := args["input"].([]interface{}); ok {
+				for _, item := range arr {
+					if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+						inputs = append(inputs, s)
+					}
+				}
+			} else if single := strArg(args, "input"); single != "" {
+				inputs = []string{single}
+			}
+		}
+		if len(inputs) == 0 {
+			return toolErrorResult("input (or inputs array) is required")
+		}
+		resp, err := s.backend.GenerateEmbeddings(ctx, model.EmbeddingRequest{
+			Model:          strArg(args, "model"),
+			TargetProvider: strArg(args, "provider"),
+			Inputs:         inputs,
+			Dimensions:     intArg(args, "dimensions"),
+			Client:         "MCP Client",
+		})
+		if err != nil {
+			return toolErrorResult(err.Error())
+		}
+		returnVectors := boolArg(args, "return_vectors")
+		decoded := make([][]float64, 0, len(resp.Data))
+		for _, d := range resp.Data {
+			vals, _ := d.FloatValues()
+			decoded = append(decoded, vals)
+		}
+		var firstVals []float64
+		if len(decoded) > 0 {
+			firstVals = decoded[0]
+		}
+		preview := firstVals
+		if len(preview) > 16 {
+			preview = preview[:16]
+		}
+		out := map[string]interface{}{
+			"provider":       resp.ProviderUsed,
+			"model":          resp.ExecutedModel,
+			"count":          len(decoded),
+			"dimensions":     len(firstVals),
+			"preview_values": preview,
+			"prompt_tokens":  resp.Usage.PromptTokens,
+		}
+		if len(decoded) >= 2 && len(decoded[0]) > 0 && len(decoded[0]) == len(decoded[1]) {
+			var dot, nA, nB float64
+			for i := range decoded[0] {
+				dot += decoded[0][i] * decoded[1][i]
+				nA += decoded[0][i] * decoded[0][i]
+				nB += decoded[1][i] * decoded[1][i]
+			}
+			if nA > 0 && nB > 0 {
+				out["cosine_similarity"] = dot / (math.Sqrt(nA) * math.Sqrt(nB))
+			}
+		}
+		if returnVectors {
+			out["embeddings"] = decoded
+		}
+		return toolJSONResult(out)
+
+	case "evaluate_decisions":
+		rawPayload, err := json.Marshal(args)
+		if err != nil {
+			return toolErrorResult("invalid arguments: " + err.Error())
+		}
+		decReq, err := model.ParseDecisionRequestJSON(rawPayload)
+		if err != nil {
+			return toolErrorResult(err.Error())
+		}
+		decReq.Client = "MCP Client"
+		resp, err := s.backend.EvaluateDecisions(ctx, decReq)
+		if err != nil {
+			return toolErrorResult(err.Error())
+		}
+		return toolJSONResult(map[string]interface{}{
+			"provider":     resp.ProviderUsed,
+			"model":        resp.ExecutedModel,
+			"answers":      resp.Answers,
+			"input_tokens": resp.Usage.TotalInputTokens,
+		})
 
 	default:
 		return toolErrorResult(fmt.Sprintf("Unknown MCP tool: %s", name))

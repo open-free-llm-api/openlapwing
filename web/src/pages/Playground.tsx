@@ -5,15 +5,19 @@ import { useTranslation } from 'react-i18next'
 import { getModelCategoryInfo } from '../components/ProviderModelSelector'
 import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
 import { MultimodalPlayground, MultimodalTabMode } from '../components/MultimodalPlayground'
+import { EmbeddingDecisionPlayground } from '../components/EmbeddingDecisionPlayground'
 import { PlaygroundModelPicker } from '../components/PlaygroundModelPicker'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatElapsedMs } from '../utils/latency'
 import { buildProviderDisplayMap, getProviderDisplayName } from '../utils/providerDisplay'
 
+export type PlaygroundApiTab = 'chat' | 'responses' | 'image' | 'audio' | 'video' | 'embedding' | 'decision' | 'mcp' | 'models'
+type ActiveTopTab = 'chat' | 'image' | 'audio' | 'video' | 'embedding' | 'decision' | 'mcp' | 'models'
+
 interface PlaygroundPageProps {
   initialModel?: string
   initialProvider?: string
-  initialApiTab?: 'chat' | 'responses' | 'image' | 'audio' | 'video' | 'mcp' | 'models'
+  initialApiTab?: PlaygroundApiTab
   initialAudioSubMode?: 'tts' | 'stt' | 'music'
   onInitialModelConsumed?: () => void
   refreshNonce?: number
@@ -47,11 +51,25 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
   const { t } = useTranslation()
   const onConsumedRef = useRef(onInitialModelConsumed)
   onConsumedRef.current = onInitialModelConsumed
-  const [activeApiTab, setActiveApiTab] = useState<'chat' | 'responses' | 'image' | 'audio' | 'video' | 'mcp' | 'models'>(initialApiTab || 'chat')
+  const [activeApiTab, setActiveApiTab] = useState<ActiveTopTab>(
+    initialApiTab === 'responses' ? 'chat' : (initialApiTab || 'chat')
+  )
+  const [chatProtocol, setChatProtocol] = useState<'chat' | 'responses'>(
+    initialApiTab === 'responses' ? 'responses' : 'chat'
+  )
+  const [hasGatewayApiKey, setHasGatewayApiKey] = useState<boolean>(false)
 
   useEffect(() => {
     if (initialApiTab) {
-      setActiveApiTab(initialApiTab)
+      if (initialApiTab === 'responses') {
+        setActiveApiTab('chat')
+        setChatProtocol('responses')
+      } else {
+        setActiveApiTab(initialApiTab)
+        if (initialApiTab === 'chat') {
+          setChatProtocol('chat')
+        }
+      }
       if (!initialModel && !initialProvider) {
         onConsumedRef.current?.()
       }
@@ -105,6 +123,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
         if (!active) return
         const provMap: Record<string, boolean> = {}
         const cfgProviders = cRes?.config?.providers || []
+        setHasGatewayApiKey(Boolean((cRes?.config?.api_key || '').trim()))
         const activeList = cRes?.config?.active_providers
         const activeLowerSet = activeList ? new Set(activeList.map((n: string) => n.toLowerCase())) : null
         if (cRes?.config?.providers) {
@@ -203,13 +222,29 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
           if (initialProvider) {
             setSelectedProvider(initialProvider)
             setPickerInitialProvider(initialProvider)
-            if (initialModel && initialModel !== 'auto') {
+            if (
+              initialApiTab &&
+              (initialApiTab === 'image' ||
+                initialApiTab === 'audio' ||
+                initialApiTab === 'video' ||
+                initialApiTab === 'embedding' ||
+                initialApiTab === 'decision')
+            ) {
+              setActiveApiTab(initialApiTab)
+              if (initialModel) setMultimodalInitialModel(initialModel)
+            } else if (initialModel && initialModel !== 'auto') {
               const targetMod = resolveInitialModality(initialModel)
               if (targetMod === 'image') {
                 setActiveApiTab('image')
                 setMultimodalInitialModel(initialModel)
               } else if (targetMod === 'video') {
                 setActiveApiTab('video')
+                setMultimodalInitialModel(initialModel)
+              } else if (targetMod === 'embedding') {
+                setActiveApiTab('embedding')
+                setMultimodalInitialModel(initialModel)
+              } else if (targetMod === 'decision') {
+                setActiveApiTab('decision')
                 setMultimodalInitialModel(initialModel)
               } else if (targetMod === 'audio_tts' || targetMod === 'audio_stt' || targetMod === 'music') {
                 setActiveApiTab('audio')
@@ -240,6 +275,12 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
                   } else if (targetMod === 'video') {
                     setActiveApiTab('video')
                     setMultimodalInitialModel(provMedia.id)
+                  } else if (targetMod === 'embedding') {
+                    setActiveApiTab('embedding')
+                    setMultimodalInitialModel(provMedia.id)
+                  } else if (targetMod === 'decision') {
+                    setActiveApiTab('decision')
+                    setMultimodalInitialModel(provMedia.id)
                   } else if (targetMod === 'audio_tts' || targetMod === 'audio_stt' || targetMod === 'music') {
                     setActiveApiTab('audio')
                     setMultimodalInitialAudioSubMode(
@@ -252,23 +293,41 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
             }
             onConsumedRef.current?.()
           } else if (initialModel) {
-            const targetMod = resolveInitialModality(initialModel)
-            if (targetMod === 'image') {
-              setActiveApiTab('image')
-              setMultimodalInitialModel(initialModel)
-            } else if (targetMod === 'video') {
-              setActiveApiTab('video')
-              setMultimodalInitialModel(initialModel)
-            } else if (targetMod === 'audio_tts' || targetMod === 'audio_stt' || targetMod === 'music') {
-              setActiveApiTab('audio')
-              setMultimodalInitialAudioSubMode(
-                targetMod === 'audio_stt' ? 'stt' : targetMod === 'music' ? 'music' : 'tts'
-              )
+            if (
+              initialApiTab &&
+              (initialApiTab === 'image' ||
+                initialApiTab === 'audio' ||
+                initialApiTab === 'video' ||
+                initialApiTab === 'embedding' ||
+                initialApiTab === 'decision')
+            ) {
+              setActiveApiTab(initialApiTab)
               setMultimodalInitialModel(initialModel)
             } else {
-              setActiveApiTab('chat')
-              setModel(initialModel)
-              setSelectedProvider('auto')
+              const targetMod = resolveInitialModality(initialModel)
+              if (targetMod === 'image') {
+                setActiveApiTab('image')
+                setMultimodalInitialModel(initialModel)
+              } else if (targetMod === 'video') {
+                setActiveApiTab('video')
+                setMultimodalInitialModel(initialModel)
+              } else if (targetMod === 'embedding') {
+                setActiveApiTab('embedding')
+                setMultimodalInitialModel(initialModel)
+              } else if (targetMod === 'decision') {
+                setActiveApiTab('decision')
+                setMultimodalInitialModel(initialModel)
+              } else if (targetMod === 'audio_tts' || targetMod === 'audio_stt' || targetMod === 'music') {
+                setActiveApiTab('audio')
+                setMultimodalInitialAudioSubMode(
+                  targetMod === 'audio_stt' ? 'stt' : targetMod === 'music' ? 'music' : 'tts'
+                )
+                setMultimodalInitialModel(initialModel)
+              } else {
+                setActiveApiTab('chat')
+                setModel(initialModel)
+                setSelectedProvider('auto')
+              }
             }
             onConsumedRef.current?.()
           } else if (cfgDefault && list.some((m) => m.id === cfgDefault && m.status === 'available')) {
@@ -440,7 +499,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
     const timer = setTimeout(() => controller.abort(), 120000)
 
     try {
-      const targetUrl = activeApiTab === 'responses' ? '/api/playground/responses' : '/api/playground/chat'
+      const targetUrl = chatProtocol === 'responses' ? '/api/playground/responses' : '/api/playground/chat'
 
       const reqBody: any = {
         model: model || 'auto',
@@ -449,7 +508,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
         max_tokens: maxTokens,
       }
 
-      if (activeApiTab === 'responses') {
+      if (chatProtocol === 'responses') {
         reqBody.input = prompt
       } else {
         reqBody.messages = [{ role: 'user', content: prompt }]
@@ -665,7 +724,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
     }
   }
 
-  const handleSwitchApiTab = (nextTab: 'chat' | 'responses' | 'image' | 'audio' | 'video' | 'mcp' | 'models') => {
+  const handleSwitchApiTab = (nextTab: ActiveTopTab) => {
     if (abortControllerRef.current) {
       userAbortedRef.current = true
       abortControllerRef.current.abort()
@@ -679,7 +738,7 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
     setPickerInitialProvider('all')
     setMultimodalInitialModel(undefined)
     setMultimodalInitialAudioSubMode(undefined)
-    if ((nextTab === 'chat' || nextTab === 'responses') && selectedProvider !== 'auto') {
+    if (nextTab === 'chat' && selectedProvider !== 'auto') {
       const hasChatOnProv = modelsList.some((m) => !m.isRoute && m.providers.includes(selectedProvider))
       if (!hasChatOnProv) {
         setSelectedProvider('auto')
@@ -689,87 +748,89 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
 
   return (
     <div className="space-y-4 pb-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="min-w-0">
           <h2 className="text-2xl font-bold text-label-slate-900 tracking-tight">{t('playground.title')}</h2>
-          <p className="text-xs text-label-slate-500 mt-0.5">{t('playground.subtitle')}</p>
+          <p className="text-xs text-label-slate-500 mt-0.5 truncate">{t('playground.subtitle')}</p>
         </div>
 
-        <div className="flex flex-wrap items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200/60 text-xs gap-0.5">
-          <button
-            type="button"
-            onClick={() => handleSwitchApiTab('chat')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${activeApiTab === 'chat'
-              ? 'bg-violet-600 text-white shadow-xs font-semibold'
-              : 'text-label-slate-500 hover:text-label-slate-800'
+        <div
+          role="tablist"
+          aria-label={t('playground.title')}
+          className="flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200/60 text-xs gap-0.5 overflow-x-auto max-w-full whitespace-nowrap"
+        >
+          {(
+            [
+              { id: 'chat', label: 'Chat' },
+              { id: 'image', label: t('multimodal.tab_image') },
+              { id: 'audio', label: t('multimodal.tab_audio') },
+              { id: 'video', label: t('multimodal.tab_video') },
+              { id: 'embedding', label: t('multimodal.tab_embedding') },
+              { id: 'decision', label: t('multimodal.tab_decision') },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeApiTab === tab.id}
+              onClick={(e) => {
+                handleSwitchApiTab(tab.id)
+                e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+              }}
+              className={`shrink-0 px-2.5 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${
+                activeApiTab === tab.id
+                  ? 'bg-violet-600 text-white shadow-xs font-semibold'
+                  : 'text-label-slate-500 hover:text-label-slate-800'
               }`}
-          >
-            Chat
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchApiTab('responses')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${activeApiTab === 'responses'
-              ? 'bg-violet-600 text-white shadow-xs font-semibold'
-              : 'text-label-slate-500 hover:text-label-slate-800'
+            >
+              {tab.label}
+            </button>
+          ))}
+
+          <span aria-hidden="true" className="h-4 w-px bg-slate-200/90 mx-0.5 shrink-0" />
+
+          {(
+            [
+              { id: 'mcp', label: 'MCP' },
+              { id: 'models', label: 'Models' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeApiTab === tab.id}
+              onClick={(e) => {
+                handleSwitchApiTab(tab.id)
+                e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+              }}
+              className={`shrink-0 px-2.5 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${
+                activeApiTab === tab.id
+                  ? 'bg-violet-600 text-white shadow-xs font-semibold'
+                  : 'text-label-slate-500 hover:text-label-slate-800'
               }`}
-          >
-            Responses
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchApiTab('image')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${activeApiTab === 'image'
-              ? 'bg-violet-600 text-white shadow-xs font-semibold'
-              : 'text-label-slate-500 hover:text-label-slate-800'
-              }`}
-          >
-            {t('multimodal.tab_image')}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchApiTab('audio')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${activeApiTab === 'audio'
-              ? 'bg-violet-600 text-white shadow-xs font-semibold'
-              : 'text-label-slate-500 hover:text-label-slate-800'
-              }`}
-          >
-            {t('multimodal.tab_audio')}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchApiTab('video')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${activeApiTab === 'video'
-              ? 'bg-violet-600 text-white shadow-xs font-semibold'
-              : 'text-label-slate-500 hover:text-label-slate-800'
-              }`}
-          >
-            {t('multimodal.tab_video')}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchApiTab('mcp')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${activeApiTab === 'mcp'
-              ? 'bg-violet-600 text-white shadow-xs font-semibold'
-              : 'text-label-slate-500 hover:text-label-slate-800'
-              }`}
-          >
-            MCP
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchApiTab('models')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${activeApiTab === 'models'
-              ? 'bg-violet-600 text-white shadow-xs font-semibold'
-              : 'text-label-slate-500 hover:text-label-slate-800'
-              }`}
-          >
-            Models
-          </button>
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {activeApiTab === 'image' || activeApiTab === 'audio' || activeApiTab === 'video' || activeApiTab === 'mcp' ? (
+      {activeApiTab === 'embedding' || activeApiTab === 'decision' ? (
+        <EmbeddingDecisionPlayground
+          key={activeApiTab}
+          mode={activeApiTab}
+          modelsList={allMediaModels}
+          providerOptions={providerOptions}
+          providerLabels={providerLabels}
+          catalogLoaded={catalogLoaded}
+          initialModel={multimodalInitialModel}
+          initialFilterProvider={pickerInitialProvider}
+          hasApiKey={hasGatewayApiKey}
+          onNavigateTab={onNavigateTab}
+        />
+      ) : activeApiTab === 'image' || activeApiTab === 'audio' || activeApiTab === 'video' || activeApiTab === 'mcp' ? (
         <MultimodalPlayground
           mode={activeApiTab as MultimodalTabMode}
           modelsList={allMediaModels}
@@ -963,11 +1024,43 @@ export const PlaygroundPage: React.FC<PlaygroundPageProps> = ({
             ) : (
               <>
                 <div className="flex flex-col flex-1">
-                  <div className="flex items-center justify-between gap-2.5 pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3">
                     {activeApiTab !== 'models' ? (
-                      <span className="text-[11px] text-label-slate-400">
-                        {t('playground.shortcut_send_hint')}
-                      </span>
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          role="group"
+                          aria-label="Chat API protocol"
+                          className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200/70 text-[11px]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setChatProtocol('chat')}
+                            title="POST /v1/chat/completions"
+                            className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
+                              chatProtocol === 'chat'
+                                ? 'bg-panel text-label-violet-700 font-semibold shadow-2xs'
+                                : 'text-label-slate-500 hover:text-label-slate-800'
+                            }`}
+                          >
+                            Chat
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setChatProtocol('responses')}
+                            title="POST /v1/responses"
+                            className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
+                              chatProtocol === 'responses'
+                                ? 'bg-panel text-label-violet-700 font-semibold shadow-2xs'
+                                : 'text-label-slate-500 hover:text-label-slate-800'
+                            }`}
+                          >
+                            Responses
+                          </button>
+                        </div>
+                        <span className="hidden sm:inline text-[11px] text-label-slate-400">
+                          {t('playground.shortcut_send_hint')}
+                        </span>
+                      </div>
                     ) : (
                       <span />
                     )}

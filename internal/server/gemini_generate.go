@@ -351,7 +351,7 @@ func parseGeminiModelAndAction(reqPath string) (modelName string, action string,
 	modelPart := strings.TrimSpace(rem[:colonIdx])
 	act := strings.TrimSpace(rem[colonIdx+1:])
 	switch act {
-	case "generateContent", "streamGenerateContent", "countTokens":
+	case "generateContent", "streamGenerateContent", "countTokens", "embedContent", "batchEmbedContents":
 	default:
 		return "", "", false
 	}
@@ -915,6 +915,10 @@ func (s *Server) handleGeminiGenerate(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"totalTokens": est,
 		})
+		return
+	}
+	if action == "embedContent" || action == "batchEmbedContents" {
+		s.handleGeminiEmbedAction(w, r, urlModel, action, bodyBytes)
 		return
 	}
 

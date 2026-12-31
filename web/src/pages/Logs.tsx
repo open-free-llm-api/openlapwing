@@ -1278,6 +1278,8 @@ export const LogsPage: React.FC<LogsPageProps> = ({ initialProvider }) => {
                         { value: 'audio_stt', label: t('multimodal.sub_stt') },
                         { value: 'music', label: t('multimodal.sub_music') },
                         { value: 'video', label: t('multimodal.tab_video') },
+                        { value: 'embedding', label: t('multimodal.tab_embedding') },
+                        { value: 'decision', label: t('multimodal.tab_decision') },
                       ]}
                       searchable={false}
                       menuMinWidth={150}

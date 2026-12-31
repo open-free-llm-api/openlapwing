@@ -826,6 +826,42 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
       case 'get_media_task':
         setMcpArgsText(JSON.stringify({ task_id: activeTask?.id || 'task_...' }, null, 2))
         break
+      case 'create_embeddings':
+        setMcpArgsText(
+          JSON.stringify(
+            {
+              inputs: [
+                'How does OpenLapwing route local coding agents?',
+                'OpenLapwing proxies and load-balances local AI coding agents across upstream providers.',
+              ],
+            },
+            null,
+            2
+          )
+        )
+        break
+      case 'evaluate_decisions':
+        setMcpArgsText(
+          JSON.stringify(
+            {
+              input: 'Order #8821 ($240): Audio cuts out on left earcup. Fix it today or I cancel.',
+              questions: {
+                is_hardware_defect: {
+                  type: 'noul',
+                  instructions: 'Does the message describe a hardware product defect?',
+                },
+                next_action: {
+                  type: 'choice',
+                  instructions: 'Best support resolution path?',
+                  criteria: { replacement: '', refund: '', troubleshooting: '' },
+                },
+              },
+            },
+            null,
+            2
+          )
+        )
+        break
       default:
         setMcpArgsText('{}')
     }
@@ -863,7 +899,11 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
               ? formatBytes(sc.bytes)
               : Array.isArray(sc?.models)
                 ? `${sc.models.length} models`
-                : 'ok'
+                : typeof sc?.dimensions === 'number'
+                  ? `${sc.dimensions}d`
+                  : sc?.answers && typeof sc.answers === 'object'
+                    ? `${Object.keys(sc.answers).length} answers`
+                    : 'ok'
       setMetaInfo({
         provider: sc?.provider ? `${formatProv(sc.provider)}${sc.model ? ` / ${sc.model}` : ''}` : `mcp / ${targetTool}`,
         latency: dur,
@@ -1217,6 +1257,79 @@ export const MultimodalPlayground: React.FC<MultimodalPlaygroundProps> = ({
                 </div>
               ))
             )}
+          </div>
+        </div>
+      )
+    }
+
+    // 6. Embeddings (create_embeddings)
+    if (typeof sc.dimensions === 'number' && Array.isArray(sc.preview_values)) {
+      return (
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-2.5 text-xs">
+          <div className="flex items-center gap-2 flex-wrap text-[11px]">
+            {sc.provider && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-panel border border-slate-200/70 font-medium text-label-slate-700">
+                {getProviderIcon(sc.provider, 'w-3 h-3')}
+                <span>{formatProv(sc.provider)}</span>
+              </span>
+            )}
+            {sc.model && (
+              <span className="px-2 py-0.5 rounded-md bg-violet-50 border border-violet-100 font-mono text-label-violet-700">
+                {sc.model}
+              </span>
+            )}
+            <span className="px-2 py-0.5 rounded-md bg-cyan-50 border border-cyan-200/70 font-mono text-label-cyan-700 font-semibold">
+              {sc.dimensions} dims{typeof sc.count === 'number' && sc.count > 1 ? ` × ${sc.count}` : ''}
+            </span>
+            {typeof sc.cosine_similarity === 'number' && (
+              <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/70 font-mono text-label-emerald-700 font-semibold">
+                cos={sc.cosine_similarity.toFixed(4)}
+              </span>
+            )}
+          </div>
+          <div className="font-mono text-[11px] text-label-slate-600 break-all bg-panel p-2.5 rounded-lg border border-slate-200/70">
+            [{sc.preview_values.map((v: number) => Number(v).toFixed(5)).join(', ')}
+            {sc.dimensions > sc.preview_values.length ? `, ... +${sc.dimensions - sc.preview_values.length}` : ''}]
+          </div>
+        </div>
+      )
+    }
+
+    // 7. Calibrated Decisions (evaluate_decisions)
+    if (sc.answers && typeof sc.answers === 'object') {
+      return (
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-2.5 text-xs">
+          <div className="flex items-center gap-2 flex-wrap text-[11px]">
+            {sc.provider && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-panel border border-slate-200/70 font-medium text-label-slate-700">
+                {getProviderIcon(sc.provider, 'w-3 h-3')}
+                <span>{formatProv(sc.provider)}</span>
+              </span>
+            )}
+            {sc.model && (
+              <span className="px-2 py-0.5 rounded-md bg-violet-50 border border-violet-100 font-mono text-label-violet-700">
+                {sc.model}
+              </span>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            {Object.entries(sc.answers).map(([qKey, ans]: [string, any]) => (
+              <div
+                key={qKey}
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-panel border border-slate-200/70 font-mono text-[11px]"
+              >
+                <span className="font-bold text-label-slate-800">{qKey}</span>
+                <span className="text-label-violet-700 font-semibold">
+                  {ans?.choice
+                    ? ans.choice
+                    : typeof ans?.score === 'number'
+                      ? `score=${ans.score.toFixed(2)}`
+                      : typeof ans?.noul === 'number'
+                        ? `P(Yes)=${(ans.noul * 100).toFixed(1)}%`
+                        : '-'}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       )

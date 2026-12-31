@@ -36,7 +36,7 @@ func resolveOpenAIBaseURL(prov config.ProviderConfig) string {
 		}
 	}
 	u = strings.TrimRight(u, "/")
-	for _, suf := range []string{"/chat/completions", "/responses", "/images/generations", "/audio/speech", "/audio/transcriptions", "/videos"} {
+	for _, suf := range []string{"/chat/completions", "/responses", "/images/generations", "/audio/speech", "/audio/transcriptions", "/videos", "/embeddings/multimodal", "/embeddings", "/decisions"} {
 		u = strings.TrimSuffix(u, suf)
 	}
 	return strings.TrimRight(u, "/")

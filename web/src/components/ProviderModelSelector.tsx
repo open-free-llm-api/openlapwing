@@ -24,11 +24,11 @@ import type { ModelScoreEntry } from '../api'
 import { copyToClipboard } from '../utils/clipboard'
 
 export interface ModelCategoryInfo {
-  type: 'chat' | 'tts' | 'transcribe' | 'image' | 'video' | 'music' | 'robotics' | 'computer_use' | 'omni' | 'other'
+  type: 'chat' | 'tts' | 'transcribe' | 'image' | 'video' | 'music' | 'embedding' | 'decision' | 'robotics' | 'computer_use' | 'omni' | 'other'
   label: string
   badge: string
   isChat: boolean
-  /** True for modalities actively served by Lapwing's multimodal proxy (image/TTS/STT/music/video). */
+  /** True for modalities actively served by Lapwing's multimodal/specialized proxy (image/TTS/STT/music/video/embedding/decision). */
   isSupportedMultimodal: boolean
   desc: string
   badgeStyle: string
@@ -148,54 +148,89 @@ export function getModelCategoryInfo(name: string): ModelCategoryInfo {
   const isDedicatedOcr = !isChatVisionOcr && (nl.includes('-ocr') || nl.includes('ocr-') || nl.includes('/ocr'))
   const is3dGen = hasBoundaryToken(nl, 'seed3d') || nl.includes('3d-generation') || nl.includes('-3d-gen')
   if (
-    nl.includes('embedding') ||
-    nl.includes('nv-embed') ||
-    nl.includes('nvclip') ||
-    nl.includes('-embed') ||
-    nl.includes('embed-') ||
-    nl.includes('/embed') ||
+    !nl.includes('rerank') &&
+    (nl.includes('embedding') ||
+      nl.includes('nv-embed') ||
+      nl.includes('nvclip') ||
+      nl.includes('-embed') ||
+      nl.includes('embed-') ||
+      nl.includes('/embed') ||
+      nl.includes('bge-') ||
+      nl.includes('/bge') ||
+      nl.includes('voyage-') ||
+      nl.includes('/voyage-'))
+  ) {
+    return {
+      type: 'embedding',
+      label: i18n.t('providers.cat_embedding_label'),
+      badge: i18n.t('providers.cat_embedding_badge'),
+      isChat: false,
+      isSupportedMultimodal: true,
+      desc: i18n.t('providers.cat_embedding_desc'),
+      badgeStyle: 'bg-cyan-50 text-label-cyan-700 border-cyan-200/80',
+    }
+  }
+  if (
+    nl.includes('pplx-decider') ||
+    nl.includes('gemini-decision') ||
+    nl.includes('-decider') ||
+    nl.includes('-decision') ||
+    nl.includes('decision-') ||
+    nl.includes('/decision')
+  ) {
+    return {
+      type: 'decision',
+      label: i18n.t('providers.cat_decision_label'),
+      badge: i18n.t('providers.cat_decision_badge'),
+      isChat: false,
+      isSupportedMultimodal: true,
+      desc: i18n.t('providers.cat_decision_desc'),
+      badgeStyle: 'bg-amber-50 text-label-amber-700 border-amber-200/80',
+    }
+  }
+  if (
     nl.includes('rerank') ||
     nl.includes('moderation') ||
     isDedicatedOcr ||
     is3dGen ||
     nl.includes('detector') ||
-    nl.includes('classifier')
+    nl.includes('classifier') ||
+    nl.includes('gliner2-pii') ||
+    nl.includes('prompt-guard') ||
+    nl.includes('llama-guard') ||
+    nl.includes('nemoguard') ||
+    nl.includes('safety-guard') ||
+    nl.includes('content-safety') ||
+    nl.includes('shieldgemma') ||
+    nl.endsWith('-guard') ||
+    nl.endsWith('/guard') ||
+    nl.includes('-guard-') ||
+    nl.includes('/guard-')
   ) {
     const isRerank = nl.includes('rerank')
-    const isEmbed =
-      nl.includes('embedding') ||
-      nl.includes('nv-embed') ||
-      nl.includes('nvclip') ||
-      nl.includes('-embed') ||
-      nl.includes('embed-') ||
-      nl.includes('/embed')
-    const isModeration = nl.includes('moderation')
+    const isModeration = nl.includes('moderation') || nl.includes('guard') || nl.includes('safety') || nl.includes('shieldgemma')
     const isOcr = isDedicatedOcr
     const label = isRerank
       ? 'Rerank'
-      : isEmbed
-        ? i18n.t('providers.cat_embedding_label')
-        : isModeration
-          ? 'Moderation'
-          : isOcr
-            ? 'OCR'
-            : i18n.t('providers.cat_embedding_label')
+      : isModeration
+        ? 'Moderation'
+        : isOcr
+          ? 'OCR'
+          : 'Classifier'
     const badge = isRerank
       ? 'Rerank'
-      : isEmbed
-        ? 'Embedding'
-        : isModeration
-          ? 'Moderation'
-          : isOcr
-            ? 'OCR'
-            : 'Classifier'
+      : isModeration
+        ? 'Moderation'
+        : isOcr
+          ? 'OCR'
+          : 'Classifier'
     return {
       type: 'other',
       label,
       badge,
       isChat: false,
       isSupportedMultimodal: false,
-      desc: isRerank ? i18n.t('providers.cat_rerank_desc') : i18n.t('providers.cat_embedding_desc'),
+      desc: isRerank ? i18n.t('providers.cat_rerank_desc') : 'Non-chat classifier/utility model',
       badgeStyle: 'bg-slate-100 text-label-slate-700 border-slate-200/80',
     }
   }

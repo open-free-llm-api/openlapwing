@@ -54,7 +54,7 @@ interface RoutesPageProps {
   onNotify?: (text: string, type?: 'success' | 'info' | 'error') => void
   onNavigateToPlayground?: (
     modelId: string,
-    apiTab?: 'chat' | 'responses' | 'image' | 'audio' | 'video' | 'mcp' | 'models',
+    apiTab?: 'chat' | 'responses' | 'image' | 'audio' | 'video' | 'embedding' | 'decision' | 'mcp' | 'models',
     audioSubMode?: 'tts' | 'stt' | 'music'
   ) => void
   onNavigateToProviders?: () => void
@@ -115,9 +115,9 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
   const [expandedChains, setExpandedChains] = useState<Record<string, boolean>>({})
   const [autoPoolSearch, setAutoPoolSearch] = useState('')
   const [autoPoolProviderFilter, setAutoPoolProviderFilter] = useState('all')
-  const [activeModalityTab, setActiveModalityTab] = useState<'chat' | 'image' | 'audio' | 'video'>('chat')
+  const [activeModalityTab, setActiveModalityTab] = useState<'chat' | 'image' | 'audio' | 'video' | 'embedding' | 'decision'>('chat')
   const [activeAudioScope, setActiveAudioScope] = useState<'audio_tts' | 'audio_stt' | 'music'>('audio_tts')
-  const [draftModalityFilter, setDraftModalityFilter] = useState<'all' | 'chat' | 'image' | 'audio' | 'video'>('all')
+  const [draftModalityFilter, setDraftModalityFilter] = useState<'all' | 'chat' | 'image' | 'audio' | 'video' | 'embedding' | 'decision'>('all')
 
   const refreshModelsList = useCallback(async () => {
     try {
@@ -344,26 +344,30 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
     })
   }, [autoAgentCatalog, autoPoolSearch, effectiveAutoPoolProviderFilter, getProviderDisplayName])
   const routeMatchesTab = useCallback(
-    (r: RouteStatusItem, tab: 'chat' | 'image' | 'audio' | 'video'): boolean => {
+    (r: RouteStatusItem, tab: 'chat' | 'image' | 'audio' | 'video' | 'embedding' | 'decision'): boolean => {
       if (r.builtin) return tab === 'chat'
       const mods = r.modalities && r.modalities.length > 0 ? r.modalities : [r.modality || 'chat']
       if (tab === 'chat') return mods.includes('chat')
       if (tab === 'image') return mods.includes('image')
       if (tab === 'audio') return mods.some((m) => m === 'audio_tts' || m === 'audio_stt' || m === 'music')
       if (tab === 'video') return mods.includes('video')
+      if (tab === 'embedding') return mods.includes('embedding')
+      if (tab === 'decision') return mods.includes('decision')
       return false
     },
     []
   )
 
   const tabCustomCounts = useMemo(() => {
-    const counts = { chat: 0, image: 0, audio: 0, video: 0 }
+    const counts = { chat: 0, image: 0, audio: 0, video: 0, embedding: 0, decision: 0 }
     for (const r of routes) {
       if (r.builtin) continue
       if (routeMatchesTab(r, 'chat')) counts.chat++
       if (routeMatchesTab(r, 'image')) counts.image++
       if (routeMatchesTab(r, 'audio')) counts.audio++
       if (routeMatchesTab(r, 'video')) counts.video++
+      if (routeMatchesTab(r, 'embedding')) counts.embedding++
+      if (routeMatchesTab(r, 'decision')) counts.decision++
     }
     return counts
   }, [routes, routeMatchesTab])
@@ -378,6 +382,8 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       image: mediaPools.image?.available_models || 0,
       audio: audioReady,
       video: mediaPools.video?.available_models || 0,
+      embedding: mediaPools.embedding?.available_models || 0,
+      decision: mediaPools.decision?.available_models || 0,
     }
   }, [autoRoute, mediaPools])
 
@@ -404,9 +410,13 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       ? 'image'
       : activeModalityTab === 'video'
         ? 'video'
-        : activeModalityTab === 'audio'
-          ? activeAudioScope
-          : ''
+        : activeModalityTab === 'embedding'
+          ? 'embedding'
+          : activeModalityTab === 'decision'
+            ? 'decision'
+            : activeModalityTab === 'audio'
+              ? activeAudioScope
+              : ''
 
   const activeMediaPool: MediaPoolStatus | null = activeMediaPoolKey
     ? mediaPools[activeMediaPoolKey] || {
@@ -416,11 +426,15 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
           ? '/v1/images/generations'
           : activeMediaPoolKey === 'video'
             ? '/v1/videos'
-            : activeMediaPoolKey === 'audio_stt'
-              ? '/v1/audio/transcriptions'
-              : activeMediaPoolKey === 'music'
-                ? '/v1/audio/music'
-                : '/v1/audio/speech',
+            : activeMediaPoolKey === 'embedding'
+              ? '/v1/embeddings'
+              : activeMediaPoolKey === 'decision'
+                ? '/v1/decisions'
+                : activeMediaPoolKey === 'audio_stt'
+                  ? '/v1/audio/transcriptions'
+                  : activeMediaPoolKey === 'music'
+                    ? '/v1/audio/music'
+                    : '/v1/audio/speech',
       available_models: 0,
       pool_providers: 0,
       targets: [],
@@ -428,26 +442,37 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
     : null
 
   const matchesDraftModality = useCallback(
-    (modelName: string, filter: 'all' | 'chat' | 'image' | 'audio' | 'video'): boolean => {
+    (modelName: string, filter: 'all' | 'chat' | 'image' | 'audio' | 'video' | 'embedding' | 'decision'): boolean => {
       if (filter === 'all') return true
       const cat = getModelCategoryInfo(modelName)
       if (filter === 'chat') return cat.isChat
       if (filter === 'image') return cat.type === 'image'
       if (filter === 'audio') return cat.type === 'tts' || cat.type === 'transcribe' || cat.type === 'music'
       if (filter === 'video') return cat.type === 'video'
+      if (filter === 'embedding') return cat.type === 'embedding'
+      if (filter === 'decision') {
+        const lm = modelName.toLowerCase().trim()
+        return cat.type === 'decision' || lm === 'gpt-6-luna' || lm.endsWith('/gpt-6-luna') || lm.startsWith('gpt-6-luna-20')
+      }
       return true
     },
     []
   )
 
   const modalityCounts = useMemo(() => {
-    const counts = { all: allLocalModels.length, chat: 0, image: 0, audio: 0, video: 0 }
+    const counts = { all: allLocalModels.length, chat: 0, image: 0, audio: 0, video: 0, embedding: 0, decision: 0 }
     for (const m of allLocalModels) {
       const cat = getModelCategoryInfo(m)
+      const lm = m.toLowerCase().trim()
+      if (lm === 'gpt-6-luna' || lm.endsWith('/gpt-6-luna') || lm.startsWith('gpt-6-luna-20')) {
+        counts.decision++
+      }
       if (cat.isChat) counts.chat++
       else if (cat.type === 'image') counts.image++
       else if (cat.type === 'tts' || cat.type === 'transcribe' || cat.type === 'music') counts.audio++
       else if (cat.type === 'video') counts.video++
+      else if (cat.type === 'embedding') counts.embedding++
+      else if (cat.type === 'decision') counts.decision++
     }
     return counts
   }, [allLocalModels])
@@ -464,6 +489,10 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
         return { label: t('providers.cat_transcribe_badge'), style: 'bg-sky-50 text-label-sky-700 border-sky-200/80' }
       case 'music':
         return { label: t('providers.cat_music_badge'), style: 'bg-pink-50 text-label-pink-700 border-pink-200/80' }
+      case 'embedding':
+        return { label: t('providers.cat_embedding_badge'), style: 'bg-cyan-50 text-label-cyan-700 border-cyan-200/80' }
+      case 'decision':
+        return { label: t('providers.cat_decision_badge'), style: 'bg-amber-50 text-label-amber-700 border-amber-200/80' }
       default:
         return null
     }
@@ -800,7 +829,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
               role="tablist"
               aria-label={t('routes.list_section_title')}
               onKeyDown={(e) => {
-                const order: Array<'chat' | 'image' | 'audio' | 'video'> = ['chat', 'image', 'audio', 'video']
+                const order: Array<'chat' | 'image' | 'audio' | 'video' | 'embedding' | 'decision'> = ['chat', 'image', 'audio', 'video', 'embedding', 'decision']
                 const curIdx = order.indexOf(activeModalityTab)
                 if (e.key === 'ArrowRight') {
                   e.preventDefault()
@@ -810,7 +839,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                   setActiveModalityTab(order[(curIdx - 1 + order.length) % order.length])
                 }
               }}
-              className="inline-flex items-center bg-slate-100/90 p-0.5 rounded-[10px] border border-slate-200/75"
+              className="inline-flex items-center bg-slate-100/90 p-0.5 rounded-[10px] border border-slate-200/75 overflow-x-auto max-w-full"
             >
               {(
                 [
@@ -818,6 +847,8 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                   { key: 'image', label: t('routes.tab_image') },
                   { key: 'audio', label: t('routes.tab_audio') },
                   { key: 'video', label: t('routes.tab_video') },
+                  { key: 'embedding', label: t('multimodal.tab_embedding') },
+                  { key: 'decision', label: t('multimodal.tab_decision') },
                 ] as const
               ).map((tab) => {
                 const active = activeModalityTab === tab.key
@@ -884,11 +915,15 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
               ? 'image'
               : activeMediaPool.modality === 'video'
                 ? 'video'
-                : activeMediaPool.modality === 'audio_stt'
-                  ? 'transcribe'
-                  : activeMediaPool.modality === 'music'
-                    ? 'music'
-                    : 'tts'
+                : activeMediaPool.modality === 'embedding'
+                  ? 'embedding'
+                  : activeMediaPool.modality === 'decision'
+                    ? 'decision'
+                    : activeMediaPool.modality === 'audio_stt'
+                      ? 'transcribe'
+                      : activeMediaPool.modality === 'music'
+                        ? 'music'
+                        : 'tts'
           const baseOrigin =
             window.location?.origin && window.location.origin.startsWith('http')
               ? window.location.origin
@@ -1403,11 +1438,15 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                 ? 'image'
                                 : item.modality === 'video'
                                   ? 'video'
-                                  : item.modality === 'audio_stt'
-                                    ? 'transcribe'
-                                    : item.modality === 'music'
-                                      ? 'music'
-                                      : 'tts'
+                                  : item.modality === 'embedding'
+                                    ? 'embedding'
+                                    : item.modality === 'decision'
+                                      ? 'decision'
+                                      : item.modality === 'audio_stt'
+                                        ? 'transcribe'
+                                        : item.modality === 'music'
+                                          ? 'music'
+                                          : 'tts'
                             const curl = buildMultimodalCurl({
                               baseOrigin,
                               model: item.id,
@@ -1439,9 +1478,13 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                 ? 'image'
                                 : mod === 'video'
                                   ? 'video'
-                                  : mod === 'audio_tts' || mod === 'audio_stt' || mod === 'music'
-                                    ? 'audio'
-                                    : 'chat'
+                                  : mod === 'embedding'
+                                    ? 'embedding'
+                                    : mod === 'decision'
+                                      ? 'decision'
+                                      : mod === 'audio_tts' || mod === 'audio_stt' || mod === 'music'
+                                        ? 'audio'
+                                        : 'chat'
                             const audioSub =
                               mod === 'audio_stt'
                                 ? 'stt'
@@ -1866,6 +1909,8 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                       image: ['image-fast', 'poster-hd', 'icon-gen'],
                       audio: ['voice-cn', 'music-pro', 'stt-fast'],
                       video: ['video-hd', 'video-fast'],
+                      embedding: ['embed-fast', 'rag-search'],
+                      decision: ['risk-decide', 'triage'],
                       chat: ['coding', 'fast', 'reasoning'],
                       all: ['coding', 'fast', 'reasoning', 'image-fast', 'voice-cn'],
                     }
@@ -1889,6 +1934,10 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                                 setDraftModalityFilter('audio')
                               } else if (idea.startsWith('video')) {
                                 setDraftModalityFilter('video')
+                              } else if (idea.startsWith('embed') || idea.startsWith('rag')) {
+                                setDraftModalityFilter('embedding')
+                              } else if (idea.startsWith('risk') || idea.startsWith('triage')) {
+                                setDraftModalityFilter('decision')
                               } else {
                                 setDraftModalityFilter('chat')
                               }
@@ -2212,7 +2261,7 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                     )}
                   </div>
 
-                  {!editingBuiltin && (modalityCounts.image > 0 || modalityCounts.audio > 0 || modalityCounts.video > 0) && (
+                  {!editingBuiltin && (modalityCounts.image > 0 || modalityCounts.audio > 0 || modalityCounts.video > 0 || modalityCounts.embedding > 0 || modalityCounts.decision > 0) && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[11px] text-label-slate-500 mr-0.5">
                         {t('routes.target_modality_filter_label')}
@@ -2224,6 +2273,8 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
                           { id: 'image', label: t('routes.tab_image'), count: modalityCounts.image },
                           { id: 'audio', label: t('routes.tab_audio'), count: modalityCounts.audio },
                           { id: 'video', label: t('routes.tab_video'), count: modalityCounts.video },
+                          { id: 'embedding', label: t('multimodal.tab_embedding'), count: modalityCounts.embedding },
+                          { id: 'decision', label: t('multimodal.tab_decision'), count: modalityCounts.decision },
                         ] as const
                       )
                         .filter((opt) => opt.id === 'all' || opt.count > 0)

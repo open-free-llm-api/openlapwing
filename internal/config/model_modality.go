@@ -13,6 +13,7 @@ const (
 	ModalityMusic       ModelModality = "music"
 	ModalityVideo       ModelModality = "video"
 	ModalityEmbedding   ModelModality = "embedding"
+	ModalityDecision    ModelModality = "decision"
 	ModalityRerank      ModelModality = "rerank"
 	ModalityRobotics    ModelModality = "robotics"
 	ModalityComputerUse ModelModality = "computer_use"
@@ -107,15 +108,37 @@ func DetectModelModality(name string) ModelModality {
 	}
 
 	// Non-chat utility & 3D generation models (checked BEFORE video/image so image embeddings,
-	// video/image synthetic detectors, classifiers, moderation, 3D generators, and dedicated OCR
-	// endpoints never leak into ModalityImage, ModalityVideo, or ModalityChat).
-	for _, tok := range []string{"embedding", "nv-embed", "nvclip", "-embed", "embed-", "/embed"} {
+	// calibrated decision models, video/image synthetic detectors, classifiers, moderation, 3D
+	// generators, and dedicated OCR endpoints never leak into ModalityImage, ModalityVideo, or ModalityChat).
+	if strings.Contains(nl, "rerank") {
+		return ModalityRerank
+	}
+	// Vector embedding models across official vendor catalogs:
+	//   - OpenAI (text-embedding-3-*): https://platform.openai.com/docs/api-reference/embeddings/create
+	//   - Google Gemini (gemini-embedding-2, gemini-embedding-001): https://ai.google.dev/gemini-api/docs/embeddings
+	//   - GCP Vertex AI (text-embedding-*, multimodalembedding*): https://cloud.google.com/vertex-ai/generative-ai/docs/embeddings/get-text-embeddings
+	//   - Volcengine Ark (doubao-embedding-*, doubao-embedding-vision-*): https://www.volcengine.com/docs/82379/1302003
+	//   - Mistral AI (mistral-embed, codestral-embed): https://docs.mistral.ai/capabilities/embeddings/
+	//   - Voyage AI (voyage-4*, voyage-3*, voyage-code-*, voyage-multimodal-*): https://docs.voyageai.com/reference/embeddings-api
+	//   - Cohere (embed-v*): https://docs.cohere.com/docs/compatibility-api
+	//   - NVIDIA NIM (nv-embed*, nvclip): https://docs.api.nvidia.com/nim/reference/nvidia-nv-embedqa-e5-v5-infer
+	//   - Cloudflare Workers AI (@cf/baai/bge-*): https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/
+	for _, tok := range []string{"embedding", "nv-embed", "nvclip", "-embed", "embed-", "/embed", "bge-", "/bge", "voyage-", "/voyage-"} {
 		if strings.Contains(nl, tok) {
 			return ModalityEmbedding
 		}
 	}
-	if strings.Contains(nl, "rerank") {
-		return ModalityRerank
+	// Dedicated calibrated decision models (note: OpenAI's bare "gpt-6-luna" is a general chat model
+	// that also serves POST /v1/decisions dual-mode, so it intentionally remains ModalityChat while
+	// dedicated decision model IDs such as "openai/gpt-6-luna-decisions" classify as ModalityDecision):
+	//   - Google Gemini (gemini-decision-2, gemini-decision-1): https://ai.google.dev/api/decisions
+	//   - OpenAI Decisions API: https://platform.openai.com/docs/api-reference/decisions
+	//   - OpenRouter / Perplexity (perplexity/pplx-decider-*, openai/gpt-6-luna-decisions): https://openrouter.ai/docs/api-reference/decisions
+	//   - NVIDIA NIM (nvidia/nemotron-3.5-decision-8b): https://build.nvidia.com/nvidia/nemotron-3_5-decision-8b
+	for _, tok := range []string{"pplx-decider", "gemini-decision", "-decider", "-decision", "decision-", "/decision"} {
+		if strings.Contains(nl, tok) {
+			return ModalityDecision
+		}
 	}
 	if containsBoundaryToken(nl, "seed3d") || strings.Contains(nl, "3d-generation") || strings.Contains(nl, "-3d-gen") {
 		return ModalityOther
@@ -131,7 +154,7 @@ func DetectModelModality(name string) ModelModality {
 		"moderation", "detector", "classifier",
 		"prompt-guard", "llama-guard", "nemoguard", "safety-guard", "content-safety", "shieldgemma",
 		"-guard-", "/guard-",
-		"gliner2-pii", "pplx-decider", "-decider", "-decision", "decision-",
+		"gliner2-pii",
 	} {
 		if strings.Contains(nl, tok) {
 			return ModalityOther
@@ -221,11 +244,12 @@ func InferModelSupportsVision(modelID string) bool {
 }
 
 // IsSupportedMultimodal reports whether a modality is actively served by OpenLapwing's
-// multimodal proxy (image, TTS, STT, music, video), as opposed to unsupported non-chat
-// models such as embeddings, rerankers, robotics, or computer-use models.
+// multimodal/specialized proxy (image, TTS, STT, music, video, embedding, decision),
+// as opposed to unsupported non-chat models such as rerankers, moderation guards, robotics,
+// or computer-use models.
 func IsSupportedMultimodal(mod ModelModality) bool {
 	switch mod {
-	case ModalityImage, ModalityAudioTTS, ModalityAudioSTT, ModalityMusic, ModalityVideo:
+	case ModalityImage, ModalityAudioTTS, ModalityAudioSTT, ModalityMusic, ModalityVideo, ModalityEmbedding, ModalityDecision:
 		return true
 	default:
 		return false
@@ -268,6 +292,8 @@ func ModelCategoryInfo(name string) (isChat bool, category string, note string) 
 		return false, "image_gen", "Image generation model"
 	case ModalityEmbedding:
 		return false, "embedding", "Embedding/vision-encoder model"
+	case ModalityDecision:
+		return false, "decision", "Calibrated decision evaluation model"
 	case ModalityRerank:
 		return false, "rerank", "Reranking model"
 	case ModalityOther:

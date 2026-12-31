@@ -366,6 +366,8 @@ func isProxyInferenceOrModelEndpoint(p string) bool {
 		p == "/chat/completions" ||
 		p == "/messages" ||
 		p == "/messages/count_tokens" ||
+		p == "/embeddings" ||
+		p == "/decisions" ||
 		p == "/models" ||
 		strings.HasPrefix(p, "/models/") ||
 		p == "/mcp" ||
@@ -414,6 +416,15 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/v1/media/", s.handleServeLocalMedia)
 	mux.HandleFunc("/api/media/", s.handleServeLocalMedia)
 	mux.HandleFunc("/api/media-tasks", s.handleAPIMediaTasksList)
+	mux.HandleFunc("/v1/embeddings", s.handleEmbeddings)
+	mux.HandleFunc("/embeddings", s.handleEmbeddings)
+	mux.HandleFunc("/v1beta/openai/embeddings", s.handleEmbeddings)
+	mux.HandleFunc("/api/playground/embeddings", s.handleEmbeddings)
+	mux.HandleFunc("/v1/decisions", s.handleDecisions)
+	mux.HandleFunc("/decisions", s.handleDecisions)
+	mux.HandleFunc("/v1beta/openai/decisions", s.handleDecisions)
+	mux.HandleFunc("/v1beta/decisions", s.handleDecisions)
+	mux.HandleFunc("/api/playground/decisions", s.handleDecisions)
 
 	// Built-in Streamable HTTP MCP server & agent MCP config endpoints
 	mux.HandleFunc("/mcp", s.handleMCP)
@@ -2037,6 +2048,7 @@ func (s *Server) RewireAgentsOnBoot() {
 	if err == nil && len(rewired) > 0 {
 		log.Printf("[Gateway] reconnected managed agents on startup: %v", rewired)
 	}
+	agent.RefreshBuiltinMultimodalSkillIfPresent(gwURL, strings.TrimSpace(cfg.APIKey) != "")
 }
 
 func (s *Server) GracefulRestoreAgentsOnQuit() {
@@ -4073,7 +4085,7 @@ func supportsStandardGatewayEndpoints(endpoints []string) bool {
 		}
 		for _, seg := range strings.Split(strings.Trim(lower, "/"), "/") {
 			switch seg {
-			case "completions", "responses", "messages", "images", "audio", "videos", "embeddings", "rerank":
+			case "completions", "responses", "messages", "images", "audio", "videos", "embeddings", "decisions", "rerank":
 				return true
 			}
 		}

@@ -43,6 +43,16 @@ type MusicGenerator interface {
 	GenerateMusic(ctx context.Context, client *http.Client, prov config.ProviderConfig, targetModel string, req model.MusicGenRequest) (*model.MusicGenResponse, error)
 }
 
+// EmbeddingGenerator computes text or multimodal vector embeddings (/v1/embeddings, :embedContent).
+type EmbeddingGenerator interface {
+	GenerateEmbeddings(ctx context.Context, client *http.Client, prov config.ProviderConfig, targetModel string, req model.EmbeddingRequest) (*model.EmbeddingResponse, error)
+}
+
+// DecisionEvaluator evaluates calibrated binary, choice, and rubric score decisions (/v1/decisions, /v1beta/decisions).
+type DecisionEvaluator interface {
+	EvaluateDecisions(ctx context.Context, client *http.Client, prov config.ProviderConfig, targetModel string, req model.DecisionRequest) (*model.DecisionResponse, error)
+}
+
 // MediaTaskAdapter submits, polls, and streams asynchronous media jobs (video, async music, async image).
 type MediaTaskAdapter interface {
 	CreateTask(ctx context.Context, client *http.Client, prov config.ProviderConfig, targetModel string, req model.MediaTaskRequest) (*model.MediaTask, error)

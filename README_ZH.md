@@ -91,11 +91,11 @@ OpenLapwing 内置 9 类上游适配器，可将官方按量付费 API、免费�
 
 | 适配器类型 | 认证方式 | 典型上游与生态示例 |
 | :--- | :--- | :--- |
-| **Google Cloud Vertex AI** (`gcp_vertex_ai`) | API Key · Service Account JSON · 本机 `gcloud` ADC | Gemini、Imagen、Veo、Lyria（支持 GCP 赠金与企业配额） |
-| **Google AI Studio** (`google_ai_studio`) | API Key | Gemini、Imagen、Gemini TTS、Lyria 3、Veo（免费层 & Google AI Pro / Ultra 每月官方 API 赠金） |
+| **Google Cloud Vertex AI** (`gcp_vertex_ai`) | API Key · Service Account JSON · 本机 `gcloud` ADC | Gemini、`gemini-embedding-2`、`gemini-decision-2`、Imagen、Veo、Lyria（支持 GCP 赠金与企业配额） |
+| **Google AI Studio** (`google_ai_studio`) | API Key | Gemini、`gemini-embedding-2`、`gemini-decision-2`、Imagen、Gemini TTS、Lyria、Veo（免费层 & Google AI Pro / Ultra 每月官方 API 赠金） |
 | **Anthropic Messages** (`anthropic_messages`) | API Key | Anthropic 官方及任意兼容 Anthropic 协议的上游 |
 | **OpenAI Responses** (`openai_responses`) | API Key | OpenAI 官方及兼容 `/v1/responses` 的上游 |
-| **OpenAI Compatible** (`openai_compatible`) | API Key · 无认证（本地模型） | OpenRouter、DeepSeek、NVIDIA NIM、Groq、Cerebras、Mistral、Together、SiliconFlow、Ollama、LM Studio 及兼容 `/v1/images`、`/v1/audio`、`/v1/videos` 的服务 |
+| **OpenAI Compatible** (`openai_compatible`) | API Key · 无认证（本地模型） | OpenRouter、DeepSeek、火山方舟（Volcengine Ark）、NVIDIA NIM、Cloudflare AI、Groq、Cerebras、Mistral、Together、SiliconFlow、Ollama、LM Studio 及兼容 `/v1/embeddings`、`/v1/decisions`、`/v1/images`、`/v1/audio`、`/v1/videos` 的服务 |
 | **SeeAPI** (`seeapi`) | API Key（`Bearer`） | 全模态聚合：标准 OpenAI 对话 + 生图/视频/音频生成（`nano-banana-3`、`seedance-2.5`、`happywan`） |
 | **fal.ai** (`fal`) | API Key（`Authorization: Key`） | 队列与同步多模态模型（`fal-ai/flux/*`、Kling、Kokoro TTS、Whisper、音乐生成） |
 | **kie.ai** (`kie`) | API Key（`Bearer`） | 统一任务 API（`kling-v2`、`nano-banana`）、Veo（`/api/v1/veo/generate`）、Suno（`/api/v1/generate`） |
@@ -249,19 +249,19 @@ go test -race ./internal/...
 
 ### 多协议网关与上游适配器
 - **4 大对话入站协议**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages（含 `count_tokens`）、Google Gemini Native（`generateContent` 与 `streamGenerateContent`）。
-- **多模态生成统一代理**：支持 **图片生成**（`/v1/images/generations`）、**语音合成 TTS**（`/v1/audio/speech`）、**语音转写 STT**（`/v1/audio/transcriptions`）、**音乐生成**（`/v1/audio/music`）与 **视频/异步任务**（`/v1/videos`、`/v1/tasks/{id}`、`/v1/tasks/{id}/content`）。
+- **多模态、向量嵌入与校准决策统一代理**：支持 **向量嵌入 Embeddings**（`/v1/embeddings` 与 Gemini `:embedContent` / `:batchEmbedContents`，覆盖 `gemini-embedding-2`、OpenAI、NVIDIA NIM、Cloudflare AI、Mistral、OpenRouter、火山方舟）、**校准决策 Decisions**（`/v1/decisions` 与 `/v1beta/decisions`，跨 Google `gemini-decision-2`、OpenAI `gpt-6-luna`、OpenRouter `pplx-decider`、NVIDIA NIM Nemotron Decision 自动互转二元概率 `noul`/`predicate`、单选分类 `choice` 与量表打分 `score`）、**图片生成**（`/v1/images/generations`）、**语音合成 TTS**（`/v1/audio/speech`）、**语音转写 STT**（`/v1/audio/transcriptions`）、**音乐生成**（`/v1/audio/music`）与 **视频/异步任务**（`/v1/videos`、`/v1/tasks/{id}`、`/v1/tasks/{id}/content`）。
 - **9 类上游适配器**：`openai_compatible`、`openai_responses`、`anthropic_messages`、`google_ai_studio`、`gcp_vertex_ai`（支持 API Key、Service Account JSON JWT 及本机 `gcloud` ADC）、全模态 **`seeapi`**，以及多模态专用渠道 **`fal`**、**`kie`**、**`replicate`**（全部支持官方模型列表拉取与 0 扣费真鉴权测连）。
 - **无损协议细节**：完整处理多轮 Tool Calls、思考链输出、Prompt 缓存统计、Gemini `thoughtSignature` 持久化桥接、SSE 思考期心跳保活、SSRF 安全媒体下载与本地产物缓存（`~/.lapwing/media/`）。
 
 ### 内置 MCP 服务（Streamable HTTP + stdio 桥接）
-- **零新增依赖的本地 MCP Hub**：通过 Streamable HTTP（`http://127.0.0.1:8399/mcp`）直接暴露 `list_models`、`generate_image`、`generate_speech`、`transcribe_audio`、`generate_music`、`generate_video`、`get_media_task` 工具，让任意 Coding Agent 在对话里直接生图、配音、转写、作曲与生视频。
+- **零新增依赖的本地 MCP Hub**：通过 Streamable HTTP（`http://127.0.0.1:8399/mcp`）直接暴露 `list_models`、`generate_image`、`generate_speech`、`transcribe_audio`、`generate_music`、`generate_video`、`get_media_task`、`create_embeddings`、`evaluate_decisions` 工具，让任意 Coding Agent 在对话里直接生图、配音、转写、作曲、生视频、算向量与做校准决策。
 - **省上下文的产物返回机制**：生成结果默认落盘 `~/.lapwing/media/` 并返回本地路径 + `resource_link` HTTP 链接，避免大图 base64 撑爆 Agent 上下文（仅在显式传 `return_base64: true` 且 ≤2 MiB 时内联图片）。
 - **一键非破坏性接入**：在 **MCP 服务** 页勾选置顶的内置 `lapwing` 行，即可为 **Codex、Claude Code、OpenCode、Antigravity CLI、Pi、OpenClaw、Hermes** 7 个 Agent 接入；勾选只是把条目写进该 Agent 自己的配置文件（不复制、不安装任何文件），取消勾选即删除，保留原有其他 MCP 服务、插件、Hooks 与注释，并在首次写入前备份原文件，同时提供 `lapwing mcp` stdio 桥接子命令兼容老客户端。
 - **一份库管理与安装所有 MCP**：支持从已安装 Agent 导入、12 个常用官方模板一键填表、在线搜索 **MCP 官方 Registry**（`registry.modelcontextprotocol.io`），或直接粘贴 JSON / TOML / `npx` / `uvx` / `claude mcp add` / `codex mcp add` 命令（自动检测本机运行环境），再按「服务器 × Agent」矩阵逐个开关。若 Agent 里已有同名但内容不同的条目，绝不会静默覆盖，可对比脱敏差异并自由选择保留哪一边；密钥仅存于本机数据库。
 - **Skills 管理、内置 `lapwing-multimodal` Skill 与安装器**：**Skills** 页置顶内置 **`lapwing-multimodal`** Skill（教 Coding Agent 调用本机多模态接口与 MCP 工具），自动识别 7 个 Agent 各自目录里已有的 skill（与 CC Switch 完美共存），支持直接从 **skills.sh 搜索**、**GitHub 仓库** 或 **本地文件夹 / `.zip` 压缩包** 安装一份到 `~/.lapwing/skills/`（支持一键从 GitHub 更新与备份后卸载），并按需通过软链接开关到其它 Agent（零重复占盘，不支持软链接的系统退回复制并标注「副本」）。
 
 ### 路由链、会话粘性与自动容灾
-- **四模态分池路由与虚拟 ID（文本 / 图片 / 音频 / 视频）**：按模态提供各自独立的内置 `auto` 自动池，同时支持自由编排如 `coding-primary`、`fast-free`、`image-fast`、`video-pro` 等跨渠道容灾链条（`priority` 优先级回退 / `round_robin` 轮询均衡），多模态路由自动与 Coding Agent 对话模型目录隔离并支持一键复制各模态 cURL。
+- **多模态分池路由与虚拟 ID（文本 / 图片 / 音频 / 视频 / 向量 / 决策）**：按模态提供各自独立的内置 `auto` 自动池，同时支持自由编排如 `coding-primary`、`fast-free`、`image-fast`、`video-pro`、`embed-free`、`decide-fast` 等跨渠道容灾链条（`priority` 优先级回退 / `round_robin` 轮询均衡），非对话路由自动与 Coding Agent 对话模型目录隔离并支持一键复制各模态 cURL。
 - **内置 `auto` 智能自动池**：结合会话亲缘、配额余量、实时延迟与冷却状态自动择优。
 - **显式钉选（`provider/model`）**：支持直接指定如 `gcp/gemini-2.5-pro` 或 `deepseek/deepseek-reasoner`。
 - **缓存友好型亲缘路由**：同一会话优先复用同一上游以最大化 Prompt 缓存命中率，仅在限流或异常时无缝切往备选上游。
@@ -297,7 +297,8 @@ go test -race ./internal/...
 - **让 Coding Agent 直接生成配图与 UI 素材**：通过 MCP 或开启内置 `lapwing-multimodal` Skill 接入 Claude Code / Codex / OpenCode / Cursor 后，直接在对话中让 Agent 调你的 OpenAI、Gemini Imagen、`SeeAPI`、`fal.ai`、`kie.ai` 或 `Replicate` 渠道生成图标、封面与插图，并直接拿到本地路径引用到项目里。
 - **语音播报、录音转写与配乐**：用一个统一本地网关完成文字转语音（`/v1/audio/speech`）、音视频转文字（`/v1/audio/transcriptions`）及背景音乐生成（Google AI Studio Lyria 3、Vertex `lyria-002`、`kie.ai` Suno、`Replicate` MusicGen）。
 - **异步视频生成与防过期缓存**：通过 `/v1/videos`（或 MCP `generate_video`）提交 Veo / Sora / Kling 等异步任务，按需经 `/v1/tasks/{id}` 查询状态；首次拉取 `/v1/tasks/{id}/content` 时自动缓存到 `~/.lapwing/media/`（支持 HTTP `Range` 拖动播放），防止上游临时 URL 过期失效。
-- **可视化调试与排障**：在 **Playground** 顶部切换 `生图` / `音频`（TTS、STT、音乐）/ `视频` / `MCP` 直接实测；在 **Models** 按模态筛选一键跳到对应测试页；在 **Logs** 按模态筛选排查历史调用。
+- **代码库语义检索（RAG）与快速校准决策**：将本地代码索引或记忆检索指向 `/v1/embeddings`（或 Gemini `:embedContent`），自动在 AI Studio `gemini-embedding-2`、NVIDIA NIM、Cloudflare AI、Mistral、OpenAI、火山方舟间路由与容灾；通过 `/v1/decisions` 或 `/v1beta/decisions`（及 MCP `create_embeddings` / `evaluate_decisions`）以 0 输出 Token 完成高速二元概率、单选分类与量表打分。
+- **可视化调试与排障**：在 **Playground** 顶部切换 `Chat`（内置 `Chat / Responses` 协议切换）/ `生图` / `音频`（TTS、STT、音乐）/ `视频` / `向量`（支持双文本余弦相似度对比）/ `决策` / `MCP` 直接实测；在 **Models** 按模态筛选一键跳到对应测试页；在 **Logs** 按模态筛选排查历史调用。
 
 ### 3 步快速上手
 1. **添加渠道**：在 **Providers** 添加 OpenAI 兼容 / Google AI Studio / Vertex AI 渠道，或直接选择 **`SeeAPI`** / **`fal.ai`** / **`kie.ai`** / **`Replicate`**（支持直接拉取官方模型列表或一键填入常用预设）。
@@ -343,6 +344,10 @@ go test -race ./internal/...
 | `POST /v1/messages` | Anthropic Messages | 支持 Messages API 与 `POST /v1/messages/count_tokens` |
 | `POST /v1beta/models/{model}:generateContent` | Gemini Native | 支持普通与 `:streamGenerateContent?alt=sse` |
 | `GET /v1/models` | OpenAI Models | 聚合所有已启用模型（含 `modality` 字段）与自定义路由 ID |
+| `POST /v1/embeddings` | OpenAI Embeddings | 文本与多模态向量嵌入（支持 `float` / `base64`、`dimensions`） |
+| `POST /v1beta/models/{model}:embedContent` | Gemini Embeddings | Gemini 原生 `:embedContent` 与 `:batchEmbedContents`（同兼容 `/v1/models/...`） |
+| `POST /v1/decisions` | Decisions API | 统一校准决策（支持 OpenAI、Gemini、OpenRouter、NVIDIA NIM 的 `predicate`/`noul`、`choice`、`score` 互转） |
+| `POST /v1beta/decisions` | Gemini Decisions | Google Gemini 原生 `v1beta` Decisions API（`client.decisions.create`） |
 | `POST /v1/images/generations` | OpenAI Images | 统一生图（OpenAI、Imagen、Gemini Image、`fal`、`kie`、`Replicate`） |
 | `POST /v1/audio/speech` | OpenAI Audio (TTS) | 语音合成（直接返回音频流或异步任务） |
 | `POST /v1/audio/transcriptions` | OpenAI Audio (STT) | 语音转文字（支持 `multipart/form-data` 或 JSON `audio_base64`） |

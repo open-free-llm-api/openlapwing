@@ -153,3 +153,144 @@ func TestRouterMediaFailoverPinsRoutesAndSTTFallback(t *testing.T) {
 		t.Fatalf("expected unknown model NOT blindly broadcast to generic openai_compatible providers, got %+v", cands)
 	}
 }
+
+func TestRouterExecuteEmbeddingsAndDecisionsFailoverAndDualMode(t *testing.T) {
+	p1Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"down"}`))
+	}))
+	defer p1Srv.Close()
+
+	p2Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/embeddings":
+			_, _ = w.Write([]byte(`{"object":"list","model":"text-embedding-3-small","data":[{"object":"embedding","index":0,"embedding":[0.5,0.5]}],"usage":{"prompt_tokens":4,"total_tokens":4}}`))
+		case "/v1/decisions":
+			_, _ = w.Write([]byte(`{"model":"gpt-6-luna","answers":{"q1":{"type":"predicate","probability":0.85}},"usage":{"input_tokens":15,"output_tokens":0}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer p2Srv.Close()
+
+	enabled := true
+	cfg := &config.Config{
+		ActiveProviders: []string{"fal-media", "emb-fail", "oai-good"},
+		Providers: []config.ProviderConfig{
+			{
+				// Media-only fal adapter must be skipped by supportsModalityAdapter for embedding/decision.
+				Name:   "fal-media",
+				Type:   "fal",
+				APIKey: "fal-key",
+				Models: []string{"fal-ai/custom-embedding", "fal-ai/custom-decision"},
+			},
+			{
+				Name:    "emb-fail",
+				Type:    "openai_chat",
+				BaseURL: p1Srv.URL + "/v1",
+				APIKey:  "sk-1",
+				Models:  []string{"text-embedding-3-small", "openai/gpt-6-luna-decisions"},
+			},
+			{
+				Name:    "oai-good",
+				Type:    "openai_chat",
+				BaseURL: p2Srv.URL + "/v1",
+				APIKey:  "sk-2",
+				Models:  []string{"text-embedding-3-small", "gpt-6-luna"},
+				ModelStatus: map[string]config.ModelHealth{
+					"gpt-6-luna": {Available: true},
+				},
+			},
+		},
+		Routes: []config.RouteConfig{
+			{
+				ID:       "decide-route",
+				Strategy: "priority",
+				Enabled:  &enabled,
+				Targets: []config.RouteTarget{
+					{Provider: "emb-fail", Model: "openai/gpt-6-luna-decisions", Enabled: &enabled},
+					{Provider: "oai-good", Model: "gpt-6-luna", Enabled: &enabled},
+				},
+			},
+		},
+	}
+
+	rt := NewRouter(cfg, p2Srv.Client(), nil, adapter.NewRegistry())
+
+	// 1. ExecuteEmbeddings skips fal-media, tries emb-fail (500), fails over to oai-good.
+	embRes, err := rt.ExecuteEmbeddings(context.Background(), model.EmbeddingRequest{
+		Model:  "auto",
+		Inputs: []string{"router test"},
+	})
+	if err != nil || embRes.ProviderUsed != "oai-good" || !embRes.FailoverUsed {
+		t.Fatalf("ExecuteEmbeddings failover failed: err=%v res=%+v", err, embRes)
+	}
+
+	// 2. ExecuteEmbeddings NoFallback error branch.
+	if _, err := rt.ExecuteEmbeddings(context.Background(), model.EmbeddingRequest{
+		Model:          "text-embedding-3-small",
+		TargetProvider: "emb-fail",
+		NoFallback:     true,
+		Inputs:         []string{"fail fast"},
+	}); err == nil {
+		t.Fatal("expected NoFallback ExecuteEmbeddings to return error")
+	}
+
+	// 3. ExecuteDecisions via custom route with dual-mode gpt-6-luna target + failover.
+	decRes, err := rt.ExecuteDecisions(context.Background(), model.DecisionRequest{
+		Model:     "decide-route",
+		InputText: "check",
+		Questions: []model.DecisionQuestion{{Name: "q1", Type: "noul", Instructions: "ok?"}},
+	})
+	if err != nil || decRes.ProviderUsed != "oai-good" || decRes.ExecutedModel != "gpt-6-luna" || !decRes.FailoverUsed {
+		t.Fatalf("ExecuteDecisions route failover failed: err=%v res=%+v", err, decRes)
+	}
+
+	// 4. ExecuteDecisions NoFallback error branch.
+	if _, err := rt.ExecuteDecisions(context.Background(), model.DecisionRequest{
+		Model:          "openai/gpt-6-luna-decisions",
+		TargetProvider: "emb-fail",
+		NoFallback:     true,
+		InputText:      "fail fast",
+		Questions:      []model.DecisionQuestion{{Name: "q1", Type: "noul", Instructions: "ok?"}},
+	}); err == nil {
+		t.Fatal("expected NoFallback ExecuteDecisions to return error")
+	}
+
+	// 5. ExecuteDecisions Model="auto" pinned to provider owning only dual-mode gpt-6-luna (exercises isProviderModelDualDecisionReady).
+	autoPinnedRes, err := rt.ExecuteDecisions(context.Background(), model.DecisionRequest{
+		Model:          "auto",
+		TargetProvider: "oai-good",
+		InputText:      "auto dual mode",
+		Questions:      []model.DecisionQuestion{{Name: "q1", Type: "noul", Instructions: "ok?"}},
+	})
+	if err != nil || autoPinnedRes.ExecutedModel != "gpt-6-luna" {
+		t.Fatalf("expected auto pinned to oai-good to select dual-mode gpt-6-luna, err=%v res=%+v", err, autoPinnedRes)
+	}
+
+	// 6. Failed-probe gpt-6-luna (Available: false) or third-party non-OpenAI chat proxy must NOT be treated as decision-ready.
+	deadProv := config.ProviderConfig{
+		Name:    "dead-luna",
+		BaseURL: "https://api.openai.com/v1",
+		Models:  []string{"gpt-6-luna"},
+		ModelStatus: map[string]config.ModelHealth{
+			"gpt-6-luna": {Available: false, Error: "401 Unauthorized"},
+		},
+	}
+	if isProviderModelDualDecisionReady(deadProv, "gpt-6-luna") {
+		t.Fatal("expected failed-probe gpt-6-luna to be rejected by isProviderModelDualDecisionReady")
+	}
+	thirdPartyRelay := config.ProviderConfig{
+		Name:    "opencode-zen",
+		Type:    "openai_chat",
+		BaseURL: "https://opencode.ai/zen/v1",
+		Models:  []string{"gpt-6-luna"},
+		ModelStatus: map[string]config.ModelHealth{
+			"gpt-6-luna": {Available: true},
+		},
+	}
+	if isProviderModelDualDecisionReady(thirdPartyRelay, "gpt-6-luna") {
+		t.Fatal("expected third-party chat-only relay (opencode.ai) gpt-6-luna to be excluded from dual-mode /decisions")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -22,6 +23,23 @@ func (r *Router) mediaAdapterFor(prov config.ProviderConfig) (adapter.MediaAdapt
 	reg := adapter.NewMediaRegistry()
 	a, ok := reg[strings.ToLower(strings.TrimSpace(prov.Type))]
 	return a, ok
+}
+
+func (r *Router) supportsModalityAdapter(prov config.ProviderConfig, modality config.ModelModality) bool {
+	a, ok := r.mediaAdapterFor(prov)
+	if !ok {
+		return false
+	}
+	switch modality {
+	case config.ModalityEmbedding:
+		_, ok = a.(adapter.EmbeddingGenerator)
+		return ok
+	case config.ModalityDecision:
+		_, ok = a.(adapter.DecisionEvaluator)
+		return ok
+	default:
+		return true
+	}
 }
 
 func newLocalTaskID() string {
@@ -98,6 +116,43 @@ func isMediaModelAvailableOnProvider(p config.ProviderConfig, modelName string) 
 	return true
 }
 
+// isDualModeDecisionChatModel identifies general chat models (such as OpenAI's gpt-6-luna)
+// whose primary modality is ModalityChat (/v1/responses & /v1/chat/completions) while also
+// natively supporting POST /v1/decisions on official OpenAI endpoints.
+func isDualModeDecisionChatModel(modelName string) bool {
+	lm := strings.ToLower(strings.TrimSpace(modelName))
+	return lm == "gpt-6-luna" || strings.HasSuffix(lm, "/gpt-6-luna") || strings.HasPrefix(lm, "gpt-6-luna-20")
+}
+
+func supportsDualDecisionEndpoint(p config.ProviderConfig) bool {
+	raw := strings.TrimSpace(p.BaseURL)
+	if raw == "" {
+		pt := strings.ToLower(strings.TrimSpace(p.Type))
+		return pt == "openai_chat" || pt == "openai_responses" || pt == "openai_compatible"
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "api.openai.com" || strings.HasSuffix(host, ".openai.com") {
+		return true
+	}
+	// Allow local httptest / loopback endpoints in tests and local proxies.
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+func isProviderModelDualDecisionReady(p config.ProviderConfig, modelName string) bool {
+	// Only official OpenAI endpoints (not third-party chat-only relays like opencode.ai/llm7.io)
+	// expose POST /v1/decisions for dual-mode gpt-6-luna.
+	if !supportsDualDecisionEndpoint(p) {
+		return false
+	}
+	// Untested gpt-6-luna (no ModelStatus entry) or verified healthy gpt-6-luna is allowed,
+	// whereas explicitly disabled, cloud-deprecated, or failed-probe (!Available) entries are skipped.
+	return isMediaModelAvailableOnProvider(p, modelName)
+}
+
 func (r *Router) resolveMediaCandidates(modality config.ModelModality, requestedModel, targetProvider string, noFallback bool) ([]resolvedCandidate, error) {
 	return r.resolveMediaCandidatesForClient(modality, requestedModel, targetProvider, noFallback, "")
 }
@@ -123,7 +178,7 @@ func (r *Router) resolveMediaCandidatesForClient(modality config.ModelModality, 
 		if !p.HasRequiredCredentials() {
 			return
 		}
-		if _, hasAdapter := r.mediaAdapterFor(p); !hasAdapter {
+		if !r.supportsModalityAdapter(p, modality) {
 			return
 		}
 		key := strings.ToLower(p.Name) + "\x00" + strings.ToLower(modelName)
@@ -145,14 +200,15 @@ func (r *Router) resolveMediaCandidatesForClient(modality config.ModelModality, 
 			routeCands, err := r.expandRouteTargets(cfg, rc, false, "")
 			if err == nil && len(routeCands) > 0 {
 				for _, c := range routeCands {
-					if _, hasAdapter := r.mediaAdapterFor(c.Provider); !hasAdapter {
+					if !r.supportsModalityAdapter(c.Provider, modality) {
 						continue
 					}
 					cMod := config.DetectModelModality(c.Model)
 					pt := strings.ToLower(strings.TrimSpace(c.Provider.Type))
 					isGeminiSTT := modality == config.ModalityAudioSTT && cMod == config.ModalityChat &&
 						(pt == "google_ai_studio" || pt == "ai_studio" || pt == "gcp_vertex_ai" || pt == "vertex_ai" || pt == "gcp")
-					if cMod != modality && !isGeminiSTT {
+					isDualDecision := modality == config.ModalityDecision && isDualModeDecisionChatModel(c.Model)
+					if cMod != modality && !isGeminiSTT && !isDualDecision {
 						continue
 					}
 					addCand(c.Provider, c.Model, true)
@@ -194,6 +250,13 @@ func (r *Router) resolveMediaCandidatesForClient(modality config.ModelModality, 
 						pt := strings.ToLower(p.Type)
 						if (pt == "google_ai_studio" || pt == "ai_studio" || pt == "gcp_vertex_ai" || pt == "vertex_ai" || pt == "gcp") &&
 							config.DetectModelModality(m) == config.ModalityChat && isMediaModelAvailableOnProvider(p, m) {
+							addCand(p, m, false)
+						}
+					}
+				}
+				if len(candidates) == 0 && modality == config.ModalityDecision {
+					for _, m := range p.Models {
+						if isDualModeDecisionChatModel(m) && isProviderModelDualDecisionReady(p, m) {
 							addCand(p, m, false)
 						}
 					}
@@ -256,6 +319,22 @@ func (r *Router) resolveMediaCandidatesForClient(modality config.ModelModality, 
 		}
 	}
 
+	// Fallback for decision: OpenAI gpt-6-luna is primarily a general chat model (ModalityChat)
+	// that also serves OpenAI's POST /v1/decisions endpoint directly.
+	if len(candidates) == 0 && isAuto && modality == config.ModalityDecision {
+		for _, p := range cfg.Providers {
+			if !activeSet[strings.ToLower(p.Name)] || !p.HasRequiredCredentials() {
+				continue
+			}
+			for _, m := range p.Models {
+				if isDualModeDecisionChatModel(m) && isProviderModelDualDecisionReady(p, m) {
+					addCand(p, m, false)
+					break
+				}
+			}
+		}
+	}
+
 	// If caller specified a concrete model ID not yet listed in any provider's Models slice,
 	// only fall back to vendor-scoped providers (never re-adding explicitly disabled models,
 	// and never broadcasting arbitrary unknown models to every generic OpenAI/OpenRouter channel).
@@ -287,7 +366,15 @@ func (r *Router) resolveMediaCandidatesForClient(modality config.ModelModality, 
 			}
 			if pt == "google_ai_studio" || pt == "ai_studio" || pt == "gcp_vertex_ai" || pt == "vertex_ai" || pt == "gcp" {
 				lm := strings.ToLower(cleanReqModel)
-				if strings.Contains(lm, "imagen") || strings.Contains(lm, "veo") || strings.Contains(lm, "lyria") || strings.Contains(lm, "gemini") {
+				if strings.Contains(lm, "imagen") || strings.Contains(lm, "veo") || strings.Contains(lm, "lyria") || strings.Contains(lm, "gemini") || strings.Contains(lm, "text-embedding") || strings.Contains(lm, "multimodalembedding") {
+					addCand(p, cleanReqModel, false)
+				}
+				continue
+			}
+			if (pt == "openai_chat" || pt == "openai_responses" || pt == "openai_compatible") &&
+				(strings.TrimSpace(p.BaseURL) == "" || strings.Contains(strings.ToLower(p.BaseURL), "api.openai.com")) {
+				lm := strings.ToLower(cleanReqModel)
+				if lm == "gpt-6-luna" || strings.HasPrefix(lm, "text-embedding-3-") {
 					addCand(p, cleanReqModel, false)
 				}
 				continue
@@ -326,7 +413,46 @@ func (r *Router) ListMediaAutoPool(modality config.ModelModality) []AutoPoolCand
 	return out
 }
 
+func interleaveCandidatesByProvider(in []resolvedCandidate) []resolvedCandidate {
+	if len(in) <= 2 {
+		return in
+	}
+	// Preserve exact target order for custom virtual route chains.
+	for _, c := range in {
+		if c.FromRoute {
+			return in
+		}
+	}
+	var provOrder []string
+	buckets := make(map[string][]resolvedCandidate)
+	for _, c := range in {
+		k := strings.ToLower(strings.TrimSpace(c.Provider.Name))
+		if _, exists := buckets[k]; !exists {
+			provOrder = append(provOrder, k)
+		}
+		buckets[k] = append(buckets[k], c)
+	}
+	if len(provOrder) <= 1 {
+		return in
+	}
+	out := make([]resolvedCandidate, 0, len(in))
+	for round := 0; len(out) < len(in); round++ {
+		added := false
+		for _, k := range provOrder {
+			if round < len(buckets[k]) {
+				out = append(out, buckets[k][round])
+				added = true
+			}
+		}
+		if !added {
+			break
+		}
+	}
+	return out
+}
+
 func (r *Router) orderHealthyMediaCandidates(in []resolvedCandidate) []resolvedCandidate {
+	in = interleaveCandidatesByProvider(in)
 	if len(in) == 0 || r.pool == nil {
 		return in
 	}
@@ -347,7 +473,7 @@ func (r *Router) orderHealthyMediaCandidates(in []resolvedCandidate) []resolvedC
 	return cooled
 }
 
-func (r *Router) recordMediaMetric(client, reqModel, provName, execModel string, modality config.ModelModality, mediaCount int, taskID string, dur time.Duration, err error, attempts []model.AttemptRecord) {
+func (r *Router) recordMediaMetricWithTokens(client, reqModel, provName, execModel string, modality config.ModelModality, mediaCount, promptTokens int, taskID string, dur time.Duration, err error, attempts []model.AttemptRecord) {
 	if r.metrics == nil {
 		return
 	}
@@ -356,6 +482,7 @@ func (r *Router) recordMediaMetric(client, reqModel, provName, execModel string,
 		RequestedModel: reqModel,
 		Provider:       provName,
 		Model:          execModel,
+		PromptTokens:   promptTokens,
 		Duration:       dur,
 		Err:            err,
 		Attempts:       attempts,
@@ -363,6 +490,10 @@ func (r *Router) recordMediaMetric(client, reqModel, provName, execModel string,
 		MediaCount:     mediaCount,
 		TaskID:         taskID,
 	})
+}
+
+func (r *Router) recordMediaMetric(client, reqModel, provName, execModel string, modality config.ModelModality, mediaCount int, taskID string, dur time.Duration, err error, attempts []model.AttemptRecord) {
+	r.recordMediaMetricWithTokens(client, reqModel, provName, execModel, modality, mediaCount, 0, taskID, dur, err, attempts)
 }
 
 func (r *Router) redactMediaErr(err error) error {
@@ -818,4 +949,126 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+const syncStructuredFailoverTimeout = 8 * time.Second
+
+func (r *Router) ExecuteEmbeddings(ctx context.Context, req model.EmbeddingRequest) (*model.EmbeddingResponse, error) {
+	cands, err := r.resolveMediaCandidatesForClient(config.ModalityEmbedding, req.Model, effectiveTargetProvider(req.TargetProvider, req.Provider), req.NoFallback, req.Client)
+	if err != nil {
+		return nil, err
+	}
+	cands, err = r.filterFrozenMediaCandidates(cands, req.Client)
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	var lastCand resolvedCandidate
+	var lastDur time.Duration
+	counted429 := map[string]bool{}
+	attempts := make([]model.AttemptRecord, 0, len(cands))
+	for i, c := range cands {
+		a, ok := r.mediaAdapterFor(c.Provider)
+		if !ok {
+			continue
+		}
+		eg, ok := a.(adapter.EmbeddingGenerator)
+		if !ok {
+			continue
+		}
+		attemptCtx := ctx
+		var cancel context.CancelFunc
+		if !req.NoFallback && i < len(cands)-1 {
+			attemptCtx, cancel = context.WithTimeout(ctx, syncStructuredFailoverTimeout)
+		}
+		start := time.Now()
+		resp, callErr := eg.GenerateEmbeddings(attemptCtx, r.client, c.Provider, c.Model, req)
+		if cancel != nil {
+			cancel()
+		}
+		dur := time.Since(start)
+		callErr = r.redactMediaErr(callErr)
+		r.recordMediaPoolOutcome(c.Provider, c.Model, dur, callErr, counted429)
+		if callErr == nil && resp != nil {
+			resp.ProviderUsed = c.Provider.Name
+			resp.ExecutedModel = c.Model
+			resp.FailoverUsed = i > 0
+			attempts = append(attempts, model.AttemptRecord{Ordinal: i + 1, Provider: c.Provider.Name, Model: c.Model, Outcome: "success", DurationMs: dur.Milliseconds()})
+			r.recordMediaMetricWithTokens(req.Client, req.Model, c.Provider.Name, c.Model, config.ModalityEmbedding, len(resp.Data), resp.Usage.PromptTokens, "", dur, nil, attempts)
+			return resp, nil
+		}
+		lastErr = callErr
+		lastCand = c
+		lastDur = dur
+		attempts = append(attempts, model.AttemptRecord{Ordinal: i + 1, Provider: c.Provider.Name, Model: c.Model, Outcome: "error", DurationMs: dur.Milliseconds(), ErrorSummary: errString(callErr)})
+		if req.NoFallback || ctx.Err() != nil {
+			r.recordMediaMetricWithTokens(req.Client, req.Model, c.Provider.Name, c.Model, config.ModalityEmbedding, 0, 0, "", dur, callErr, attempts)
+			return nil, callErr
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no embedding adapter succeeded")
+	}
+	r.recordMediaMetricWithTokens(req.Client, req.Model, lastCand.Provider.Name, lastCand.Model, config.ModalityEmbedding, 0, 0, "", lastDur, lastErr, attempts)
+	return nil, lastErr
+}
+
+func (r *Router) ExecuteDecisions(ctx context.Context, req model.DecisionRequest) (*model.DecisionResponse, error) {
+	cands, err := r.resolveMediaCandidatesForClient(config.ModalityDecision, req.Model, effectiveTargetProvider(req.TargetProvider, req.Provider), req.NoFallback, req.Client)
+	if err != nil {
+		return nil, err
+	}
+	cands, err = r.filterFrozenMediaCandidates(cands, req.Client)
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	var lastCand resolvedCandidate
+	var lastDur time.Duration
+	counted429 := map[string]bool{}
+	attempts := make([]model.AttemptRecord, 0, len(cands))
+	for i, c := range cands {
+		a, ok := r.mediaAdapterFor(c.Provider)
+		if !ok {
+			continue
+		}
+		de, ok := a.(adapter.DecisionEvaluator)
+		if !ok {
+			continue
+		}
+		attemptCtx := ctx
+		var cancel context.CancelFunc
+		if !req.NoFallback && i < len(cands)-1 {
+			attemptCtx, cancel = context.WithTimeout(ctx, syncStructuredFailoverTimeout)
+		}
+		start := time.Now()
+		resp, callErr := de.EvaluateDecisions(attemptCtx, r.client, c.Provider, c.Model, req)
+		if cancel != nil {
+			cancel()
+		}
+		dur := time.Since(start)
+		callErr = r.redactMediaErr(callErr)
+		r.recordMediaPoolOutcome(c.Provider, c.Model, dur, callErr, counted429)
+		if callErr == nil && resp != nil {
+			resp.ProviderUsed = c.Provider.Name
+			resp.ExecutedModel = c.Model
+			resp.FailoverUsed = i > 0
+			attempts = append(attempts, model.AttemptRecord{Ordinal: i + 1, Provider: c.Provider.Name, Model: c.Model, Outcome: "success", DurationMs: dur.Milliseconds()})
+			r.recordMediaMetricWithTokens(req.Client, req.Model, c.Provider.Name, c.Model, config.ModalityDecision, len(resp.Answers), resp.Usage.TotalInputTokens, "", dur, nil, attempts)
+			return resp, nil
+		}
+		lastErr = callErr
+		lastCand = c
+		lastDur = dur
+		attempts = append(attempts, model.AttemptRecord{Ordinal: i + 1, Provider: c.Provider.Name, Model: c.Model, Outcome: "error", DurationMs: dur.Milliseconds(), ErrorSummary: errString(callErr)})
+		if req.NoFallback || ctx.Err() != nil {
+			r.recordMediaMetricWithTokens(req.Client, req.Model, c.Provider.Name, c.Model, config.ModalityDecision, 0, 0, "", dur, callErr, attempts)
+			return nil, callErr
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no decision evaluation adapter succeeded")
+	}
+	r.recordMediaMetricWithTokens(req.Client, req.Model, lastCand.Provider.Name, lastCand.Model, config.ModalityDecision, 0, 0, "", lastDur, lastErr, attempts)
+	return nil, lastErr
 }

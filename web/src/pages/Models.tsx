@@ -39,7 +39,7 @@ interface ModelRowData {
   id: string
   providers: { id: string; name: string }[]
   capabilities: string[]
-  modality: 'chat' | 'image' | 'tts' | 'transcribe' | 'music' | 'video' | 'other'
+  modality: 'chat' | 'image' | 'tts' | 'transcribe' | 'music' | 'video' | 'embedding' | 'decision' | 'other'
   status: 'available' | 'offline'
   isChat: boolean
   isRoute?: boolean
@@ -70,7 +70,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
   const [search, setSearch] = useState('')
   const [selectedProvider, setSelectedProvider] = useState('all')
   const [selectedStatus, setSelectedStatus] = useState('available')
-  const [selectedModality, setSelectedModality] = useState<'all' | 'chat' | 'image' | 'tts' | 'transcribe' | 'music' | 'video'>('all')
+  const [selectedModality, setSelectedModality] = useState<'all' | 'chat' | 'image' | 'tts' | 'transcribe' | 'music' | 'video' | 'embedding' | 'decision'>('all')
   const [selectedCategory, setSelectedCategory] = useState<'all' | ModelScoreCategory>('all')
   const [sortLatency, setSortLatency] = useState<'asc' | 'desc' | 'none'>('none')
   const [sortScore, setSortScore] = useState<'desc' | 'asc' | 'none'>('none')
@@ -215,14 +215,18 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                       ? 'music'
                       : serverMod === 'video'
                         ? 'video'
-                        : serverMod === 'chat'
-                          ? 'chat'
-                          : ''
+                        : serverMod === 'embedding'
+                          ? 'embedding'
+                          : serverMod === 'decision'
+                            ? 'decision'
+                            : serverMod === 'chat'
+                              ? 'chat'
+                              : ''
             const normModality: ModelRowData['modality'] = mappedServerMod
               ? mappedServerMod
               : isRoute || catInfo.type === 'omni' || catInfo.type === 'chat'
                 ? 'chat'
-                : catInfo.type === 'image' || catInfo.type === 'tts' || catInfo.type === 'transcribe' || catInfo.type === 'music' || catInfo.type === 'video'
+                : catInfo.type === 'image' || catInfo.type === 'tts' || catInfo.type === 'transcribe' || catInfo.type === 'music' || catInfo.type === 'video' || catInfo.type === 'embedding' || catInfo.type === 'decision'
                   ? catInfo.type
                   : 'other'
             const isChat = normModality === 'chat'
@@ -237,12 +241,14 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
               caps.push(t('providers.cat_video_label'))
             } else if (normModality === 'image') {
               caps.push(t('models.cap_image_gen'))
+            } else if (normModality === 'embedding') {
+              caps.push(t('models.cap_embedding'))
+            } else if (normModality === 'decision') {
+              caps.push(t('providers.cat_decision_label'))
             } else if (lower.includes('robotics')) {
               caps.push(t('models.cap_robotics'))
             } else if (lower.includes('computer-use')) {
               caps.push(t('models.cap_os_control'))
-            } else if (lower.includes('embedding')) {
-              caps.push(t('models.cap_embedding'))
             } else {
               caps.push('Chat')
               if (
@@ -421,7 +427,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
   }, [statusFilteredModels])
 
   const modalityCounts = React.useMemo(() => {
-    const counts: Record<string, number> = { all: statusFilteredModels.length, chat: 0, image: 0, tts: 0, transcribe: 0, music: 0, video: 0 }
+    const counts: Record<string, number> = { all: statusFilteredModels.length, chat: 0, image: 0, tts: 0, transcribe: 0, music: 0, video: 0, embedding: 0, decision: 0 }
     statusFilteredModels.forEach((m) => {
       if (counts[m.modality] !== undefined) counts[m.modality] += 1
     })
@@ -770,6 +776,8 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
             { key: 'transcribe', label: t('multimodal.sub_stt') },
             { key: 'music', label: t('multimodal.sub_music') },
             { key: 'video', label: t('multimodal.tab_video') },
+            { key: 'embedding', label: t('multimodal.tab_embedding') },
+            { key: 'decision', label: t('multimodal.tab_decision') },
           ] as const
         ).map((item) => {
           const cnt = modalityCounts[item.key] || 0
@@ -1262,7 +1270,9 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                   activeMenuModel.modality === 'tts' ||
                   activeMenuModel.modality === 'transcribe' ||
                   activeMenuModel.modality === 'music' ||
-                  activeMenuModel.modality === 'video') && (
+                  activeMenuModel.modality === 'video' ||
+                  activeMenuModel.modality === 'embedding' ||
+                  activeMenuModel.modality === 'decision') && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1274,7 +1284,11 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                             ? 'image'
                             : target.modality === 'video'
                               ? 'video'
-                              : 'audio'
+                              : target.modality === 'embedding'
+                                ? 'embedding'
+                                : target.modality === 'decision'
+                                  ? 'decision'
+                                  : 'audio'
                         onNavigateTab('playground', { model: target.id, apiTab })
                       } else {
                         onNavigateToPlayground?.(target.id)

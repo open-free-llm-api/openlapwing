@@ -6690,7 +6690,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                   ; (rawProv?.models || []).forEach((m: string) => {
                     const tp = getModelCategoryInfo(m).type
                     if (tp === 'chat' || tp === 'omni') modSet.add('chat')
-                    else if (tp === 'image' || tp === 'tts' || tp === 'transcribe' || tp === 'music' || tp === 'video') modSet.add(tp)
+                    else if (tp === 'image' || tp === 'tts' || tp === 'transcribe' || tp === 'music' || tp === 'video' || tp === 'embedding' || tp === 'decision') modSet.add(tp)
                   })
                 if (modSet.size === 0) return null
                 const labelMap: Record<string, { label: string; cls: string }> = {
@@ -6700,6 +6700,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                   transcribe: { label: t('multimodal.sub_stt'), cls: 'bg-sky-50 text-label-sky-700 border-sky-200/70' },
                   music: { label: t('multimodal.sub_music'), cls: 'bg-pink-50 text-label-pink-700 border-pink-200/70' },
                   video: { label: t('multimodal.tab_video'), cls: 'bg-rose-50 text-label-rose-700 border-rose-200/70' },
+                  embedding: { label: t('multimodal.tab_embedding'), cls: 'bg-cyan-50 text-label-cyan-700 border-cyan-200/70' },
+                  decision: { label: t('multimodal.tab_decision'), cls: 'bg-amber-50 text-label-amber-700 border-amber-200/70' },
                 }
                 return (
                   <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
@@ -7698,11 +7700,15 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                         return tp === 'tts' || tp === 'transcribe' || tp === 'music'
                       }).length
                       const videoReady = enabledMultimodalItems.filter((i) => getModelCategoryInfo(i.name).type === 'video').length
+                      const embReady = enabledMultimodalItems.filter((i) => getModelCategoryInfo(i.name).type === 'embedding').length
+                      const decReady = enabledMultimodalItems.filter((i) => getModelCategoryInfo(i.name).type === 'decision').length
                       const tooltipParts: string[] = []
                       if (totalChatCount > 0) tooltipParts.push(`${t('multimodal.mod_chat')} ${verifiedChatCount}/${totalChatCount}`)
                       if (imgReady > 0) tooltipParts.push(`${t('multimodal.tab_image')} ${imgReady}`)
                       if (audioReady > 0) tooltipParts.push(`${t('multimodal.tab_audio')} ${audioReady}`)
                       if (videoReady > 0) tooltipParts.push(`${t('multimodal.tab_video')} ${videoReady}`)
+                      if (embReady > 0) tooltipParts.push(`${t('multimodal.tab_embedding')} ${embReady}`)
+                      if (decReady > 0) tooltipParts.push(`${t('multimodal.tab_decision')} ${decReady}`)
                       if (unverifiedEnabledChatCount > 0) {
                         tooltipParts.push(t('providers.badge_pending_short', { count: unverifiedEnabledChatCount }))
                       }
@@ -7739,9 +7745,13 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                                     ? 'image'
                                     : modality === 'video'
                                       ? 'video'
-                                      : modality === 'tts' || modality === 'transcribe' || modality === 'music'
-                                        ? 'audio'
-                                        : 'chat'
+                                      : modality === 'embedding'
+                                        ? 'embedding'
+                                        : modality === 'decision'
+                                          ? 'decision'
+                                          : modality === 'tts' || modality === 'transcribe' || modality === 'music'
+                                            ? 'audio'
+                                            : 'chat'
                                 const audioSubMode =
                                   modality === 'transcribe'
                                     ? 'stt'

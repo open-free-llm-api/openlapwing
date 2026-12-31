@@ -496,6 +496,8 @@ func (s *Server) currentMediaPools(cfg *config.Config) map[string]MediaPoolStatu
 		{config.ModalityAudioSTT, "/v1/audio/transcriptions"},
 		{config.ModalityMusic, "/v1/audio/music"},
 		{config.ModalityVideo, "/v1/videos"},
+		{config.ModalityEmbedding, "/v1/embeddings"},
+		{config.ModalityDecision, "/v1/decisions"},
 	}
 
 	frozenByLower := make(map[string]router.FrozenProviderStatus)

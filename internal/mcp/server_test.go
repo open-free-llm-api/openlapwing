@@ -69,6 +69,30 @@ func (f *fakeBackend) GenerateMusic(_ context.Context, _ model.MusicGenRequest) 
 func (f *fakeBackend) CreateMediaTask(_ context.Context, req model.MediaTaskRequest) (*model.MediaTask, error) {
 	return &model.MediaTask{ID: "task_vid_1", Modality: req.Modality, Provider: "kie", Model: "kling-v2", Status: model.MediaTaskStatusQueued, CreatedAt: 100}, nil
 }
+func (f *fakeBackend) GenerateEmbeddings(_ context.Context, req model.EmbeddingRequest) (*model.EmbeddingResponse, error) {
+	data := make([]model.EmbeddingData, 0, max(1, len(req.Inputs)))
+	for i := range req.Inputs {
+		data = append(data, model.EmbeddingData{Object: "embedding", Index: i, Embedding: []float64{0.6, 0.8}})
+	}
+	return &model.EmbeddingResponse{
+		Object:        "list",
+		Model:         "gemini-embedding-2",
+		ProviderUsed:  "aistudio",
+		ExecutedModel: "gemini-embedding-2",
+		Data:          data,
+		Usage:         model.EmbeddingUsage{PromptTokens: len(req.Inputs) * 4, TotalTokens: len(req.Inputs) * 4},
+	}, nil
+}
+func (f *fakeBackend) EvaluateDecisions(_ context.Context, _ model.DecisionRequest) (*model.DecisionResponse, error) {
+	p := 0.92
+	return &model.DecisionResponse{
+		Model:         "gemini-decision-2",
+		ProviderUsed:  "aistudio",
+		ExecutedModel: "gemini-decision-2",
+		Answers:       map[string]model.DecisionAnswer{"is_safe": {Type: "noul", Noul: &p, Probability: &p, Confidence: 0.92}},
+		Usage:         model.DecisionUsage{PromptTokens: 20, TotalInputTokens: 20, TotalTokens: 20},
+	}, nil
+}
 func (f *fakeBackend) GetMediaTask(_ context.Context, id string) (*model.MediaTask, error) {
 	if id == "missing" {
 		return nil, os.ErrNotExist
@@ -241,6 +265,24 @@ func TestMCPProtocolAndToolScenarios(t *testing.T) {
 		t.Fatalf("completed task wrong: %s", tDone.Body.String())
 	}
 
+	// create_embeddings & evaluate_decisions success
+	embOK := call(http.MethodPost, `{"jsonrpc":"2.0","id":161,"method":"tools/call","params":{"name":"create_embeddings","arguments":{"input":"hello","dimensions":768}}}`, true)
+	if !strings.Contains(embOK.Body.String(), `"gemini-embedding-2"`) || strings.Contains(embOK.Body.String(), `"isError":true`) {
+		t.Fatalf("create_embeddings failed: %s", embOK.Body.String())
+	}
+	embBatchOK := call(http.MethodPost, `{"jsonrpc":"2.0","id":1612,"method":"tools/call","params":{"name":"create_embeddings","arguments":{"inputs":["doc a","doc b"],"return_vectors":true}}}`, true)
+	if !strings.Contains(embBatchOK.Body.String(), `"cosine_similarity":1`) || !strings.Contains(embBatchOK.Body.String(), `"embeddings"`) || strings.Contains(embBatchOK.Body.String(), `"isError":true`) {
+		t.Fatalf("batch create_embeddings failed: %s", embBatchOK.Body.String())
+	}
+	embArrInputOK := call(http.MethodPost, `{"jsonrpc":"2.0","id":1613,"method":"tools/call","params":{"name":"create_embeddings","arguments":{"input":["arr a","arr b"]}}}`, true)
+	if !strings.Contains(embArrInputOK.Body.String(), `"count":2`) || strings.Contains(embArrInputOK.Body.String(), `"isError":true`) {
+		t.Fatalf("array input create_embeddings failed: %s", embArrInputOK.Body.String())
+	}
+	decOK := call(http.MethodPost, `{"jsonrpc":"2.0","id":162,"method":"tools/call","params":{"name":"evaluate_decisions","arguments":{"input":"refund please","questions":{"is_safe":{"type":"noul","instructions":"Safe?"}}}}}`, true)
+	if !strings.Contains(decOK.Body.String(), `"gemini-decision-2"`) || strings.Contains(decOK.Body.String(), `"isError":true`) {
+		t.Fatalf("evaluate_decisions failed: %s", decOK.Body.String())
+	}
+
 	// Missing required arguments & unknown tool
 	for _, body := range []string{
 		`{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"generate_image","arguments":{}}}`,
@@ -248,6 +290,8 @@ func TestMCPProtocolAndToolScenarios(t *testing.T) {
 		`{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"generate_video","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"get_media_task","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"transcribe_audio","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":211,"method":"tools/call","params":{"name":"create_embeddings","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":212,"method":"tools/call","params":{"name":"evaluate_decisions","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"nope","arguments":{}}}`,
 	} {
 		rr := call(http.MethodPost, body, true)

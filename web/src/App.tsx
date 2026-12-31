@@ -13,7 +13,7 @@ import { AgentsPage } from './pages/Agents'
 import { McpLibraryPanel } from './components/McpLibraryPanel'
 import { SkillsPanel } from './components/SkillsPanel'
 import { LogsPage } from './pages/Logs'
-import { PlaygroundPage } from './pages/Playground'
+import { PlaygroundPage, PlaygroundApiTab } from './pages/Playground'
 import { SettingsPage } from './pages/Settings'
 import { api, GatewayConfig, CloudSession, DeepLinkPending, UpdateCheckResult } from './api'
 import { useTranslation } from 'react-i18next'
@@ -24,7 +24,7 @@ export const App: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<TabType>('overview')
   const [playgroundModel, setPlaygroundModel] = useState<string>('')
   const [playgroundProvider, setPlaygroundProvider] = useState<string>('')
-  const [playgroundApiTab, setPlaygroundApiTab] = useState<'chat' | 'responses' | 'image' | 'audio' | 'video' | 'mcp' | 'models' | ''>('')
+  const [playgroundApiTab, setPlaygroundApiTab] = useState<PlaygroundApiTab | ''>('')
   const [playgroundAudioSubMode, setPlaygroundAudioSubMode] = useState<'tts' | 'stt' | 'music' | ''>('')
   const [selectedProviderId, setSelectedProviderId] = useState<string>('')
   const handleInitialSelectionConsumed = useCallback(() => setSelectedProviderId(''), [])

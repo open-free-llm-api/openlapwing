@@ -70,6 +70,18 @@ func TestDetectModelModality(t *testing.T) {
 		{"agnes-video-2.5-flash", ModalityVideo},
 		{"nvidia/nvclip", ModalityEmbedding},
 		{"text-embedding-3-large", ModalityEmbedding},
+		{"gemini-embedding-2", ModalityEmbedding},
+		{"codestral-embed", ModalityEmbedding},
+		{"embed-v4.0", ModalityEmbedding},
+		{"@cf/baai/bge-m3", ModalityEmbedding},
+		{"BAAI/bge-large-en-v1.5", ModalityEmbedding},
+		{"voyage-4-large", ModalityEmbedding},
+		{"voyage-code-3", ModalityEmbedding},
+		{"voyageai/voyage-multimodal-3", ModalityEmbedding},
+		{"voyage-rerank-2", ModalityRerank},
+		{"gpt-6-luna", ModalityChat},
+		{"openai/gpt-6-luna-decisions", ModalityDecision},
+		{"gemini-decision-2", ModalityDecision},
 		{"nvidia/llama-3.2-nv-rerankqa-1b-v2", ModalityRerank},
 		{"gemini-robotics-er-1.5", ModalityRobotics},
 		{"computer-use-preview", ModalityComputerUse},
@@ -127,10 +139,14 @@ func TestDetectModelModality(t *testing.T) {
 		{"gemini-transcribe-live-1", ModalityAudioSTT},
 		{"meta-llama/llama-prompt-guard-2-86m", ModalityOther},
 		{"meta-llama/llama-prompt-guard-2-22m", ModalityOther},
-		{"nvidia/nemotron-3.5-decision-8b", ModalityOther},
-		{"perplexity-ai/pplx-decider-v1.3", ModalityOther},
+		{"nvidia/nemotron-3.5-decision-8b", ModalityDecision},
+		{"perplexity-ai/pplx-decider-v1.3", ModalityDecision},
+		{"perplexity/pplx-decider-flash-v1.3", ModalityDecision},
 		{"fastino/gliner2-pii", ModalityOther},
-		{"gemini-decision-1", ModalityOther},
+		{"gemini-decision-1", ModalityDecision},
+		{"gemini-decision-2", ModalityDecision},
+		{"openai/gpt-6-luna-decisions", ModalityDecision},
+		{"gpt-6-luna", ModalityChat},
 		{"@cf/meta/llama-guard-3-8b", ModalityOther},
 		{"nvidia/llama-3.1-nemoguard-8b-topic-control", ModalityOther},
 		{"nvidia/llama-3.1-nemotron-safety-guard-8b-v3", ModalityOther},
@@ -141,5 +157,29 @@ func TestDetectModelModality(t *testing.T) {
 		if got := DetectModelModality(tc.model); got != tc.want {
 			t.Fatalf("DetectModelModality(%q) = %q, want %q", tc.model, got, tc.want)
 		}
+	}
+
+	// Direct package coverage for IsSupportedMultimodal, IsSupportedMultimodalModelName, and InferModelSupportsVision.
+	supported := []string{
+		"gpt-image-1", "tts-1", "whisper-large-v3-turbo", "lyria-4",
+		"gemini-omni-1.2-flash", "gemini-embedding-2", "gemini-decision-2",
+		"perplexity/pplx-decider-v1.3", "@cf/baai/bge-m3",
+	}
+	for _, m := range supported {
+		if !IsSupportedMultimodalModelName(m) {
+			t.Fatalf("expected IsSupportedMultimodalModelName(%q) == true", m)
+		}
+		if InferModelSupportsVision(m) {
+			t.Fatalf("expected non-chat multimodal model %q to return false for InferModelSupportsVision", m)
+		}
+	}
+	unsupported := []string{"gpt-6-luna", "nvidia/llama-3.2-nv-rerankqa-1b-v2", "gemini-robotics-er-1.5", "computer-use-preview", "fastino/gliner2-pii"}
+	for _, m := range unsupported {
+		if IsSupportedMultimodalModelName(m) {
+			t.Fatalf("expected IsSupportedMultimodalModelName(%q) == false", m)
+		}
+	}
+	if !InferModelSupportsVision("gpt-6-luna") || !InferModelSupportsVision("auto") || InferModelSupportsVision("deepseek-chat") {
+		t.Fatal("unexpected InferModelSupportsVision result for chat models")
 	}
 }
