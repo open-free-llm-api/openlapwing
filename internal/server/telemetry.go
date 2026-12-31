@@ -413,12 +413,20 @@ func resolveLLMTelemetryMetadata(
 		for i := range cfg.Providers {
 			if strings.EqualFold(strings.TrimSpace(cfg.Providers[i].Name), providerName) {
 				matchedProvider = &cfg.Providers[i]
-				providerName = matchedProvider.Name
+				providerName = telemetry.CanonicalProviderName(
+					matchedProvider.Type,
+					matchedProvider.BaseURL,
+					matchedProvider.CloudID,
+					matchedProvider.Name,
+				)
 				providerType = telemetry.NormalizeProviderType(matchedProvider.Type)
 				providerSource = matchedProvider.EffectiveSource()
 				break
 			}
 		}
+	}
+	if matchedProvider == nil && providerName != "" {
+		providerName = telemetry.CanonicalProviderName("", "", "", providerName)
 	}
 
 	// Resolve reported model while guaranteeing custom route IDs are NEVER emitted.

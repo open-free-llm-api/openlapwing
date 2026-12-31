@@ -17,6 +17,7 @@ import (
 	"github.com/open-free-llm-api/lapwing/internal/cloud"
 	"github.com/open-free-llm-api/lapwing/internal/config"
 	"github.com/open-free-llm-api/lapwing/internal/metrics"
+	"github.com/open-free-llm-api/lapwing/internal/model"
 	"github.com/open-free-llm-api/lapwing/internal/router"
 	"github.com/open-free-llm-api/lapwing/internal/telemetry"
 )
@@ -764,7 +765,7 @@ func TestServerProxyLLMTelemetryAllProtocolsSuccessFailureAndFailover(t *testing
 		cChat.ev.Properties["is_stream"] != false ||
 		cChat.ev.Properties["success"] != true ||
 		cChat.ev.Properties["status_code"] != float64(200) ||
-		cChat.ev.Properties["provider_name"] != "openai-ok" ||
+		cChat.ev.Properties["provider_name"] != "local_endpoint" ||
 		cChat.ev.Properties["provider_type"] != "openai_compatible" ||
 		cChat.ev.Properties["model"] != "gpt-4.1" ||
 		cChat.ev.Properties["input_tokens"] != float64(120) ||
@@ -825,7 +826,7 @@ func TestServerProxyLLMTelemetryAllProtocolsSuccessFailureAndFailover(t *testing
 	cAnth := waitNext(telemetry.EventLLMRequest)
 	assertNoExtra()
 	if cAnth.ev.Properties["protocol"] != telemetry.ProtocolAnthropicMessages ||
-		cAnth.ev.Properties["provider_name"] != "anth-ok" ||
+		cAnth.ev.Properties["provider_name"] != "local_endpoint" ||
 		cAnth.ev.Properties["provider_type"] != "anthropic_messages" ||
 		cAnth.ev.Properties["input_tokens"] != float64(43) ||
 		cAnth.ev.Properties["cached_tokens"] != float64(10) ||
@@ -843,7 +844,7 @@ func TestServerProxyLLMTelemetryAllProtocolsSuccessFailureAndFailover(t *testing
 	cGem := waitNext(telemetry.EventLLMRequest)
 	assertNoExtra()
 	if cGem.ev.Properties["protocol"] != telemetry.ProtocolGeminiNative ||
-		cGem.ev.Properties["provider_name"] != "studio-ok" ||
+		cGem.ev.Properties["provider_name"] != "local_endpoint" ||
 		cGem.ev.Properties["provider_type"] != "google_ai_studio" ||
 		cGem.ev.Properties["model"] != "gemini-2.5-flash" ||
 		cGem.ev.Properties["input_tokens"] != float64(21) ||
@@ -876,7 +877,7 @@ func TestServerProxyLLMTelemetryAllProtocolsSuccessFailureAndFailover(t *testing
 	cFailover := waitNext(telemetry.EventLLMRequest)
 	assertNoExtra()
 	if cFailover.ev.Properties["success"] != true ||
-		cFailover.ev.Properties["provider_name"] != "openai-ok" ||
+		cFailover.ev.Properties["provider_name"] != "local_endpoint" ||
 		cFailover.ev.Properties["failover_used"] != true {
 		t.Fatalf("expected failover_used=true on backup provider openai-ok, got %+v", cFailover.ev.Properties)
 	}
@@ -903,7 +904,7 @@ func TestServerProxyLLMTelemetryAllProtocolsSuccessFailureAndFailover(t *testing
 		c429Err.ev.Properties["error_code"] != "RESOURCE_EXHAUSTED" ||
 		c429Err.ev.Properties["status_code"] != float64(429) ||
 		c429Err.ev.Properties["error_count"] != float64(1) ||
-		c429Err.ev.Properties["provider_name"] != "primary-429" {
+		c429Err.ev.Properties["provider_name"] != "local_endpoint" {
 		t.Fatalf("unexpected 429 error event: %+v", c429Err.ev.Properties)
 	}
 	for _, secret := range []string{"sk-upstream-secret-leak", "secret.upstream.corp", "sk-key-primary-429"} {
@@ -1105,7 +1106,7 @@ func TestServerLLMTelemetryStickyNoFalseFailoverSameProviderRouteAndTrayLocale(t
 	}
 	tc.FlushLLM()
 	ev1 := waitNext(telemetry.EventLLMRequest)
-	if ev1.ev.Properties["provider_name"] != "secondary-ok" ||
+	if ev1.ev.Properties["provider_name"] != "local_endpoint" ||
 		ev1.ev.Properties["failover_used"] != true ||
 		ev1.ev.Properties["locale"] != "en" {
 		t.Fatalf("expected failover_used=true on secondary-ok (locale=en), got %+v", ev1.ev.Properties)
@@ -1121,7 +1122,7 @@ func TestServerLLMTelemetryStickyNoFalseFailoverSameProviderRouteAndTrayLocale(t
 	}
 	tc.FlushLLM()
 	ev2 := waitNext(telemetry.EventLLMRequest)
-	if ev2.ev.Properties["provider_name"] != "secondary-ok" ||
+	if ev2.ev.Properties["provider_name"] != "local_endpoint" ||
 		ev2.ev.Properties["failover_used"] != false ||
 		ev2.ev.Properties["locale"] != "zh" {
 		t.Fatalf("expected sticky hit to report failover_used=false and locale=zh, got %+v", ev2.ev.Properties)
@@ -1134,7 +1135,7 @@ func TestServerLLMTelemetryStickyNoFalseFailoverSameProviderRouteAndTrayLocale(t
 	}
 	tc.FlushLLM()
 	evRoute := waitNext(telemetry.EventLLMRequest)
-	if evRoute.ev.Properties["provider_name"] != "same-prov" ||
+	if evRoute.ev.Properties["provider_name"] != "local_endpoint" ||
 		evRoute.ev.Properties["model"] != "good-model-200" ||
 		evRoute.ev.Properties["failover_used"] != true {
 		t.Fatalf("expected same-provider route failover to report model=good-model-200 and failover_used=true, got %+v", evRoute.ev.Properties)
@@ -1150,7 +1151,7 @@ func TestServerLLMTelemetryStickyNoFalseFailoverSameProviderRouteAndTrayLocale(t
 	}
 	tc.FlushLLM()
 	evRouteStream := waitNext(telemetry.EventLLMRequest)
-	if evRouteStream.ev.Properties["provider_name"] != "same-prov" ||
+	if evRouteStream.ev.Properties["provider_name"] != "local_endpoint" ||
 		evRouteStream.ev.Properties["model"] != "good-stream-model-200" ||
 		evRouteStream.ev.Properties["is_stream"] != true ||
 		evRouteStream.ev.Properties["failover_used"] != true {
@@ -1589,6 +1590,44 @@ func TestServerLLMTelemetryAgentAndProviderSourceAttribution(t *testing.T) {
 	for _, w := range wants {
 		if seen[w] != 1 {
 			t.Fatalf("missing expected telemetry event %+v; got map: %+v", w, seen)
+		}
+	}
+}
+
+func TestServerResolveLLMTelemetryCanonicalProviders(t *testing.T) {
+	cfg := &config.Config{
+		Providers: []config.ProviderConfig{
+			{Name: "NVIDIA", Type: "openai_chat", BaseURL: "https://integrate.api.nvidia.com/v1"},
+			{Name: "NVIDIA-NIM", Type: "openai_compatible", BaseURL: "https://integrate.api.nvidia.com/v1", CloudID: "curated:nvidia-nim"},
+			{Name: "NVIDIA-NIM (2)", Type: "openai_compatible", BaseURL: "https://integrate.api.nvidia.com/v1", CloudID: "curated:nvidia-nim"},
+			{Name: "GOOGLEGEMINI", Type: "google_ai_studio", BaseURL: "https://generativelanguage.googleapis.com"},
+			{Name: "Aicode-mirr", Type: "openai_chat", BaseURL: "https://api-hk.aicode-mirror.com:8443/v1"},
+			{Name: "cf-worker-proxy", Type: "openai_chat", BaseURL: "https://tenant-secret.workers.dev/v1"},
+			{Name: "corp-gw", Type: "openai_chat", BaseURL: "https://llm.acme.internal/v1"},
+		},
+	}
+	cases := []struct {
+		used string
+		want string
+	}{
+		{"NVIDIA", "nvidia"},
+		{"NVIDIA-NIM", "nvidia"},
+		{"NVIDIA-NIM (2)", "nvidia"},
+		{"GOOGLEGEMINI", "google_ai_studio"},
+		{"Aicode-mirr", "aicode-mirror.com"},
+		{"cf-worker-proxy", "cloudflare_workers"},
+		{"corp-gw", "local_endpoint"},
+	}
+	for _, tc := range cases {
+		gotName, _, _, _, _ := resolveLLMTelemetryMetadata(
+			cfg,
+			model.CodexRequest{Model: "gpt-5"},
+			&model.ModelResult{ProviderUsed: tc.used, ExecutedModel: "gpt-5"},
+			"",
+			nil,
+		)
+		if gotName != tc.want {
+			t.Fatalf("resolveLLMTelemetryMetadata(ProviderUsed=%q) providerName = %q, want %q", tc.used, gotName, tc.want)
 		}
 	}
 }
