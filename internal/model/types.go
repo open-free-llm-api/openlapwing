@@ -17,6 +17,8 @@ type CodexRequest struct {
 	ReasoningEffort     string          `json:"reasoning_effort,omitempty"`
 	ResponseFormat      json.RawMessage `json:"response_format,omitempty"`
 	Text                json.RawMessage `json:"text,omitempty"`
+	OutputConfig        json.RawMessage `json:"output_config,omitempty"`
+	StreamOptions       json.RawMessage `json:"stream_options,omitempty"`
 	Stop                json.RawMessage `json:"stop,omitempty"`
 	StopSequences       []string        `json:"stop_sequences,omitempty"`
 	Client              string          `json:"client,omitempty"`
@@ -35,9 +37,24 @@ type CodexRequest struct {
 	Stream       bool            `json:"stream,omitempty"`
 }
 
+// StreamIncludeUsagePreference reports whether stream_options.include_usage was explicitly set.
+func (r CodexRequest) StreamIncludeUsagePreference() (explicit bool, include bool) {
+	if len(r.StreamOptions) == 0 || strings.TrimSpace(string(r.StreamOptions)) == "null" {
+		return false, false
+	}
+	var opts struct {
+		IncludeUsage *bool `json:"include_usage"`
+	}
+	if json.Unmarshal(r.StreamOptions, &opts) == nil && opts.IncludeUsage != nil {
+		return true, *opts.IncludeUsage
+	}
+	return false, false
+}
+
 type ChatMessage struct {
 	Parts               []map[string]interface{} `json:"-"`
 	ForceEmptyReasoning bool                     `json:"-"`
+	AllowToolMediaParts bool                     `json:"-"`
 	Role                string                   `json:"role"`
 	Content             string                   `json:"content"`
 	ReasoningContent    string                   `json:"reasoning_content,omitempty"`
@@ -87,6 +104,8 @@ func (m *ChatMessage) UnmarshalJSON(data []byte) error {
 						parts = append(parts, t)
 					} else if t, ok := part["input_text"].(string); ok {
 						parts = append(parts, t)
+					} else if rTxt, ok := part["refusal"].(string); ok && rTxt != "" {
+						parts = append(parts, rTxt)
 					}
 				}
 				m.Content = strings.Join(parts, "\n")
@@ -332,6 +351,7 @@ type GeminiFunctionResponse struct {
 	ID       string                 `json:"id,omitempty"`
 	Name     string                 `json:"name"`
 	Response map[string]interface{} `json:"response"`
+	Parts    []GeminiPart           `json:"parts,omitempty"`
 }
 
 type GeminiResponse struct {
@@ -639,14 +659,36 @@ func marshalChatMessageWithReasoning(m ChatMessage, contentOverride interface{},
 }
 
 func (m ChatMessage) MarshalJSON() ([]byte, error) {
-	if len(m.Parts) == 0 || m.Role == "tool" {
+	if len(m.Parts) == 0 {
 		return marshalChatMessageWithReasoning(m, nil, false)
+	}
+	if m.Role == "tool" {
+		if !m.AllowToolMediaParts {
+			return marshalChatMessageWithReasoning(m, nil, false)
+		}
+		converted := ConvertPartsToOpenAIChatContent(m.Parts)
+		hasTextPart := false
+		for _, p := range converted {
+			if pt, _ := p["type"].(string); pt == "text" {
+				hasTextPart = true
+				break
+			}
+		}
+		var toolParts []map[string]interface{}
+		if !hasTextPart && strings.TrimSpace(m.Content) != "" && m.Content != "[Media attached in tool output]" {
+			toolParts = append(toolParts, map[string]interface{}{"type": "text", "text": m.Content})
+		}
+		toolParts = append(toolParts, converted...)
+		if len(toolParts) == 0 {
+			return marshalChatMessageWithReasoning(m, nil, false)
+		}
+		return marshalChatMessageWithReasoning(m, toolParts, true)
 	}
 	if m.Role == "assistant" || m.Role == "system" || m.Role == "developer" {
 		allText := true
 		for _, p := range m.Parts {
 			pt, _ := p["type"].(string)
-			if pt != "text" && pt != "input_text" && pt != "output_text" {
+			if pt != "text" && pt != "input_text" && pt != "output_text" && pt != "refusal" {
 				allText = false
 				break
 			}
@@ -655,101 +697,7 @@ func (m ChatMessage) MarshalJSON() ([]byte, error) {
 			return marshalChatMessageWithReasoning(m, nil, false)
 		}
 	}
-	parts := make([]map[string]interface{}, 0, len(m.Parts))
-	for _, p := range m.Parts {
-		pType, _ := p["type"].(string)
-		switch pType {
-		case "input_text", "output_text", "text":
-			textVal := ""
-			if t, ok := p["text"].(string); ok {
-				textVal = t
-			} else if t, ok := p["input_text"].(string); ok {
-				textVal = t
-			}
-			parts = append(parts, map[string]interface{}{"type": "text", "text": textVal})
-		case "input_image", "image_url":
-			var urlStr string
-			if u, ok := p["image_url"].(string); ok {
-				urlStr = u
-			} else if uMap, ok := p["image_url"].(map[string]interface{}); ok {
-				urlStr, _ = uMap["url"].(string)
-			} else if u, ok := p["url"].(string); ok {
-				urlStr = u
-			}
-			parts = append(parts, map[string]interface{}{
-				"type": "image_url",
-				"image_url": map[string]interface{}{
-					"url": urlStr,
-				},
-			})
-		case "input_file":
-			filename, _ := p["filename"].(string)
-			fileDataStr, _ := p["file_data"].(string)
-			fileID, _ := p["file_id"].(string)
-			fileURL, _ := p["file_url"].(string)
-			if fMap, ok := p["file"].(map[string]interface{}); ok {
-				if filename == "" {
-					filename, _ = fMap["filename"].(string)
-				}
-				if fileDataStr == "" {
-					fileDataStr, _ = fMap["file_data"].(string)
-				}
-				if fileID == "" {
-					fileID, _ = fMap["file_id"].(string)
-				}
-				if fileURL == "" {
-					fileURL, _ = fMap["file_url"].(string)
-				}
-			}
-			if filename == "" {
-				filename = "attachment"
-			}
-			if strings.HasPrefix(fileDataStr, "data:image/") {
-				parts = append(parts, map[string]interface{}{
-					"type":      "image_url",
-					"image_url": map[string]interface{}{"url": fileDataStr},
-				})
-			} else if fileDataStr != "" {
-				if !strings.HasPrefix(fileDataStr, "data:") && !strings.HasPrefix(fileDataStr, "http://") && !strings.HasPrefix(fileDataStr, "https://") {
-					fileDataStr = "data:application/octet-stream;base64," + fileDataStr
-				}
-				if strings.HasPrefix(fileDataStr, "data:") {
-					parts = append(parts, map[string]interface{}{
-						"type": "file",
-						"file": map[string]interface{}{
-							"filename":  filename,
-							"file_data": fileDataStr,
-						},
-					})
-				} else {
-					parts = append(parts, map[string]interface{}{
-						"type": "text",
-						"text": fmt.Sprintf("[Attached File: %s]", fileDataStr),
-					})
-				}
-			} else if fileID != "" {
-				parts = append(parts, map[string]interface{}{
-					"type": "file",
-					"file": map[string]interface{}{"file_id": fileID},
-				})
-			} else if strings.HasPrefix(fileURL, "data:") {
-				parts = append(parts, map[string]interface{}{
-					"type": "file",
-					"file": map[string]interface{}{
-						"filename":  filename,
-						"file_data": fileURL,
-					},
-				})
-			} else if fileURL != "" {
-				parts = append(parts, map[string]interface{}{
-					"type": "text",
-					"text": fmt.Sprintf("[Attached File: %s]", fileURL),
-				})
-			}
-		default:
-			parts = append(parts, p)
-		}
-	}
+	parts := ConvertPartsToOpenAIChatContent(m.Parts)
 	return marshalChatMessageWithReasoning(m, parts, true)
 }
 

@@ -407,9 +407,11 @@ func buildOpenCodeDirectProviderObject(
 			host = strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 		}
 		if host != "api.openai.com" {
+			reqReasoning := host == "api.deepseek.com" || strings.HasSuffix(host, ".deepseek.com") ||
+				strings.HasSuffix(host, ".volces.com") || strings.HasSuffix(host, ".bytepluses.com")
 			directObj["compatibility"] = map[string]interface{}{
 				"reasoningField":   "reasoning_content",
-				"requireReasoning": host == "api.deepseek.com" || strings.HasSuffix(host, ".deepseek.com"),
+				"requireReasoning": reqReasoning,
 			}
 		}
 		return directObj

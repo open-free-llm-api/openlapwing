@@ -999,7 +999,39 @@ func isToolRejectionError(err error, hasTools bool) bool {
 type routeOptions struct {
 	wantWebSearch   bool
 	wantTools       bool
+	wantVision      bool
 	leadAffinityKey string
+}
+
+func partContainsVisionImage(p map[string]interface{}) bool {
+	pType, _ := p["type"].(string)
+	switch pType {
+	case "image_url", "input_image", "image":
+		return true
+	case "file", "input_file":
+		filename, fileData, _, fileURL := model.ExtractFileFieldsFromPart(p)
+		src := strings.ToLower(strings.TrimSpace(fileData))
+		if strings.HasPrefix(src, "data:image/") {
+			return true
+		}
+		for _, ext := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp"} {
+			if strings.HasSuffix(strings.ToLower(filename), ext) || strings.HasSuffix(strings.ToLower(strings.Split(fileURL, "?")[0]), ext) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func requestHasVisionMedia(req model.CodexRequest) bool {
+	for _, m := range adapter.RequestMessages(req) {
+		for _, p := range m.Parts {
+			if partContainsVisionImage(p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func requestHasWebSearch(req model.CodexRequest) bool {
@@ -1176,6 +1208,7 @@ type pooledChoice struct {
 	Cooldown         time.Duration
 	LatencyMs        int64
 	Score            float64
+	VisionCapable    bool
 	WebSearchCapable bool
 	ToolBenched      bool
 	Frozen           bool
@@ -1184,6 +1217,9 @@ type pooledChoice struct {
 func poolChoiceBetter(a, b pooledChoice, opts routeOptions) bool {
 	if (a.Cooldown == 0) != (b.Cooldown == 0) {
 		return a.Cooldown == 0
+	}
+	if opts.wantVision && a.VisionCapable != b.VisionCapable {
+		return a.VisionCapable
 	}
 	if opts.wantTools && a.ToolBenched != b.ToolBenched {
 		return !a.ToolBenched
@@ -1318,6 +1354,7 @@ func (r *Router) rankPoolChoicesForOptions(cfg *config.Config, activeNames []str
 				Model:            m,
 				Cooldown:         cd,
 				Score:            sc,
+				VisionCapable:    !opts.wantVision || config.InferModelSupportsVision(m),
 				WebSearchCapable: opts.wantWebSearch && supportsNativeWebSearch(p, m),
 				ToolBenched:      opts.wantTools && r.pool.isToolBenched(p.Name, m, now),
 			}

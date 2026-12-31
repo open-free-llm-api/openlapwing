@@ -19,15 +19,17 @@ func resolveResponsesURL(baseURL string) string {
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
 	}
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	baseURL = strings.TrimSuffix(baseURL, "/chat/completions")
 	baseURL = strings.TrimRight(baseURL, "/")
 	if strings.HasSuffix(baseURL, "/responses") {
 		return baseURL
 	}
-	if strings.HasSuffix(baseURL, "/v1") {
-		return baseURL + "/responses"
-	}
-	if strings.Contains(baseURL, "/v1/") {
-		return baseURL + "/responses"
+	lower := strings.ToLower(baseURL)
+	for _, ver := range []string{"/v1", "/v2", "/v3", "/v4"} {
+		if strings.HasSuffix(lower, ver) || strings.Contains(lower, ver+"/") {
+			return baseURL + "/responses"
+		}
 	}
 	return baseURL + "/v1/responses"
 }
@@ -46,55 +48,107 @@ func convertPartsToResponsesInputContent(parts []map[string]interface{}) []map[s
 				"type": "input_text",
 				"text": txt,
 			})
+		case "refusal":
+			if rf, ok := p["refusal"].(string); ok && rf != "" {
+				contentParts = append(contentParts, map[string]interface{}{
+					"type": "input_text",
+					"text": rf,
+				})
+			}
+		case "input_audio":
+			contentParts = append(contentParts, map[string]interface{}{
+				"type": "input_text",
+				"text": "[Audio attachment omitted: unsupported by Responses API]",
+			})
 		case "image_url", "input_image":
 			var urlStr string
+			var detail string
 			if u, ok := p["image_url"].(string); ok {
 				urlStr = u
 			} else if uMap, ok := p["image_url"].(map[string]interface{}); ok {
 				urlStr, _ = uMap["url"].(string)
+				detail, _ = uMap["detail"].(string)
 			} else if u, ok := p["url"].(string); ok {
 				urlStr = u
 			}
+			if detail == "" {
+				detail, _ = p["detail"].(string)
+			}
+			urlStr = strings.TrimSpace(urlStr)
 			if urlStr != "" {
-				contentParts = append(contentParts, map[string]interface{}{
+				if dURI, mt, _, _, _, ok := model.NormalizeDataURIOrRawBase64(urlStr, "", "image/png"); ok && strings.HasPrefix(mt, "image/") {
+					urlStr = dURI
+				}
+				imgPart := map[string]interface{}{
 					"type":      "input_image",
 					"image_url": urlStr,
-				})
+				}
+				if detail != "" {
+					imgPart["detail"] = detail
+				}
+				contentParts = append(contentParts, imgPart)
+			} else if fid, ok := p["file_id"].(string); ok && strings.TrimSpace(fid) != "" {
+				imgPart := map[string]interface{}{
+					"type":    "input_image",
+					"file_id": strings.TrimSpace(fid),
+				}
+				if detail != "" {
+					imgPart["detail"] = detail
+				}
+				contentParts = append(contentParts, imgPart)
 			}
 		case "file", "input_file":
-			filename, _ := p["filename"].(string)
-			fileData, _ := p["file_data"].(string)
-			fileURL, _ := p["file_url"].(string)
-			fileID, _ := p["file_id"].(string)
-			if fMap, ok := p["file"].(map[string]interface{}); ok {
-				if filename == "" {
-					filename, _ = fMap["filename"].(string)
-				}
-				if fileData == "" {
-					fileData, _ = fMap["file_data"].(string)
-				}
-				if fileID == "" {
-					fileID, _ = fMap["file_id"].(string)
-				}
-				if fileURL == "" {
-					fileURL, _ = fMap["file_url"].(string)
+			filename, fileData, fileID, fileURL := model.ExtractFileFieldsFromPart(p)
+			sourceData := fileData
+			if sourceData == "" && strings.HasPrefix(fileURL, "data:") {
+				sourceData = fileURL
+				fileURL = ""
+			}
+			if sourceData != "" {
+				if dURI, mt, _, textDoc, isText, ok := model.NormalizeDataURIOrRawBase64(sourceData, filename, "application/pdf"); ok {
+					if strings.HasPrefix(mt, "image/") {
+						contentParts = append(contentParts, map[string]interface{}{
+							"type":      "input_image",
+							"image_url": dURI,
+						})
+					} else if isText {
+						contentParts = append(contentParts, map[string]interface{}{
+							"type": "input_text",
+							"text": model.FormatInlinedTextAttachment(filename, textDoc),
+						})
+					} else {
+						if filename == "" {
+							filename = "document.pdf"
+						} else if !strings.Contains(filename, ".") && mt == "application/pdf" {
+							filename += ".pdf"
+						}
+						contentParts = append(contentParts, map[string]interface{}{
+							"type":      "input_file",
+							"filename":  filename,
+							"file_data": dURI,
+						})
+					}
+					continue
 				}
 			}
-			if fileData == "" && fileURL == "" && fileID == "" {
-				continue
-			}
-			part := map[string]interface{}{"type": "input_file"}
-			if filename != "" {
-				part["filename"] = filename
-			}
-			if fileData != "" {
-				part["file_data"] = fileData
+			if fileID != "" {
+				contentParts = append(contentParts, map[string]interface{}{
+					"type":    "input_file",
+					"file_id": fileID,
+				})
 			} else if fileURL != "" {
-				part["file_url"] = fileURL
-			} else if fileID != "" {
-				part["file_id"] = fileID
+				if strings.HasPrefix(fileURL, "http://") || strings.HasPrefix(fileURL, "https://") {
+					contentParts = append(contentParts, map[string]interface{}{
+						"type":     "input_file",
+						"file_url": fileURL,
+					})
+				} else {
+					contentParts = append(contentParts, map[string]interface{}{
+						"type": "input_text",
+						"text": fmt.Sprintf("[Attached File: %s]", fileURL),
+					})
+				}
 			}
-			contentParts = append(contentParts, part)
 		default:
 			contentParts = append(contentParts, p)
 		}
@@ -102,14 +156,42 @@ func convertPartsToResponsesInputContent(parts []map[string]interface{}) []map[s
 	return contentParts
 }
 
+func extractCustomInputForResponses(args string) string {
+	var obj map[string]interface{}
+	if json.Unmarshal([]byte(args), &obj) == nil && obj != nil {
+		if s, ok := obj["input"].(string); ok {
+			return s
+		}
+	}
+	var rawStr string
+	if json.Unmarshal([]byte(args), &rawStr) == nil {
+		return rawStr
+	}
+	return args
+}
+
 func convertMessagesToResponsesInput(messages []model.ChatMessage) []map[string]interface{} {
+	return convertMessagesToResponsesInputWithOptions(messages, nil, true)
+}
+
+func convertMessagesToResponsesInputWithOptions(messages []model.ChatMessage, customToolNames map[string]bool, allowDeveloperRole bool) []map[string]interface{} {
 	items := make([]map[string]interface{}, 0, len(messages))
+	callIDToCustom := make(map[string]bool)
 	for _, m := range messages {
 		switch m.Role {
 		case "system", "developer":
-			if m.Content != "" {
+			role := m.Role
+			if role == "developer" && !allowDeveloperRole {
+				role = "system"
+			}
+			if len(m.Parts) > 0 {
 				items = append(items, map[string]interface{}{
-					"role":    m.Role,
+					"role":    role,
+					"content": convertPartsToResponsesInputContent(m.Parts),
+				})
+			} else if m.Content != "" {
+				items = append(items, map[string]interface{}{
+					"role":    role,
 					"content": m.Content,
 				})
 			}
@@ -152,6 +234,16 @@ func convertMessagesToResponsesInput(messages []model.ChatMessage) []map[string]
 				if callID == "" {
 					callID = nextCallID()
 				}
+				if customToolNames[tc.Function.Name] {
+					callIDToCustom[callID] = true
+					items = append(items, map[string]interface{}{
+						"type":    "custom_tool_call",
+						"call_id": callID,
+						"name":    tc.Function.Name,
+						"input":   extractCustomInputForResponses(tc.Function.Arguments),
+					})
+					continue
+				}
 				args := tc.Function.Arguments
 				if strings.TrimSpace(args) == "" {
 					args = "{}"
@@ -167,7 +259,7 @@ func convertMessagesToResponsesInput(messages []model.ChatMessage) []map[string]
 			var outputVal interface{} = m.Content
 			if len(m.Parts) > 0 {
 				var outParts []map[string]interface{}
-				if m.Content != "" {
+				if m.Content != "" && m.Content != "[Media attached in tool output]" {
 					outParts = append(outParts, map[string]interface{}{
 						"type": "input_text",
 						"text": m.Content,
@@ -178,8 +270,12 @@ func convertMessagesToResponsesInput(messages []model.ChatMessage) []map[string]
 					outputVal = outParts
 				}
 			}
+			outType := "function_call_output"
+			if callIDToCustom[m.ToolCallID] {
+				outType = "custom_tool_call_output"
+			}
 			items = append(items, map[string]interface{}{
-				"type":    "function_call_output",
+				"type":    outType,
 				"call_id": m.ToolCallID,
 				"output":  outputVal,
 			})
@@ -190,7 +286,30 @@ func convertMessagesToResponsesInput(messages []model.ChatMessage) []map[string]
 
 // sanitizeResponsesInput strips statelessly incompatible fields from replayed Responses input:
 // synthetic reasoning items lacking encrypted_content, plus gateway-generated item id/status fields.
+func toMapSliceForResponses(raw interface{}) ([]map[string]interface{}, bool) {
+	switch arr := raw.(type) {
+	case []map[string]interface{}:
+		return arr, true
+	case []interface{}:
+		out := make([]map[string]interface{}, 0, len(arr))
+		for _, it := range arr {
+			m, ok := it.(map[string]interface{})
+			if !ok {
+				return nil, false
+			}
+			out = append(out, m)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
 func sanitizeResponsesInput(rawInput interface{}) interface{} {
+	return sanitizeResponsesInputForTarget(rawInput, true)
+}
+
+func sanitizeResponsesInputForTarget(rawInput interface{}, allowDeveloperRole bool) interface{} {
 	arr, ok := rawInput.([]interface{})
 	if !ok {
 		return rawInput
@@ -216,12 +335,47 @@ func sanitizeResponsesInput(rawInput interface{}) interface{} {
 			}
 			cp[k] = v
 		}
+		role, _ := cp["role"].(string)
+		if role == "developer" && !allowDeveloperRole {
+			cp["role"] = "system"
+			role = "system"
+		}
+		if role != "assistant" {
+			if contentMaps, isPartArr := toMapSliceForResponses(cp["content"]); isPartArr {
+				cp["content"] = convertPartsToResponsesInputContent(contentMaps)
+			}
+		} else if contentMaps, isPartArr := toMapSliceForResponses(cp["content"]); isPartArr {
+			// Assistant history content in Responses API requires output_text/refusal, never input_text.
+			normAssistant := make([]map[string]interface{}, 0, len(contentMaps))
+			for _, part := range contentMaps {
+				pType, _ := part["type"].(string)
+				if pType == "text" || pType == "input_text" {
+					txt, _ := part["text"].(string)
+					if txt == "" {
+						txt, _ = part["input_text"].(string)
+					}
+					normAssistant = append(normAssistant, map[string]interface{}{"type": "output_text", "text": txt})
+				} else {
+					normAssistant = append(normAssistant, part)
+				}
+			}
+			cp["content"] = normAssistant
+		}
+		if itemType == "function_call_output" || itemType == "custom_tool_call_output" {
+			if outMaps, isPartArr := toMapSliceForResponses(cp["output"]); isPartArr {
+				cp["output"] = convertPartsToResponsesInputContent(outMaps)
+			}
+		}
 		cleaned = append(cleaned, cp)
 	}
 	return cleaned
 }
 
 func buildOpenAIResponsesPayload(targetModel string, req model.CodexRequest, stream bool) map[string]interface{} {
+	return buildOpenAIResponsesPayloadWithBaseURL("", targetModel, req, stream)
+}
+
+func buildOpenAIResponsesPayloadWithBaseURL(baseURL, targetModel string, req model.CodexRequest, stream bool) map[string]interface{} {
 	payload := map[string]interface{}{
 		"model":  targetModel,
 		"stream": stream,
@@ -230,13 +384,23 @@ func buildOpenAIResponsesPayload(targetModel string, req model.CodexRequest, str
 		payload["instructions"] = req.Instructions
 	}
 
+	isArk := isVolcengineArkHost(baseURL)
+	allowDeveloper := !isArk && (strings.TrimSpace(baseURL) == "" || isOfficialOpenAIHost(baseURL))
+
+	customToolNames := make(map[string]bool)
+	for _, t := range req.Tools {
+		if t.Type == "custom" && strings.TrimSpace(t.Function.Name) != "" {
+			customToolNames[strings.TrimSpace(t.Function.Name)] = true
+		}
+	}
+
 	if len(req.Input) > 0 && strings.TrimSpace(string(req.Input)) != "null" {
 		var rawInput interface{}
 		if json.Unmarshal(req.Input, &rawInput) == nil {
-			payload["input"] = sanitizeResponsesInput(rawInput)
+			payload["input"] = sanitizeResponsesInputForTarget(rawInput, allowDeveloper)
 		}
 	} else if len(req.Messages) > 0 {
-		payload["input"] = convertMessagesToResponsesInput(req.Messages)
+		payload["input"] = convertMessagesToResponsesInputWithOptions(req.Messages, customToolNames, allowDeveloper)
 	}
 	if _, ok := payload["input"]; !ok {
 		payload["input"] = ""
@@ -244,10 +408,13 @@ func buildOpenAIResponsesPayload(targetModel string, req model.CodexRequest, str
 
 	if len(req.Tools) > 0 {
 		respTools := make([]map[string]interface{}, 0, len(req.Tools))
-		customToolNames := make(map[string]bool)
 		for _, t := range req.Tools {
-			if t.Type == "web_search" || strings.HasPrefix(t.Type, "web_search_preview") {
-				respTools = append(respTools, map[string]interface{}{"type": t.Type})
+			if t.Type == "web_search" || t.Type == "google_search" || strings.HasPrefix(t.Type, "web_search_preview") {
+				typeName := t.Type
+				if typeName == "google_search" {
+					typeName = "web_search"
+				}
+				respTools = append(respTools, map[string]interface{}{"type": typeName})
 				continue
 			}
 			name := strings.TrimSpace(t.Function.Name)
@@ -336,24 +503,68 @@ func buildOpenAIResponsesPayload(targetModel string, req model.CodexRequest, str
 		payload["max_output_tokens"] = maxOut
 	}
 
-	if req.Temperature != nil && !isOpenAIReasoningModelName(targetModel) {
+	effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
+	if effort == "" && len(req.Reasoning) > 0 {
+		var rEff struct {
+			Effort string `json:"effort"`
+		}
+		if json.Unmarshal(req.Reasoning, &rEff) == nil && rEff.Effort != "" {
+			effort = strings.ToLower(strings.TrimSpace(rEff.Effort))
+		}
+	}
+	if effort == "" && len(req.OutputConfig) > 0 {
+		var oc struct {
+			Effort string `json:"effort"`
+		}
+		if json.Unmarshal(req.OutputConfig, &oc) == nil && oc.Effort != "" {
+			effort = strings.ToLower(strings.TrimSpace(oc.Effort))
+		}
+	}
+
+	isReasoning := isOpenAIReasoningModelName(targetModel)
+	normEffort := effort
+	if isReasoning {
+		normEffort = normalizeOpenAIModelEffort(targetModel, effort)
+	}
+	reasoningActive := isReasoning && normEffort != "none"
+
+	if req.Temperature != nil && !reasoningActive {
 		payload["temperature"] = *req.Temperature
 	}
-	if req.TopP != nil {
+	if req.TopP != nil && !reasoningActive {
 		payload["top_p"] = *req.TopP
 	}
 
 	if IsProbeRequest(req) {
-		if isOpenAIReasoningModelName(targetModel) || len(req.Reasoning) > 0 || strings.TrimSpace(req.ReasoningEffort) != "" {
+		if isReasoning || len(req.Reasoning) > 0 || effort != "" {
 			payload["reasoning"] = map[string]interface{}{"effort": "low"}
 		}
-	} else if len(req.Reasoning) > 0 {
-		var rObj interface{}
-		if json.Unmarshal(req.Reasoning, &rObj) == nil && rObj != nil {
-			payload["reasoning"] = rObj
+	} else if isArk && isDoubaoThinkingModelName(targetModel) {
+		// Volcengine Ark Responses API uses thinking: {"type":"enabled"|"disabled"} + reasoning: {"effort": "minimal"|"low"|"medium"|"high"}.
+		switch effort {
+		case "none", "off", "0":
+			payload["thinking"] = map[string]interface{}{"type": "disabled"}
+		case "minimal", "low", "medium", "high":
+			payload["thinking"] = map[string]interface{}{"type": "enabled"}
+			payload["reasoning"] = map[string]interface{}{"effort": effort}
+		case "xhigh", "max":
+			payload["thinking"] = map[string]interface{}{"type": "enabled"}
+			payload["reasoning"] = map[string]interface{}{"effort": "high"}
 		}
-	} else if effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort)); effort != "" {
-		payload["reasoning"] = map[string]interface{}{"effort": effort}
+	} else if len(req.Reasoning) > 0 {
+		var rMap map[string]interface{}
+		if json.Unmarshal(req.Reasoning, &rMap) == nil && rMap != nil {
+			if isReasoning && normEffort != "" {
+				rMap["effort"] = normEffort
+			}
+			payload["reasoning"] = rMap
+		}
+	} else if effort != "" && supportsChatReasoningEffort(baseURL, targetModel) {
+		effVal := effort
+		if isReasoning {
+			effVal = normEffort
+		}
+		payload["reasoning"] = map[string]interface{}{"effort": effVal}
 	}
 
 	if len(req.Text) > 0 {
@@ -381,6 +592,22 @@ func buildOpenAIResponsesPayload(targetModel string, req model.CodexRequest, str
 				}
 				if _, ok := fmtObj["name"]; !ok {
 					fmtObj["name"] = "response"
+				}
+				payload["text"] = map[string]interface{}{"format": fmtObj}
+			}
+		}
+	} else if len(req.OutputConfig) > 0 {
+		var oc struct {
+			Format map[string]interface{} `json:"format"`
+		}
+		if json.Unmarshal(req.OutputConfig, &oc) == nil && oc.Format != nil {
+			if fType, _ := oc.Format["type"].(string); fType == "json_schema" {
+				fmtObj := map[string]interface{}{
+					"type": "json_schema",
+					"name": "response",
+				}
+				if sc, ok := oc.Format["schema"]; ok {
+					fmtObj["schema"] = sc
 				}
 				payload["text"] = map[string]interface{}{"format": fmtObj}
 			}
@@ -425,7 +652,7 @@ func (u responsesUsagePayload) reasoningTokens() int {
 func (a *OpenAIResponsesAdapter) Execute(ctx context.Context, client *http.Client, prov config.ProviderConfig, targetModel string, req model.CodexRequest) (*model.ModelResult, error) {
 	targetURL := resolveResponsesURL(prov.BaseURL)
 
-	payload := buildOpenAIResponsesPayload(targetModel, req, false)
+	payload := buildOpenAIResponsesPayloadWithBaseURL(prov.BaseURL, targetModel, req, false)
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -596,7 +823,7 @@ func (a *OpenAIResponsesAdapter) Execute(ctx context.Context, client *http.Clien
 func (a *OpenAIResponsesAdapter) ExecuteStream(ctx context.Context, client *http.Client, prov config.ProviderConfig, targetModel string, req model.CodexRequest, onChunk func(chunk model.StreamChunk) error) (*model.ModelResult, error) {
 	targetURL := resolveResponsesURL(prov.BaseURL)
 
-	payload := buildOpenAIResponsesPayload(targetModel, req, true)
+	payload := buildOpenAIResponsesPayloadWithBaseURL(prov.BaseURL, targetModel, req, true)
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err

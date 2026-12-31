@@ -15,6 +15,31 @@ import (
 
 var sigStore signatureStore
 
+// SanitizeAnthropicToolCallID normalizes a tool call ID to Anthropic's ^[a-zA-Z0-9_-]+$ charset.
+func SanitizeAnthropicToolCallID(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(id))
+	changed := false
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+			changed = true
+		}
+	}
+	if !changed {
+		return id
+	}
+	return b.String()
+}
+
+
 type signatureEntry struct {
 	Part        model.GeminiPart
 	PrefixParts []model.GeminiPart
@@ -159,6 +184,9 @@ func rememberGeminiCallWithPrefixOrigin(id string, part model.GeminiPart, prefix
 		}
 	}
 	sigStore.entries[id] = entry
+	if sanID := SanitizeAnthropicToolCallID(id); sanID != "" && sanID != id {
+		sigStore.entries[sanID] = entry
+	}
 	db := sigStore.db
 	sigStore.mu.Unlock()
 
@@ -173,6 +201,12 @@ func rememberGeminiCallWithPrefixOrigin(id string, part model.GeminiPart, prefix
 			`INSERT OR REPLACE INTO thought_signatures (call_id, signature, fn_name, fn_id, provider, model, prefix_parts) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			id, part.ThoughtSignature, part.FunctionCall.Name, part.FunctionCall.ID, provider, entry.Model, prefixJSON,
 		)
+		if sanID := SanitizeAnthropicToolCallID(id); sanID != "" && sanID != id {
+			_, _ = db.Exec(
+				`INSERT OR REPLACE INTO thought_signatures (call_id, signature, fn_name, fn_id, provider, model, prefix_parts) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				sanID, part.ThoughtSignature, part.FunctionCall.Name, part.FunctionCall.ID, provider, entry.Model, prefixJSON,
+			)
+		}
 	}
 }
 
@@ -192,6 +226,11 @@ func RecalledThoughtSignature(id string) string {
 func recalledGeminiCallWithOrigin(id string) (model.GeminiPart, string, string) {
 	sigStore.mu.RLock()
 	entry, ok := sigStore.entries[id]
+	if !ok {
+		if sanID := SanitizeAnthropicToolCallID(id); sanID != "" && sanID != id {
+			entry, ok = sigStore.entries[sanID]
+		}
+	}
 	db := sigStore.db
 	sigStore.mu.RUnlock()
 	if ok {
@@ -323,12 +362,17 @@ func rememberToolCallReasoning(calls []model.OpenAIToolCall, reasoningText, prov
 				break
 			}
 		}
-		sigStore.reasoning[tc.ID] = reasoningCacheEntry{
+		rEntry := reasoningCacheEntry{
 			Reasoning: reasoningText,
 			Provider:  provider,
 			Model:     cleanModel,
 		}
+		sigStore.reasoning[tc.ID] = rEntry
 		savedIDs = append(savedIDs, tc.ID)
+		if sanID := SanitizeAnthropicToolCallID(tc.ID); sanID != "" && sanID != tc.ID {
+			sigStore.reasoning[sanID] = rEntry
+			savedIDs = append(savedIDs, sanID)
+		}
 	}
 	db := sigStore.db
 	sigStore.mu.Unlock()
@@ -350,6 +394,11 @@ func recalledToolCallReasoning(id, provider, modelName string) string {
 	cleanModel := NormalizeModel(modelName)
 	sigStore.mu.RLock()
 	entry, ok := sigStore.reasoning[id]
+	if !ok {
+		if sanID := SanitizeAnthropicToolCallID(id); sanID != "" && sanID != id {
+			entry, ok = sigStore.reasoning[sanID]
+		}
+	}
 	db := sigStore.db
 	sigStore.mu.RUnlock()
 	if !ok && db != nil {

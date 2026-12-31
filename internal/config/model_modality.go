@@ -41,6 +41,17 @@ func containsBoundaryToken(nl, tok string) bool {
 	}
 }
 
+// isChatVisionOCRModel identifies multimodal chat/VLM models whose name includes "ocr"
+// (such as deepseek-ai/DeepSeek-OCR) that are invoked via standard /v1/chat/completions
+// rather than a proprietary non-chat /v1/ocr endpoint (like mistral-ocr-latest).
+func isChatVisionOCRModel(nl string) bool {
+	return strings.Contains(nl, "deepseek-ocr") ||
+		strings.HasSuffix(nl, "/deepseek-ocr") ||
+		strings.Contains(nl, "got-ocr-chat") ||
+		strings.Contains(nl, "olmocr") ||
+		strings.Contains(nl, "dots.ocr")
+}
+
 // DetectModelModality classifies a model ID into its primary modality.
 // Precedence matches legacy classifyModel so e.g. image-to-video resolves to video.
 func DetectModelModality(name string) ModelModality {
@@ -49,9 +60,14 @@ func DetectModelModality(name string) ModelModality {
 		return ModalityChat
 	}
 
-	// Text-to-speech (TTS) — checked before STT so models like "voxtral-mini-tts-*"
+	// Text-to-speech / voice synthesis (TTS) — checked before STT so models like "voxtral-mini-tts-*"
 	// classify as TTS rather than matching the "voxtral" STT family token.
-	for _, tok := range []string{"-tts", "tts-preview", "tts-1", "text-to-speech", "kokoro", "chatterbox", "f5-tts", "dia-tts", "playai-tts"} {
+	// Includes Volcengine Ark Doubao-Seed-Audio dubbing/synthesis models.
+	for _, tok := range []string{
+		"-tts", "tts-preview", "tts-1", "text-to-speech",
+		"kokoro", "chatterbox", "f5-tts", "dia-tts", "playai-tts",
+		"doubao-seed-audio", "seed-audio",
+	} {
 		if strings.Contains(nl, tok) {
 			return ModalityAudioTTS
 		}
@@ -90,9 +106,9 @@ func DetectModelModality(name string) ModelModality {
 		return ModalityComputerUse
 	}
 
-	// Non-chat utility models (checked BEFORE video/image so image embeddings,
-	// video/image synthetic detectors, classifiers, moderation, and OCR models
-	// never leak into ModalityImage, ModalityVideo, or ModalityChat).
+	// Non-chat utility & 3D generation models (checked BEFORE video/image so image embeddings,
+	// video/image synthetic detectors, classifiers, moderation, 3D generators, and dedicated OCR
+	// endpoints never leak into ModalityImage, ModalityVideo, or ModalityChat).
 	for _, tok := range []string{"embedding", "nv-embed", "nvclip", "-embed", "embed-", "/embed"} {
 		if strings.Contains(nl, tok) {
 			return ModalityEmbedding
@@ -101,8 +117,18 @@ func DetectModelModality(name string) ModelModality {
 	if strings.Contains(nl, "rerank") {
 		return ModalityRerank
 	}
+	if containsBoundaryToken(nl, "seed3d") || strings.Contains(nl, "3d-generation") || strings.Contains(nl, "-3d-gen") {
+		return ModalityOther
+	}
+	if !isChatVisionOCRModel(nl) {
+		for _, tok := range []string{"-ocr", "ocr-", "/ocr"} {
+			if strings.Contains(nl, tok) {
+				return ModalityOther
+			}
+		}
+	}
 	for _, tok := range []string{
-		"moderation", "-ocr", "ocr-", "/ocr", "detector", "classifier",
+		"moderation", "detector", "classifier",
 		"prompt-guard", "llama-guard", "nemoguard", "safety-guard", "content-safety", "shieldgemma",
 		"-guard-", "/guard-",
 		"gliner2-pii", "pplx-decider", "-decider", "-decision", "decision-",
@@ -156,6 +182,42 @@ func DetectModelModality(name string) ModelModality {
 	}
 
 	return ModalityChat
+}
+
+// InferModelSupportsVision reports whether a chat model accepts image/vision inputs.
+// Explicitly excludes known text-only models (including deepseek-v4-pro, deepseek-chat,
+// deepseek-reasoner, deepseek-r1, deepseek-v2/v3 non-VL, o1-mini/o3-mini, gpt-3.5, etc.)
+// while allowing vision-capable models (such as deepseek-flash, deepseek-v4-1-flash,
+// deepseek-vl*, deepseek-ocr, gpt-4o/4.1/5/6, claude-3+, gemini-*, doubao-seed-*, qwen*-vl*).
+func InferModelSupportsVision(modelID string) bool {
+	lower := strings.ToLower(strings.TrimSpace(modelID))
+	if lower == "" || lower == "auto" {
+		return true
+	}
+	if DetectModelModality(lower) != ModalityChat {
+		return false
+	}
+	// Explicit vision markers override family exclusions (e.g. deepseek-vl2, qwen2.5-vl).
+	for _, vTok := range []string{"vision", "-vl", "vl-", "/vl", "deepseek-flash", "deepseek-ocr", "pixtral", "qvq"} {
+		if strings.Contains(lower, vTok) {
+			return true
+		}
+	}
+	nonVisionMarkers := []string{
+		"deepseek-chat", "deepseek-reasoner", "deepseek-r1", "deepseek-v2", "deepseek-v3",
+		"deepseek-coder", "deepseek-v4-pro",
+		"gpt-3.5", "o1-mini", "o1-preview", "o3-mini", "codex-mini", "gpt-oss",
+		"qwq", "qwen2.5-coder", "qwen3-coder", "codestral", "starcoder", "yi-coder",
+		"llama-3.1-", "llama-3.3-",
+		"text-embedding", "embedding", "embed-", "rerank", "tts-", "whisper",
+		"moderation", "dall-e", "imagen",
+	}
+	for _, marker := range nonVisionMarkers {
+		if strings.Contains(lower, marker) {
+			return false
+		}
+	}
+	return true
 }
 
 // IsSupportedMultimodal reports whether a modality is actively served by OpenLapwing's

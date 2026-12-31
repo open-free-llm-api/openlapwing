@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/open-free-llm-api/lapwing/internal/config"
 	"github.com/open-free-llm-api/lapwing/internal/model"
@@ -321,27 +323,31 @@ func downloadURLAsInlineData(urlStr string) *model.GeminiPart {
 	}
 
 	contentType := resp.Header.Get("Content-Type")
-	mimeType := strings.TrimSpace(strings.Split(contentType, ";")[0])
+	mimeType := model.NormalizeImageMimeType(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	cleanPath := parsedURL.Path
 	if mimeType == "" || mimeType == "application/octet-stream" {
-		lowerURL := strings.ToLower(urlStr)
-		switch {
-		case strings.HasSuffix(lowerURL, ".png"):
-			mimeType = "image/png"
-		case strings.HasSuffix(lowerURL, ".jpg"), strings.HasSuffix(lowerURL, ".jpeg"):
-			mimeType = "image/jpeg"
-		case strings.HasSuffix(lowerURL, ".webp"):
-			mimeType = "image/webp"
-		case strings.HasSuffix(lowerURL, ".gif"):
-			mimeType = "image/gif"
-		case strings.HasSuffix(lowerURL, ".pdf"):
-			mimeType = "application/pdf"
-		case strings.HasSuffix(lowerURL, ".mp3"):
-			mimeType = "audio/mp3"
-		case strings.HasSuffix(lowerURL, ".wav"):
-			mimeType = "audio/wav"
-		default:
-			mimeType = "image/jpeg"
+		inferred := model.InferMimeFromFilenameAndBytes(cleanPath, data, "")
+		if inferred == "" {
+			inferred = inferMimeTypeFromURI(cleanPath, "")
 		}
+		if inferred == "" || inferred == "application/octet-stream" {
+			sniffed := strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0])
+			if sniffed != "" && sniffed != "application/octet-stream" {
+				inferred = sniffed
+			}
+		}
+		if inferred == "" || inferred == "application/octet-stream" {
+			inferred = "image/jpeg"
+		}
+		mimeType = model.NormalizeImageMimeType(inferred)
+	}
+	if model.IsInlineTextMimeType(mimeType, cleanPath) {
+		if utf8.Valid(data) && !bytes.ContainsRune(data, 0) {
+			return &model.GeminiPart{
+				Text: model.FormatInlinedTextAttachment(cleanPath, string(data)),
+			}
+		}
+		mimeType = model.NormalizeImageMimeType(model.InferMimeFromFilenameAndBytes(cleanPath, data, "application/octet-stream"))
 	}
 
 	b64 := base64.StdEncoding.EncodeToString(data)
@@ -401,8 +407,22 @@ func ParseInputText(req model.CodexRequest) string {
 		var parts []string
 		for _, item := range arr {
 			if m, ok := item.(map[string]interface{}); ok {
-				if t, ok := m["text"].(string); ok {
+				if t, ok := m["text"].(string); ok && t != "" {
 					parts = append(parts, t)
+				} else if t, ok := m["input_text"].(string); ok && t != "" {
+					parts = append(parts, t)
+				} else if cStr, ok := m["content"].(string); ok && cStr != "" {
+					parts = append(parts, cStr)
+				} else if cArr, ok := m["content"].([]interface{}); ok {
+					for _, sub := range cArr {
+						if sm, ok := sub.(map[string]interface{}); ok {
+							if st, ok := sm["text"].(string); ok && st != "" {
+								parts = append(parts, st)
+							} else if st, ok := sm["input_text"].(string); ok && st != "" {
+								parts = append(parts, st)
+							}
+						}
+					}
 				}
 			}
 		}
@@ -925,6 +945,22 @@ func supportsGeminiXHighThinking(lower string) bool {
 		strings.Contains(lower, "gemini-4-neon")
 }
 
+// supportsGeminiMultimodalFunctionResponse reports whether the Gemini model accepts
+// nested FunctionResponse.parts (inlineData / fileData inside functionResponse),
+// which Google's GenerateContent spec defines for Gemini 3+ (3, 3.8, 4, Helium).
+func supportsGeminiMultimodalFunctionResponse(lower string) bool {
+	return isModernGeminiThinkingModel(lower)
+}
+
+func hasFunctionCallPart(parts []model.GeminiPart) bool {
+	for _, p := range parts {
+		if p.FunctionCall != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func hasFunctionResponsePart(parts []model.GeminiPart) bool {
 	for _, p := range parts {
 		if p.FunctionResponse != nil {
@@ -1113,8 +1149,31 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 		start = end
 	}
 
+	nestToolMedia := supportsGeminiMultimodalFunctionResponse(effectiveModel)
+	var deferredToolMedia []model.GeminiPart
+	var deferredReminders []model.GeminiPart
+	flushDeferredAfterToolRun := func() {
+		if len(deferredToolMedia) > 0 {
+			contents = append(contents, model.GeminiContent{
+				Role:  "user",
+				Parts: deferredToolMedia,
+			})
+			deferredToolMedia = nil
+		}
+		if len(deferredReminders) > 0 {
+			contents = append(contents, model.GeminiContent{
+				Role:  "user",
+				Parts: deferredReminders,
+			})
+			deferredReminders = nil
+		}
+	}
+
 	if len(messages) > 0 {
 		for msgIdx, m := range messages {
+			if m.Role != "tool" && m.Role != "system" && m.Role != "developer" {
+				flushDeferredAfterToolRun()
+			}
 			if m.Role == "system" || m.Role == "developer" {
 				sysText := strings.TrimSpace(m.Content)
 				if sysText == "" && len(m.Parts) > 0 {
@@ -1122,20 +1181,30 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 					for _, p := range m.Parts {
 						if t, ok := p["text"].(string); ok && strings.TrimSpace(t) != "" {
 							textParts = append(textParts, t)
+						} else if t, ok := p["input_text"].(string); ok && strings.TrimSpace(t) != "" {
+							textParts = append(textParts, t)
 						}
 					}
 					sysText = strings.TrimSpace(strings.Join(textParts, "\n"))
 				}
 				if sysText != "" {
-					systemParts = append(systemParts, model.GeminiPart{Text: sysText})
+					if len(contents) == 0 {
+						systemParts = append(systemParts, model.GeminiPart{Text: sysText})
+					} else if hasFunctionCallPart(contents[len(contents)-1].Parts) || hasFunctionResponsePart(contents[len(contents)-1].Parts) || len(deferredToolMedia) > 0 {
+						// Defer mid-tool-window system/developer reminders until after FunctionResponse so 1:1 pairing stays intact.
+						deferredReminders = append(deferredReminders, model.GeminiPart{Text: "[System Instruction]\n" + sysText})
+					} else {
+						contents = append(contents, model.GeminiContent{
+							Role:  "user",
+							Parts: []model.GeminiPart{{Text: "[System Instruction]\n" + sysText}},
+						})
+					}
 				}
 				continue
 			}
 			role := "user"
 			if m.Role == "assistant" {
 				role = "model"
-			} else if m.Role == "system" {
-				role = "user"
 			}
 
 			if m.Role == "tool" {
@@ -1168,36 +1237,59 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 					respContent = "{}"
 				}
 
-				// Emit FunctionResponse only when paired 1:1 with a retained FunctionCall; otherwise degrade to text.
+				// Emit FunctionResponse only when paired 1:1 with a retained FunctionCall; otherwise degrade to text while keeping media parts.
 				if !keptToolMsg[msgIdx] {
+					fallbackParts := []model.GeminiPart{
+						{Text: fmt.Sprintf("Earlier turn summary: the %s tool returned:\n%s", name, respContent)},
+					}
+					for _, extraPart := range m.Parts {
+						if gp := convertMapToGeminiMediaPart(extraPart); gp != nil {
+							fallbackParts = append(fallbackParts, *gp)
+						}
+					}
 					contents = append(contents, model.GeminiContent{
-						Role: "user",
-						Parts: []model.GeminiPart{
-							{Text: fmt.Sprintf("Earlier turn summary: the %s tool returned:\n%s", name, respContent)},
-						},
+						Role:  "user",
+						Parts: fallbackParts,
 					})
 					continue
 				}
 
-				toolParts := []model.GeminiPart{
-					{
-						FunctionResponse: &model.GeminiFunctionResponse{
-							ID:   originalID,
-							Name: name,
-							Response: map[string]interface{}{
-								"result": respContent,
+				var nestedFRParts []model.GeminiPart
+				for _, extraPart := range m.Parts {
+					gp := convertMapToGeminiMediaPart(extraPart)
+					if gp == nil {
+						continue
+					}
+					// FunctionResponsePart only allows inlineData and fileData; fold text fallbacks into response.result.
+					if len(gp.InlineData) > 0 || len(gp.FileData) > 0 {
+						if nestToolMedia {
+							nestedFRParts = append(nestedFRParts, *gp)
+						} else {
+							deferredToolMedia = append(deferredToolMedia, *gp)
+						}
+					} else if strings.TrimSpace(gp.Text) != "" {
+						if respContent == "{}" {
+							respContent = gp.Text
+						} else {
+							respContent = respContent + "\n" + gp.Text
+						}
+					}
+				}
+
+				contents = append(contents, model.GeminiContent{
+					Role: "user",
+					Parts: []model.GeminiPart{
+						{
+							FunctionResponse: &model.GeminiFunctionResponse{
+								ID:   originalID,
+								Name: name,
+								Response: map[string]interface{}{
+									"result": respContent,
+								},
+								Parts: nestedFRParts,
 							},
 						},
 					},
-				}
-				for _, extraPart := range m.Parts {
-					if gp := convertMapToGeminiMediaPart(extraPart); gp != nil {
-						toolParts = append(toolParts, *gp)
-					}
-				}
-				contents = append(contents, model.GeminiContent{
-					Role:  "user",
-					Parts: toolParts,
 				})
 				continue
 			}
@@ -1282,6 +1374,7 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 				})
 			}
 		}
+		flushDeferredAfterToolRun()
 	} else {
 		prompt := ParseInputText(req)
 		contents = append(contents, model.GeminiContent{
@@ -1310,7 +1403,7 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 		if c.Role == "user" && hasFunctionResponsePart(validParts) {
 			var frParts, restParts []model.GeminiPart
 			for _, p := range validParts {
-				if p.FunctionResponse != nil || len(p.InlineData) > 0 || len(p.FileData) > 0 {
+				if p.FunctionResponse != nil {
 					frParts = append(frParts, p)
 				} else {
 					restParts = append(restParts, p)
@@ -1408,6 +1501,14 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 			effort = strings.ToLower(strings.TrimSpace(rObj.Effort))
 		}
 	}
+	if effort == "" && len(req.OutputConfig) > 0 {
+		var oc struct {
+			Effort string `json:"effort"`
+		}
+		if json.Unmarshal(req.OutputConfig, &oc) == nil && oc.Effort != "" {
+			effort = strings.ToLower(strings.TrimSpace(oc.Effort))
+		}
+	}
 	if effort != "" {
 		cfg := map[string]interface{}{}
 		usesBudget := usesGeminiThinkingBudget(effectiveModel)
@@ -1434,7 +1535,7 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 				case "high":
 					cfg["thinkingBudget"] = 8192
 					cfg["includeThoughts"] = true
-				case "xhigh":
+				case "xhigh", "max":
 					cfg["thinkingBudget"] = 16384
 					cfg["includeThoughts"] = true
 				}
@@ -1458,7 +1559,7 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 				case "high":
 					cfg["thinkingLevel"] = "HIGH"
 					cfg["includeThoughts"] = true
-				case "xhigh":
+				case "xhigh", "max":
 					if canXHigh {
 						cfg["thinkingLevel"] = "XHIGH"
 					} else {
@@ -1486,6 +1587,13 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 		}
 		if json.Unmarshal(req.Text, &textObj) == nil && len(textObj.Format) > 0 {
 			formatRaw = textObj.Format
+		}
+	} else if len(req.OutputConfig) > 0 {
+		var oc struct {
+			Format json.RawMessage `json:"format"`
+		}
+		if json.Unmarshal(req.OutputConfig, &oc) == nil && len(oc.Format) > 0 {
+			formatRaw = oc.Format
 		}
 	}
 	if len(formatRaw) > 0 {
@@ -1626,80 +1734,90 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 	return geminiReq, sanitizedToOriginal
 }
 
+func isGeminiFilesURI(uri string) bool {
+	lower := strings.ToLower(strings.TrimSpace(uri))
+	return strings.HasPrefix(lower, "gs://") ||
+		strings.HasPrefix(lower, "files/") ||
+		(strings.Contains(lower, "generativelanguage.googleapis.com/") && strings.Contains(lower, "/files/"))
+}
+
 func convertMapToGeminiMediaPart(part map[string]interface{}) *model.GeminiPart {
 	if audioObj, ok := part["input_audio"].(map[string]interface{}); ok {
 		data, _ := audioObj["data"].(string)
 		format, _ := audioObj["format"].(string)
+		data = model.StripBase64Whitespace(strings.TrimSpace(data))
 		if data != "" {
 			mimeType := "audio/wav"
 			if format != "" {
-				mimeType = "audio/" + strings.ToLower(strings.TrimPrefix(format, "audio/"))
+				mimeType = "audio/" + strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), "audio/"))
 			}
 			return &model.GeminiPart{InlineData: map[string]string{"mimeType": mimeType, "data": data}}
 		}
 	}
 
-	var fileDataStr string
-	var fileName string
-	if fd, ok := part["file_data"].(string); ok {
-		fileDataStr = fd
-	} else if fu, ok := part["file_url"].(string); ok {
-		fileDataStr = fu
-	} else if fileObj, ok := part["file"].(map[string]interface{}); ok {
-		if fd, ok := fileObj["file_data"].(string); ok {
-			fileDataStr = fd
-		} else if fu, ok := fileObj["file_url"].(string); ok {
-			fileDataStr = fu
-		} else if fid, ok := fileObj["file_id"].(string); ok {
-			fileDataStr = fid
-		}
-		fileName, _ = fileObj["filename"].(string)
+	fileName, fileDataStr, fileID, fileURL := model.ExtractFileFieldsFromPart(part)
+	fileCandidate := fileDataStr
+	if fileCandidate == "" {
+		fileCandidate = fileURL
 	}
-	if fileDataStr != "" {
-		if strings.HasPrefix(fileDataStr, "data:") {
-			header, data, ok := strings.Cut(strings.TrimPrefix(fileDataStr, "data:"), ",")
-			if ok && data != "" {
-				mimeType := strings.TrimSpace(strings.Split(header, ";")[0])
-				if mimeType == "" {
-					mimeType = inferMimeTypeFromURI(fileName, "application/pdf")
-				}
-				return &model.GeminiPart{InlineData: map[string]string{"mimeType": mimeType, "data": data}}
+	if fileCandidate == "" {
+		fileCandidate = fileID
+	}
+	if fileCandidate != "" {
+		defaultMime := inferMimeTypeFromURI(fileName, "application/pdf")
+		if _, mt, cleanB64, textDoc, isText, ok := model.NormalizeDataURIOrRawBase64(fileCandidate, fileName, defaultMime); ok {
+			if isText {
+				return &model.GeminiPart{Text: model.FormatInlinedTextAttachment(fileName, textDoc)}
 			}
-		} else if strings.HasPrefix(fileDataStr, "http://") || strings.HasPrefix(fileDataStr, "https://") {
-			return downloadURLAsInlineData(fileDataStr)
-		} else {
-			mimeType := inferMimeTypeFromURI(fileDataStr, "")
+			return &model.GeminiPart{InlineData: map[string]string{"mimeType": mt, "data": cleanB64}}
+		}
+		if isGeminiFilesURI(fileCandidate) {
+			mimeType := inferMimeTypeFromURI(fileCandidate, "")
 			if mimeType == "application/octet-stream" && fileName != "" {
 				mimeType = inferMimeTypeFromURI(fileName, "application/pdf")
+			} else if mimeType == "application/octet-stream" {
+				mimeType = "application/pdf"
 			}
-			return &model.GeminiPart{FileData: map[string]string{"mimeType": mimeType, "fileUri": fileDataStr}}
+			return &model.GeminiPart{FileData: map[string]string{"mimeType": mimeType, "fileUri": fileCandidate}}
 		}
+		if strings.HasPrefix(fileCandidate, "http://") || strings.HasPrefix(fileCandidate, "https://") {
+			return downloadURLAsInlineData(fileCandidate)
+		}
+		if strings.HasPrefix(strings.ToLower(fileCandidate), "file-") || strings.HasPrefix(strings.ToLower(fileCandidate), "file_") {
+			return &model.GeminiPart{Text: fmt.Sprintf("[Attached File ID: %s]", fileCandidate)}
+		}
+		mimeType := inferMimeTypeFromURI(fileCandidate, "")
+		if mimeType == "application/octet-stream" && fileName != "" {
+			mimeType = inferMimeTypeFromURI(fileName, "application/pdf")
+		}
+		return &model.GeminiPart{FileData: map[string]string{"mimeType": mimeType, "fileUri": fileCandidate}}
 	}
 
-	var url string
+	var imgURL string
 	if value, ok := part["image_url"].(string); ok {
-		url = value
+		imgURL = value
 	} else if value, ok := part["image_url"].(map[string]interface{}); ok {
-		url, _ = value["url"].(string)
+		imgURL, _ = value["url"].(string)
 	} else if value, ok := part["url"].(string); ok {
-		url = value
+		imgURL = value
 	}
-	if strings.HasPrefix(url, "data:") {
-		header, data, ok := strings.Cut(strings.TrimPrefix(url, "data:"), ",")
-		if ok && data != "" {
-			mimeType := strings.TrimSpace(strings.Split(header, ";")[0])
-			if mimeType == "" {
-				mimeType = "image/jpeg"
-			}
-			return &model.GeminiPart{InlineData: map[string]string{"mimeType": mimeType, "data": data}}
+	imgURL = strings.TrimSpace(imgURL)
+	if imgURL != "" {
+		if _, mt, cleanB64, _, _, ok := model.NormalizeDataURIOrRawBase64(imgURL, "", "image/jpeg"); ok {
+			return &model.GeminiPart{InlineData: map[string]string{"mimeType": mt, "data": cleanB64}}
 		}
-	} else if url != "" {
-		if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {
-			return downloadURLAsInlineData(url)
+		if isGeminiFilesURI(imgURL) {
+			return &model.GeminiPart{FileData: map[string]string{
+				"mimeType": inferMimeTypeFromURI(imgURL, "image/jpeg"),
+				"fileUri":  imgURL,
+			}}
+		}
+		if strings.HasPrefix(imgURL, "http://") || strings.HasPrefix(imgURL, "https://") {
+			return downloadURLAsInlineData(imgURL)
 		}
 		return &model.GeminiPart{FileData: map[string]string{
-			"mimeType": inferMimeTypeFromURI(url, "image/jpeg"),
-			"fileUri":  url,
+			"mimeType": inferMimeTypeFromURI(imgURL, "image/jpeg"),
+			"fileUri":  imgURL,
 		}}
 	}
 	return nil
@@ -1990,7 +2108,7 @@ func RequestMessages(req model.CodexRequest) []model.ChatMessage {
 							if t, ok := p["text"].(string); ok && t != "" {
 								texts = append(texts, t)
 							}
-						case "input_image", "image_url", "input_file":
+						case "input_image", "image_url", "input_file", "file":
 							extraParts = append(extraParts, p)
 						default:
 							if t, ok := p["text"].(string); ok && t != "" {
@@ -2016,7 +2134,7 @@ func RequestMessages(req model.CodexRequest) []model.ChatMessage {
 			var rawMap map[string]interface{}
 			if json.Unmarshal(item, &rawMap) == nil {
 				itemType, _ := rawMap["type"].(string)
-				if itemType == "input_text" || itemType == "input_image" || itemType == "image_url" || itemType == "input_file" {
+				if itemType == "input_text" || itemType == "input_image" || itemType == "image_url" || itemType == "input_file" || itemType == "file" {
 					txt, _ := rawMap["text"].(string)
 					if txt == "" {
 						txt, _ = rawMap["input_text"].(string)

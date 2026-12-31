@@ -167,6 +167,148 @@ func isOfficialOpenAIHost(baseURL string) bool {
 	return host == "api.openai.com"
 }
 
+func isDeepSeekHost(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	return host == "api.deepseek.com" || strings.HasSuffix(host, ".deepseek.com")
+}
+
+func isVolcengineArkHost(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	return strings.HasSuffix(host, ".volces.com") || strings.HasSuffix(host, ".bytepluses.com")
+}
+
+func isDeepSeekModelName(modelName string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(modelName)), "deepseek")
+}
+
+func isDoubaoThinkingModelName(modelName string) bool {
+	m := strings.ToLower(strings.TrimSpace(modelName))
+	return strings.Contains(m, "doubao-seed") || strings.Contains(m, "ark-code")
+}
+
+// supportsDeepSeekNativeToolMedia reports whether the target endpoint natively accepts
+// multimodal image parts inside role="tool" messages (DeepSeek V4.1-Flash / deepseek-flash
+// on api.deepseek.com per https://api-docs.deepseek.com/guides/vision/).
+func supportsDeepSeekNativeToolMedia(baseURL, targetModel string) bool {
+	return isDeepSeekHost(baseURL) && config.InferModelSupportsVision(targetModel)
+}
+
+func supportsChatReasoningEffort(baseURL, targetModel string) bool {
+	m := strings.ToLower(strings.TrimSpace(targetModel))
+	if idx := strings.LastIndex(m, "/"); idx != -1 {
+		m = m[idx+1:]
+	}
+	if isOpenAIReasoningModelName(m) {
+		return true
+	}
+	if isOfficialOpenAIHost(baseURL) && strings.TrimSpace(baseURL) != "" {
+		return false
+	}
+	for _, nonReasoning := range []string{"gpt-4o", "gpt-4-turbo", "gpt-4.1", "gpt-4.5", "gpt-3.5", "deepseek-coder", "deepseek-v2"} {
+		if strings.HasPrefix(m, nonReasoning) {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeOpenAIModelEffort(targetModel, effort string) string {
+	m := strings.ToLower(strings.TrimSpace(targetModel))
+	if idx := strings.LastIndex(m, "/"); idx != -1 {
+		m = m[idx+1:]
+	}
+	eff := strings.ToLower(strings.TrimSpace(effort))
+	if eff == "off" || eff == "0" {
+		eff = "none"
+	}
+	switch {
+	case strings.HasPrefix(m, "o1"), strings.HasPrefix(m, "o3"), strings.HasPrefix(m, "o4"):
+		switch eff {
+		case "none", "minimal", "low":
+			return "low"
+		case "medium":
+			return "medium"
+		case "high", "xhigh", "max":
+			return "high"
+		}
+	case strings.HasPrefix(m, "gpt-6"):
+		return eff
+	case strings.HasPrefix(m, "gpt-5.1"), strings.HasPrefix(m, "gpt-5.2"), strings.HasPrefix(m, "gpt-5.3"), strings.HasPrefix(m, "gpt-5.4"), strings.Contains(m, "codex"):
+		if eff == "max" {
+			return "xhigh"
+		}
+		return eff
+	case strings.HasPrefix(m, "gpt-5"):
+		if eff == "none" {
+			return "minimal"
+		}
+		if eff == "xhigh" || eff == "max" {
+			return "high"
+		}
+		return eff
+	}
+	return eff
+}
+
+func parseFlexibleChatContent(raw json.RawMessage) (text string, reasoning string) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", ""
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err == nil {
+		return s, ""
+	}
+	var parts []map[string]interface{}
+	if err := json.Unmarshal(trimmed, &parts); err == nil {
+		var textBuf, reasonBuf strings.Builder
+		for _, p := range parts {
+			pType, _ := p["type"].(string)
+			switch pType {
+			case "thinking", "reasoning":
+				if th, ok := p["thinking"].(string); ok && th != "" {
+					reasonBuf.WriteString(th)
+				} else if rt, ok := p["text"].(string); ok && rt != "" {
+					reasonBuf.WriteString(rt)
+				}
+			case "refusal":
+				if rf, ok := p["refusal"].(string); ok && rf != "" {
+					textBuf.WriteString(rf)
+				}
+			default:
+				if t, ok := p["text"].(string); ok && t != "" {
+					textBuf.WriteString(t)
+				}
+			}
+		}
+		return textBuf.String(), reasonBuf.String()
+	}
+	return "", ""
+}
+
+func extractNonTextToolMediaParts(parts []map[string]interface{}) (mediaParts []map[string]interface{}, inlinedTexts []string) {
+	converted := model.ConvertPartsToOpenAIChatContent(parts)
+	for _, p := range converted {
+		pType, _ := p["type"].(string)
+		if pType == "text" {
+			if t, _ := p["text"].(string); strings.HasPrefix(t, "[File: ") || strings.HasPrefix(t, "[Attached File:") {
+				inlinedTexts = append(inlinedTexts, t)
+			}
+			continue
+		}
+		mediaParts = append(mediaParts, p)
+	}
+	return mediaParts, inlinedTexts
+}
+
 func isDeepSeekReasoningTarget(baseURL, targetModel, effort string) bool {
 	eff := strings.ToLower(strings.TrimSpace(effort))
 	if eff == "none" || eff == "off" || eff == "0" {
@@ -208,8 +350,14 @@ func normalizeOpenAIChatMessagesWithTarget(rawMsgs []model.ChatMessage, provider
 	}
 	cleanTarget := NormalizeModel(targetModel)
 	isGeminiTarget := strings.Contains(strings.ToLower(targetModel), "gemini")
-	stripReasoning := isOfficialOpenAIHost(baseURL) || isGroqHost(baseURL)
-	requireReasoningField := !stripReasoning && isDeepSeekReasoningTarget(baseURL, targetModel, effort)
+	stripReasoning := (isOfficialOpenAIHost(baseURL) && strings.TrimSpace(baseURL) != "") || isGroqHost(baseURL)
+	if strings.TrimSpace(baseURL) == "" && !isDeepSeekModelName(targetModel) && !isDoubaoThinkingModelName(targetModel) {
+		stripReasoning = true
+	}
+	requireReasoningField := !stripReasoning && (isDeepSeekReasoningTarget(baseURL, targetModel, effort) ||
+		(isVolcengineArkHost(baseURL) && isDoubaoThinkingModelName(targetModel) && effort != "none" && effort != "off" && effort != "0"))
+	allowNativeToolMedia := supportsDeepSeekNativeToolMedia(baseURL, targetModel)
+	rewriteDeveloperRole := strings.TrimSpace(baseURL) != "" && !isOfficialOpenAIHost(baseURL)
 	hasToolHistory := hasTools
 	if !hasToolHistory {
 		for _, m := range rawMsgs {
@@ -219,9 +367,76 @@ func normalizeOpenAIChatMessagesWithTarget(rawMsgs []model.ChatMessage, provider
 			}
 		}
 	}
-	merged := make([]model.ChatMessage, 0, len(rawMsgs))
+	merged := make([]model.ChatMessage, 0, len(rawMsgs)+2)
+	var pendingToolMedia []map[string]interface{}
+	flushPendingToolMedia := func() {
+		if len(pendingToolMedia) == 0 {
+			return
+		}
+		userParts := make([]map[string]interface{}, 0, len(pendingToolMedia)+1)
+		userParts = append(userParts, map[string]interface{}{
+			"type": "text",
+			"text": "[Media returned by preceding tool execution]",
+		})
+		userParts = append(userParts, pendingToolMedia...)
+		merged = append(merged, model.ChatMessage{
+			Role:    "user",
+			Content: "[Media returned by preceding tool execution]",
+			Parts:   userParts,
+		})
+		pendingToolMedia = nil
+	}
 	for msgIdx, m := range rawMsgs {
 		msg := m
+		if msg.Role != "tool" {
+			flushPendingToolMedia()
+		}
+		if msg.Role == "developer" && rewriteDeveloperRole {
+			msg.Role = "system"
+		}
+		if msg.Role == "assistant" && len(msg.Parts) > 0 {
+			// OpenAI Chat & DeepSeek reject image/file parts inside assistant messages (HTTP 400).
+			msg.Parts = nil
+		}
+		if msg.Role == "tool" && len(msg.Parts) > 0 {
+			mediaParts, inlinedTexts := extractNonTextToolMediaParts(msg.Parts)
+			if len(inlinedTexts) > 0 {
+				joined := strings.Join(inlinedTexts, "\n")
+				if strings.TrimSpace(msg.Content) == "" || msg.Content == "[Media attached in tool output]" {
+					msg.Content = joined
+				} else {
+					msg.Content = msg.Content + "\n" + joined
+				}
+			}
+			if allowNativeToolMedia {
+				// DeepSeek vision models support image_url in tool messages, not PDF file blocks.
+				var imgOnly []map[string]interface{}
+				for _, mp := range mediaParts {
+					if mpType, _ := mp["type"].(string); mpType == "image_url" {
+						imgOnly = append(imgOnly, mp)
+					}
+				}
+				if len(imgOnly) > 0 {
+					tParts := make([]map[string]interface{}, 0, len(imgOnly)+1)
+					if strings.TrimSpace(msg.Content) != "" && msg.Content != "[Media attached in tool output]" {
+						tParts = append(tParts, map[string]interface{}{"type": "text", "text": msg.Content})
+					}
+					tParts = append(tParts, imgOnly...)
+					msg.Parts = tParts
+					msg.AllowToolMediaParts = true
+				} else {
+					msg.Parts = nil
+				}
+			} else {
+				// OpenAI ChatCompletionToolMessageParam only permits string/text in role="tool";
+				// defer image_url and file parts to an immediately following user message after all sibling tool responses.
+				if len(mediaParts) > 0 {
+					pendingToolMedia = append(pendingToolMedia, mediaParts...)
+				}
+				msg.Parts = nil
+				msg.AllowToolMediaParts = false
+			}
+		}
 		if msg.Role == "assistant" && msg.ReasoningContent == "" && !stripReasoning {
 			if len(msg.ToolCalls) > 0 {
 				for _, tc := range msg.ToolCalls {
@@ -324,6 +539,7 @@ func normalizeOpenAIChatMessagesWithTarget(rawMsgs []model.ChatMessage, provider
 		}
 		merged = append(merged, msg)
 	}
+	flushPendingToolMedia()
 	return merged
 }
 
@@ -380,10 +596,53 @@ func buildOpenAIChatPayloadWithTarget(providerName, baseURL, targetModel string,
 			effort = strings.ToLower(strings.TrimSpace(rObj.Effort))
 		}
 	}
+	if effort == "" && len(req.OutputConfig) > 0 {
+		var oc struct {
+			Effort string `json:"effort"`
+		}
+		if json.Unmarshal(req.OutputConfig, &oc) == nil && oc.Effort != "" {
+			effort = strings.ToLower(strings.TrimSpace(oc.Effort))
+		}
+	}
 	if IsProbeRequest(req) {
 		if isOpenAIReasoningModelName(targetModel) || effort != "" {
 			effort = "low"
 		}
+	}
+
+	forcesToolChoice := false
+	if len(req.Tools) > 0 && len(req.ToolChoice) > 0 {
+		var tcStr string
+		var tcObj struct {
+			Type     string `json:"type"`
+			Name     string `json:"name"`
+			Function *struct {
+				Name string `json:"name"`
+			} `json:"function"`
+		}
+		if json.Unmarshal(req.ToolChoice, &tcStr) == nil {
+			if tcStr == "required" {
+				forcesToolChoice = true
+			}
+		} else if json.Unmarshal(req.ToolChoice, &tcObj) == nil {
+			if tcObj.Type == "required" || tcObj.Type == "any" || tcObj.Name != "" || (tcObj.Function != nil && tcObj.Function.Name != "") {
+				forcesToolChoice = true
+			}
+		}
+	}
+
+	lowerTarget := strings.ToLower(strings.TrimSpace(targetModel))
+	isDSHost := isDeepSeekHost(baseURL)
+	isArkHost := isVolcengineArkHost(baseURL)
+	isDSModel := isDeepSeekModelName(lowerTarget)
+	isDoubaoThinking := isDoubaoThinkingModelName(lowerTarget)
+
+	// DeepSeek thinking mode rejects tool_choice="required" or named function with HTTP 400 unless thinking is disabled.
+	forceDisableThinking := false
+	if forcesToolChoice && (isDSHost || isDSModel || (isArkHost && isDoubaoThinking)) &&
+		!strings.Contains(lowerTarget, "deepseek-reasoner") && !strings.Contains(lowerTarget, "deepseek-r1") {
+		forceDisableThinking = true
+		effort = "none"
 	}
 
 	messages := normalizeOpenAIChatMessagesWithTarget(RequestMessages(req), providerName, baseURL, targetModel, effort, len(req.Tools) > 0, origToSanitized)
@@ -407,7 +666,12 @@ func buildOpenAIChatPayloadWithTarget(providerName, baseURL, targetModel string,
 			payload["max_tokens"] = req.MaxOutputTokens
 		}
 	} else if req.MaxCompletionTokens > 0 {
-		payload["max_completion_tokens"] = req.MaxCompletionTokens
+		if isDSHost {
+			// Official DeepSeek Chat API documents max_tokens ([1, 393216]), not max_completion_tokens.
+			payload["max_tokens"] = req.MaxCompletionTokens
+		} else {
+			payload["max_completion_tokens"] = req.MaxCompletionTokens
+		}
 	} else if req.MaxTokens > 0 {
 		if isReasoning {
 			payload["max_completion_tokens"] = req.MaxTokens
@@ -425,7 +689,12 @@ func buildOpenAIChatPayloadWithTarget(providerName, baseURL, targetModel string,
 		}
 	}
 
-	if req.TopP != nil {
+	normEffort := effort
+	if isReasoning {
+		normEffort = normalizeOpenAIModelEffort(targetModel, effort)
+	}
+	openAIReasoningActive := isReasoning && normEffort != "none"
+	if req.TopP != nil && !openAIReasoningActive {
 		payload["top_p"] = *req.TopP
 	}
 
@@ -522,8 +791,11 @@ func buildOpenAIChatPayloadWithTarget(providerName, baseURL, targetModel string,
 		}
 	}
 
-	if req.Temperature != nil && !isReasoning {
-		payload["temperature"] = *req.Temperature
+	kimiFixedTemp := strings.Contains(lowerTarget, "kimi-k3") || strings.Contains(lowerTarget, "kimi-k2.5") || strings.Contains(lowerTarget, "kimi-k2-5")
+	if req.Temperature != nil && !openAIReasoningActive {
+		if !(kimiFixedTemp && *req.Temperature != 1.0) {
+			payload["temperature"] = *req.Temperature
+		}
 	}
 
 	if len(req.ResponseFormat) > 0 {
@@ -556,19 +828,106 @@ func buildOpenAIChatPayloadWithTarget(providerName, baseURL, targetModel string,
 				}
 			}
 		}
-	}
-
-	if len(req.StopSequences) > 0 {
-		payload["stop"] = req.StopSequences
-	} else if len(req.Stop) > 0 {
-		var st interface{}
-		if json.Unmarshal(req.Stop, &st) == nil && st != nil {
-			payload["stop"] = st
+	} else if len(req.OutputConfig) > 0 {
+		var oc struct {
+			Format map[string]interface{} `json:"format"`
+		}
+		if json.Unmarshal(req.OutputConfig, &oc) == nil && oc.Format != nil {
+			if fType, _ := oc.Format["type"].(string); fType == "json_schema" {
+				jsObj := map[string]interface{}{"name": "response"}
+				if sc, ok := oc.Format["schema"]; ok {
+					jsObj["schema"] = sc
+				}
+				payload["response_format"] = map[string]interface{}{
+					"type":        "json_schema",
+					"json_schema": jsObj,
+				}
+			}
 		}
 	}
 
-	if effort != "" {
-		payload["reasoning_effort"] = effort
+	bareTarget := lowerTarget
+	if idx := strings.LastIndex(bareTarget, "/"); idx != -1 {
+		bareTarget = bareTarget[idx+1:]
+	}
+	doubaoThinkingActive := isArkHost && isDoubaoThinking && !forceDisableThinking && effort != "none" && effort != "off" && effort != "0"
+	openAINoStop := isReasoning && (strings.HasPrefix(bareTarget, "o1") || strings.HasPrefix(bareTarget, "o3") || strings.HasPrefix(bareTarget, "o4") || (strings.HasPrefix(bareTarget, "gpt-5") && normEffort != "none"))
+	if !openAINoStop && !doubaoThinkingActive {
+		maxStops := 4
+		if (isDSHost || isArkHost) && strings.Contains(lowerTarget, "deepseek-v4") {
+			maxStops = 16
+		} else if isArkHost && strings.Contains(lowerTarget, "doubao-seed") && strings.Contains(lowerTarget, "turbo") {
+			maxStops = 64
+		}
+		if len(req.StopSequences) > 0 {
+			stops := req.StopSequences
+			if len(stops) > maxStops {
+				stops = stops[:maxStops]
+			}
+			payload["stop"] = stops
+		} else if len(req.Stop) > 0 {
+			var stStr string
+			var stArr []string
+			if json.Unmarshal(req.Stop, &stStr) == nil && stStr != "" {
+				payload["stop"] = stStr
+			} else if json.Unmarshal(req.Stop, &stArr) == nil && len(stArr) > 0 {
+				if len(stArr) > maxStops {
+					stArr = stArr[:maxStops]
+				}
+				payload["stop"] = stArr
+			}
+		}
+	}
+
+	if forceDisableThinking {
+		payload["thinking"] = map[string]interface{}{"type": "disabled"}
+	} else if isDoubaoThinking {
+		// Volcengine Doubao-Seed accepts thinking.type="enabled"|"disabled" and reasoning_effort in minimal|low|medium|high ("none" is invalid).
+		switch effort {
+		case "none", "off", "0":
+			payload["thinking"] = map[string]interface{}{"type": "disabled"}
+		case "minimal", "low", "medium", "high":
+			payload["thinking"] = map[string]interface{}{"type": "enabled"}
+			payload["reasoning_effort"] = effort
+		case "xhigh", "max":
+			payload["thinking"] = map[string]interface{}{"type": "enabled"}
+			payload["reasoning_effort"] = "high"
+		}
+	} else if isDSHost || (isArkHost && isDSModel) {
+		// DeepSeek Chat API supports thinking: {"type":"enabled"|"disabled"} and reasoning_effort: none|low|high|max.
+		switch effort {
+		case "none", "off", "0":
+			if !strings.Contains(lowerTarget, "deepseek-reasoner") && !strings.Contains(lowerTarget, "deepseek-r1") {
+				payload["thinking"] = map[string]interface{}{"type": "disabled"}
+				if strings.Contains(lowerTarget, "deepseek-v4") || strings.Contains(lowerTarget, "deepseek-flash") {
+					payload["reasoning_effort"] = "none"
+				}
+			}
+		case "minimal", "low":
+			if strings.Contains(lowerTarget, "deepseek-chat") {
+				payload["thinking"] = map[string]interface{}{"type": "enabled"}
+			} else {
+				payload["reasoning_effort"] = "low"
+			}
+		case "medium", "high", "xhigh":
+			if strings.Contains(lowerTarget, "deepseek-chat") {
+				payload["thinking"] = map[string]interface{}{"type": "enabled"}
+			} else {
+				payload["reasoning_effort"] = "high"
+			}
+		case "max":
+			if strings.Contains(lowerTarget, "deepseek-chat") {
+				payload["thinking"] = map[string]interface{}{"type": "enabled"}
+			} else {
+				payload["reasoning_effort"] = "max"
+			}
+		}
+	} else if effort != "" && supportsChatReasoningEffort(baseURL, targetModel) {
+		if isReasoning {
+			payload["reasoning_effort"] = normEffort
+		} else {
+			payload["reasoning_effort"] = effort
+		}
 	}
 
 	return payload, sanitizedToOrig
@@ -616,7 +975,8 @@ func (a *OpenAICompatibleAdapter) Execute(ctx context.Context, client *http.Clie
 			FinishReason string `json:"finish_reason"`
 			Message      struct {
 				Role             string                 `json:"role"`
-				Content          string                 `json:"content"`
+				Content          json.RawMessage        `json:"content"`
+				Refusal          string                 `json:"refusal"`
 				ReasoningContent string                 `json:"reasoning_content"`
 				Reasoning        string                 `json:"reasoning"`
 				ToolCalls        []model.OpenAIToolCall `json:"tool_calls"`
@@ -649,11 +1009,17 @@ func (a *OpenAICompatibleAdapter) Execute(ctx context.Context, client *http.Clie
 
 	if len(chatResp.Choices) > 0 {
 		msg := chatResp.Choices[0].Message
-		result.Text = msg.Content
+		parsedText, parsedReasoning := parseFlexibleChatContent(msg.Content)
+		if parsedText == "" && msg.Refusal != "" {
+			parsedText = msg.Refusal
+		}
+		result.Text = parsedText
 		if msg.ReasoningContent != "" {
 			result.ReasoningText = msg.ReasoningContent
 		} else if msg.Reasoning != "" {
 			result.ReasoningText = msg.Reasoning
+		} else if parsedReasoning != "" {
+			result.ReasoningText = parsedReasoning
 		}
 		for i := range msg.ToolCalls {
 			if orig, ok := nameMap[msg.ToolCalls[i].Function.Name]; ok {
@@ -674,7 +1040,7 @@ func (a *OpenAICompatibleAdapter) Execute(ctx context.Context, client *http.Clie
 		rememberAssistantReasoning(RequestMessages(req), result.ToolCalls, result.Text, result.ReasoningText, prov.Name, targetModel)
 		if chatResp.Choices[0].FinishReason != "" {
 			rLower := strings.ToLower(chatResp.Choices[0].FinishReason)
-			if rLower == "function_call" {
+			if rLower == "function_call" || rLower == "tool_use" {
 				rLower = "tool_calls"
 			}
 			result.FinishReason = rLower
@@ -724,6 +1090,7 @@ func (a *OpenAICompatibleAdapter) ExecuteStream(ctx context.Context, client *htt
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 4096), 16*1024*1024)
 	positions := map[int]int{}
+	positionsByID := map[string]int{}
 	completed := false
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -746,7 +1113,8 @@ func (a *OpenAICompatibleAdapter) ExecuteStream(ctx context.Context, client *htt
 			Choices []struct {
 				FinishReason string `json:"finish_reason"`
 				Delta        struct {
-					Content          string                 `json:"content"`
+					Content          json.RawMessage        `json:"content"`
+					Refusal          string                 `json:"refusal"`
 					ReasoningContent string                 `json:"reasoning_content"`
 					Reasoning        string                 `json:"reasoning"`
 					ToolCalls        []model.OpenAIToolCall `json:"tool_calls"`
@@ -770,7 +1138,7 @@ func (a *OpenAICompatibleAdapter) ExecuteStream(ctx context.Context, client *htt
 				if reason := chunk.Choices[0].FinishReason; reason != "" {
 					rLower := strings.ToLower(reason)
 					switch rLower {
-					case "function_call":
+					case "function_call", "tool_use":
 						rLower = "tool_calls"
 					case "end_turn", "stop_sequence", "eos":
 						rLower = "stop"
@@ -780,26 +1148,51 @@ func (a *OpenAICompatibleAdapter) ExecuteStream(ctx context.Context, client *htt
 						return nil, fmt.Errorf("upstream stopped: %s", reason)
 					}
 				}
+				cText, cReasoning := parseFlexibleChatContent(chunk.Choices[0].Delta.Content)
+				if cText == "" && chunk.Choices[0].Delta.Refusal != "" {
+					cText = chunk.Choices[0].Delta.Refusal
+				}
 				rDelta := chunk.Choices[0].Delta.ReasoningContent
 				if rDelta == "" {
 					rDelta = chunk.Choices[0].Delta.Reasoning
+				}
+				if rDelta == "" {
+					rDelta = cReasoning
 				}
 				if rDelta != "" {
 					deltaChunk.ReasoningText = rDelta
 					finalRes.ReasoningText += deltaChunk.ReasoningText
 				}
-				if chunk.Choices[0].Delta.Content != "" {
-					deltaChunk.Text = chunk.Choices[0].Delta.Content
+				if cText != "" {
+					deltaChunk.Text = cText
 					finalRes.Text += deltaChunk.Text
 				}
 				if len(chunk.Choices[0].Delta.ToolCalls) > 0 {
 					deltaChunk.ToolCalls = chunk.Choices[0].Delta.ToolCalls
 					for _, tc := range deltaChunk.ToolCalls {
-						pos, ok := positions[tc.Index]
+						var pos int
+						var ok bool
+						if tc.ID != "" {
+							if existingPos, byID := positionsByID[tc.ID]; byID {
+								pos, ok = existingPos, true
+								positions[tc.Index] = pos
+							} else if idxPos, byIdx := positions[tc.Index]; byIdx && finalRes.ToolCalls[idxPos].ID == "" {
+								pos, ok = idxPos, true
+								positionsByID[tc.ID] = pos
+							} else {
+								pos = len(finalRes.ToolCalls)
+								positions[tc.Index] = pos
+								positionsByID[tc.ID] = pos
+								finalRes.ToolCalls = append(finalRes.ToolCalls, model.OpenAIToolCall{Index: pos})
+								ok = true
+							}
+						} else {
+							pos, ok = positions[tc.Index]
+						}
 						if !ok {
 							pos = len(finalRes.ToolCalls)
 							positions[tc.Index] = pos
-							finalRes.ToolCalls = append(finalRes.ToolCalls, model.OpenAIToolCall{Index: tc.Index})
+							finalRes.ToolCalls = append(finalRes.ToolCalls, model.OpenAIToolCall{Index: pos})
 						}
 						dst := &finalRes.ToolCalls[pos]
 						if tc.ID != "" {

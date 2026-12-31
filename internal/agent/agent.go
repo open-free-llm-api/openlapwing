@@ -2817,21 +2817,7 @@ func normalizePiModelName(raw string) string {
 }
 
 func inferModelSupportsImage(modelID string) bool {
-	lower := strings.ToLower(strings.TrimSpace(modelID))
-	if lower == "" {
-		return true
-	}
-	nonVisionMarkers := []string{
-		"deepseek-chat", "deepseek-reasoner", "deepseek-r1", "deepseek-v2", "deepseek-v3",
-		"text-embedding", "embedding", "embed-", "rerank", "tts-", "whisper",
-		"codex-mini", "moderation", "dall-e", "imagen",
-	}
-	for _, marker := range nonVisionMarkers {
-		if strings.Contains(lower, marker) {
-			return false
-		}
-	}
-	return true
+	return config.InferModelSupportsVision(modelID)
 }
 
 func modelInputModalities(modelID string) []string {
@@ -2902,7 +2888,7 @@ func inferModelSupportsReasoning(modelID string) bool {
 		"gemini-2.5", "gemini-3", "gemini-4", "gemini-helium", "gemini-pro-latest", "gemini-flash-latest", "gemini-flash-lite",
 		"claude-3-7", "claude-3.7", "claude-4", "claude-5", "claude-sonnet-4", "claude-opus-4", "claude-haiku-4", "claude-haiku-5", "claude-sonnet-5", "claude-opus-5", "claude-fable-",
 		"gpt-5", "gpt-6", "codex", "gpt-oss",
-		"deepseek-v4", "deepseek-flash", "reasoner", "thinking", "qwq", "qwen3", "qwen4", "kimi-k2", "kimi-k3", "glm-4.5", "glm-5", "minimax-m2", "minimax-m3", "minimax-m4",
+		"deepseek-v4", "deepseek-flash", "doubao-seed", "ark-code", "reasoner", "thinking", "qwq", "qwen3", "qwen4", "kimi-k2", "kimi-k3", "glm-4.5", "glm-5", "minimax-m2", "minimax-m3", "minimax-m4",
 	} {
 		if strings.HasPrefix(lower, tok) || strings.Contains(lower, tok) {
 			return true
@@ -2916,8 +2902,15 @@ func inferModelReasoningEfforts(modelID string) []string {
 	if idx := strings.LastIndex(lower, "/"); idx != -1 {
 		lower = lower[idx+1:]
 	}
-	if lower == "" || lower == "auto" || strings.Contains(lower, "helium") {
+	if lower == "" || lower == "auto" || strings.Contains(lower, "helium") || strings.HasPrefix(lower, "gpt-6") {
 		return []string{"minimal", "low", "medium", "high", "xhigh"}
+	}
+	if strings.Contains(lower, "deepseek-flash") || strings.Contains(lower, "deepseek-v4") ||
+		strings.Contains(lower, "deepseek-reasoner") || hasModelTokenBoundary(lower, "r1") {
+		return []string{"low", "medium", "high", "max"}
+	}
+	if strings.Contains(lower, "doubao-seed") {
+		return []string{"minimal", "low", "medium", "high"}
 	}
 	if strings.Contains(lower, "gemini-4-hydrogen") || strings.Contains(lower, "gemini-4-neon") ||
 		strings.HasPrefix(lower, "gpt-5") || strings.HasPrefix(lower, "o3") || strings.HasPrefix(lower, "o4") || strings.Contains(lower, "codex") {
@@ -2944,6 +2937,12 @@ func buildPiModelEntry(mName string) map[string]interface{} {
 			if eff == "xhigh" {
 				entry["thinkingLevelMap"] = map[string]interface{}{
 					"xhigh": "xhigh",
+				}
+				break
+			}
+			if eff == "max" {
+				entry["thinkingLevelMap"] = map[string]interface{}{
+					"xhigh": "max",
 				}
 				break
 			}

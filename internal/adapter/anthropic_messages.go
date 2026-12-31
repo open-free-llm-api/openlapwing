@@ -50,7 +50,24 @@ func resolveAnthropicMessagesURL(baseURL string) string {
 	return base + "/v1/messages"
 }
 
+func isSupportedAnthropicImageMime(mt string) bool {
+	switch mt {
+	case "image/jpeg", "image/png", "image/gif", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
 func convertPartToAnthropicBlock(part map[string]interface{}) (map[string]interface{}, bool) {
+	return convertPartToAnthropicBlockForTarget(part, "", "")
+}
+
+func convertPartToAnthropicBlockForTarget(part map[string]interface{}, baseURL, targetModel string) (map[string]interface{}, bool) {
+	isOfficial := IsOfficialAnthropicBaseURL(baseURL)
+	isDSAnthropic := isDeepSeekHost(baseURL)
+	vlmSupported := targetModel == "" || config.InferModelSupportsVision(targetModel)
+
 	pType, _ := part["type"].(string)
 	switch pType {
 	case "thinking":
@@ -64,6 +81,10 @@ func convertPartToAnthropicBlock(part map[string]interface{}) (map[string]interf
 			}, true
 		}
 	case "redacted_thinking":
+		// DeepSeek /anthropic and third-party Anthropic gateways reject redacted_thinking with HTTP 400.
+		if !isOfficial {
+			return nil, false
+		}
 		data, _ := part["data"].(string)
 		if data != "" {
 			return map[string]interface{}{
@@ -79,7 +100,14 @@ func convertPartToAnthropicBlock(part map[string]interface{}) (map[string]interf
 		if strings.TrimSpace(txt) != "" {
 			return map[string]interface{}{"type": "text", "text": txt}, true
 		}
+	case "refusal":
+		if rf, ok := part["refusal"].(string); ok && strings.TrimSpace(rf) != "" {
+			return map[string]interface{}{"type": "text", "text": rf}, true
+		}
 	case "image_url", "input_image":
+		if !vlmSupported {
+			return map[string]interface{}{"type": "text", "text": "[Image omitted: target model does not support vision]"}, true
+		}
 		var u string
 		if s, ok := part["image_url"].(string); ok {
 			u = s
@@ -88,22 +116,22 @@ func convertPartToAnthropicBlock(part map[string]interface{}) (map[string]interf
 		} else if s, ok := part["url"].(string); ok {
 			u = s
 		}
-		if strings.HasPrefix(u, "data:") {
-			header, data, ok := strings.Cut(strings.TrimPrefix(u, "data:"), ",")
-			if ok && data != "" {
-				mt := strings.TrimSpace(strings.Split(header, ";")[0])
-				if mt == "" {
-					mt = "image/png"
-				}
-				return map[string]interface{}{
-					"type": "image",
-					"source": map[string]interface{}{
-						"type":       "base64",
-						"media_type": mt,
-						"data":       data,
-					},
-				}, true
+		u = strings.TrimSpace(u)
+		if _, mt, cleanB64, textDoc, isText, ok := model.NormalizeDataURIOrRawBase64(u, "", "image/png"); ok {
+			if isText && textDoc != "" {
+				return map[string]interface{}{"type": "text", "text": textDoc}, true
 			}
+			if !isSupportedAnthropicImageMime(mt) {
+				return map[string]interface{}{"type": "text", "text": fmt.Sprintf("[Unsupported image format: %s]", mt)}, true
+			}
+			return map[string]interface{}{
+				"type": "image",
+				"source": map[string]interface{}{
+					"type":       "base64",
+					"media_type": mt,
+					"data":       cleanB64,
+				},
+			}, true
 		} else if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
 			return map[string]interface{}{
 				"type": "image",
@@ -114,50 +142,98 @@ func convertPartToAnthropicBlock(part map[string]interface{}) (map[string]interf
 			}, true
 		}
 	case "file", "input_file":
-		fileData, _ := part["file_data"].(string)
-		fileURL, _ := part["file_url"].(string)
-		if fMap, ok := part["file"].(map[string]interface{}); ok {
-			if fileData == "" {
-				fileData, _ = fMap["file_data"].(string)
-			}
-			if fileURL == "" {
-				fileURL, _ = fMap["file_url"].(string)
-			}
+		filename, fileData, fileID, fileURL := model.ExtractFileFieldsFromPart(part)
+		sourceData := fileData
+		if sourceData == "" && strings.HasPrefix(fileURL, "data:") {
+			sourceData = fileURL
+			fileURL = ""
 		}
-		if strings.HasPrefix(fileData, "data:") {
-			header, data, ok := strings.Cut(strings.TrimPrefix(fileData, "data:"), ",")
-			if ok && data != "" {
-				mt := strings.TrimSpace(strings.Split(header, ";")[0])
-				if mt == "" {
-					mt = "application/pdf"
-				}
+		if sourceData != "" {
+			if _, mt, cleanB64, textDoc, isText, ok := model.NormalizeDataURIOrRawBase64(sourceData, filename, "application/pdf"); ok {
 				if strings.HasPrefix(mt, "image/") {
+					if !vlmSupported {
+						return map[string]interface{}{"type": "text", "text": "[Image omitted: target model does not support vision]"}, true
+					}
+					if !isSupportedAnthropicImageMime(mt) {
+						return map[string]interface{}{"type": "text", "text": fmt.Sprintf("[Unsupported image format: %s]", mt)}, true
+					}
 					return map[string]interface{}{
 						"type": "image",
 						"source": map[string]interface{}{
 							"type":       "base64",
 							"media_type": mt,
-							"data":       data,
+							"data":       cleanB64,
 						},
 					}, true
 				}
-				return map[string]interface{}{
+				if isText {
+					// Anthropic Base64PDFSource only accepts application/pdf; UTF-8 text documents must use PlainTextSource.
+					docBlk := map[string]interface{}{
+						"type": "document",
+						"source": map[string]interface{}{
+							"type":       "text",
+							"media_type": "text/plain",
+							"data":       textDoc,
+						},
+					}
+					if filename != "" {
+						docBlk["title"] = filename
+					}
+					return docBlk, true
+				}
+				if isDSAnthropic {
+					// DeepSeek /anthropic only supports file_id and text document sources; base64 PDF returns HTTP 400.
+					label := filename
+					if label == "" {
+						label = "document.pdf"
+					}
+					return map[string]interface{}{
+						"type": "text",
+						"text": fmt.Sprintf("[PDF attachment %s omitted: DeepSeek Anthropic endpoint supports only file_id or text documents]", label),
+					}, true
+				}
+				docBlk := map[string]interface{}{
 					"type": "document",
 					"source": map[string]interface{}{
 						"type":       "base64",
-						"media_type": mt,
-						"data":       data,
+						"media_type": "application/pdf",
+						"data":       cleanB64,
 					},
-				}, true
+				}
+				if filename != "" {
+					docBlk["title"] = filename
+				}
+				return docBlk, true
 			}
-		} else if strings.HasPrefix(fileURL, "http://") || strings.HasPrefix(fileURL, "https://") {
-			return map[string]interface{}{
+		}
+		if fileID != "" {
+			docBlk := map[string]interface{}{
+				"type": "document",
+				"source": map[string]interface{}{
+					"type":    "file",
+					"file_id": fileID,
+				},
+			}
+			if filename != "" {
+				docBlk["title"] = filename
+			}
+			return docBlk, true
+		}
+		if strings.HasPrefix(fileURL, "http://") || strings.HasPrefix(fileURL, "https://") {
+			if isDSAnthropic {
+				return map[string]interface{}{"type": "text", "text": fmt.Sprintf("[Attached Document: %s]", fileURL)}, true
+			}
+			docBlk := map[string]interface{}{
 				"type": "document",
 				"source": map[string]interface{}{
 					"type": "url",
 					"url":  fileURL,
 				},
-			}, true
+			}
+			if filename != "" {
+				docBlk["title"] = filename
+			}
+			return docBlk, true
 		}
 	}
 	return nil, false
@@ -168,6 +244,11 @@ func buildAnthropicUpstreamPayload(targetModel string, req model.CodexRequest, s
 }
 
 func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req model.CodexRequest, stream bool) map[string]interface{} {
+	payload, _ := buildAnthropicUpstreamPayloadWithOptions(baseURL, targetModel, req, stream)
+	return payload
+}
+
+func buildAnthropicUpstreamPayloadWithOptions(baseURL, targetModel string, req model.CodexRequest, stream bool) (map[string]interface{}, map[string]string) {
 	messages := RequestMessages(req)
 
 	// Pair assistant tool_calls 1:1 with immediately following tool responses to avoid Anthropic 400 on orphans.
@@ -215,6 +296,57 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 		start = end
 	}
 
+	origToSanitized := make(map[string]string)
+	sanitizedToOrig := make(map[string]string)
+	usedToolNames := make(map[string]bool)
+	for _, t := range req.Tools {
+		if t.Type == "web_search" || t.Type == "google_search" || strings.HasPrefix(t.Type, "web_search_preview") {
+			continue
+		}
+		fnName := strings.TrimSpace(t.Function.Name)
+		if fnName == "" {
+			continue
+		}
+		if _, exists := origToSanitized[fnName]; exists {
+			continue
+		}
+		san := SanitizeOpenAIFunctionName(fnName)
+		if usedToolNames[san] {
+			for suffix := 2; ; suffix++ {
+				cand := fmt.Sprintf("%s_%d", san, suffix)
+				if len(cand) > 64 {
+					cand = fmt.Sprintf("%.*s_%d", 64-len(fmt.Sprintf("_%d", suffix)), san, suffix)
+				}
+				if !usedToolNames[cand] {
+					san = cand
+					break
+				}
+			}
+		}
+		usedToolNames[san] = true
+		origToSanitized[fnName] = san
+		if san != fnName {
+			sanitizedToOrig[san] = fnName
+		}
+	}
+	resolveAnthToolName := func(raw string) string {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return "tool_call"
+		}
+		if mapped, ok := origToSanitized[trimmed]; ok {
+			return mapped
+		}
+		return SanitizeOpenAIFunctionName(trimmed)
+	}
+	resolveAnthToolID := func(raw string) string {
+		san := SanitizeAnthropicToolCallID(raw)
+		if san == "" {
+			return nextCallID()
+		}
+		return san
+	}
+
 	var sysTexts []string
 	var turns []anthTurn
 
@@ -232,8 +364,25 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 	for msgIdx, m := range messages {
 		if m.Role == "system" || m.Role == "developer" {
 			txt := strings.TrimSpace(m.Content)
+			if txt == "" && len(m.Parts) > 0 {
+				var sParts []string
+				for _, p := range m.Parts {
+					if t, ok := p["text"].(string); ok && strings.TrimSpace(t) != "" {
+						sParts = append(sParts, t)
+					} else if t, ok := p["input_text"].(string); ok && strings.TrimSpace(t) != "" {
+						sParts = append(sParts, t)
+					}
+				}
+				txt = strings.TrimSpace(strings.Join(sParts, "\n"))
+			}
 			if txt != "" {
-				sysTexts = append(sysTexts, txt)
+				if len(turns) == 0 {
+					sysTexts = append(sysTexts, txt)
+				} else {
+					appendTurn("user", []map[string]interface{}{
+						{"type": "text", "text": "[System Instruction]\n" + txt},
+					})
+				}
 			}
 			continue
 		}
@@ -243,19 +392,25 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 				if txt == "" {
 					txt = "{}"
 				}
-				appendTurn("user", []map[string]interface{}{
+				fallbackBlocks := []map[string]interface{}{
 					{"type": "text", "text": fmt.Sprintf("Earlier turn summary: tool call %s returned:\n%s", m.ToolCallID, txt)},
-				})
+				}
+				for _, p := range m.Parts {
+					if blk, ok := convertPartToAnthropicBlockForTarget(p, baseURL, targetModel); ok {
+						fallbackBlocks = append(fallbackBlocks, blk)
+					}
+				}
+				appendTurn("user", fallbackBlocks)
 				continue
 			}
 			var contentVal interface{} = m.Content
 			if len(m.Parts) > 0 {
 				var subBlocks []map[string]interface{}
-				if strings.TrimSpace(m.Content) != "" {
+				if strings.TrimSpace(m.Content) != "" && m.Content != "[Media attached in tool output]" {
 					subBlocks = append(subBlocks, map[string]interface{}{"type": "text", "text": m.Content})
 				}
 				for _, p := range m.Parts {
-					if blk, ok := convertPartToAnthropicBlock(p); ok {
+					if blk, ok := convertPartToAnthropicBlockForTarget(p, baseURL, targetModel); ok {
 						subBlocks = append(subBlocks, blk)
 					}
 				}
@@ -266,7 +421,7 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 			appendTurn("user", []map[string]interface{}{
 				{
 					"type":        "tool_result",
-					"tool_use_id": m.ToolCallID,
+					"tool_use_id": resolveAnthToolID(m.ToolCallID),
 					"content":     contentVal,
 				},
 			})
@@ -280,7 +435,13 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 		var blocks []map[string]interface{}
 		if len(m.Parts) > 0 {
 			for _, p := range m.Parts {
-				if blk, ok := convertPartToAnthropicBlock(p); ok {
+				if role == "assistant" {
+					pType, _ := p["type"].(string)
+					if pType == "image_url" || pType == "input_image" || pType == "file" || pType == "input_file" {
+						continue
+					}
+				}
+				if blk, ok := convertPartToAnthropicBlockForTarget(p, baseURL, targetModel); ok {
 					blocks = append(blocks, blk)
 				}
 			}
@@ -289,10 +450,7 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 		}
 
 		for tcIdx, tc := range m.ToolCalls {
-			fnName := strings.TrimSpace(tc.Function.Name)
-			if fnName == "" {
-				fnName = "tool_call"
-			}
+			fnName := resolveAnthToolName(tc.Function.Name)
 			if keptCallByMsg[msgIdx] == nil || !keptCallByMsg[msgIdx][tcIdx] {
 				blocks = append(blocks, map[string]interface{}{
 					"type": "text",
@@ -306,7 +464,7 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 			}
 			blocks = append(blocks, map[string]interface{}{
 				"type":  "tool_use",
-				"id":    tc.ID,
+				"id":    resolveAnthToolID(tc.ID),
 				"name":  fnName,
 				"input": inputObj,
 			})
@@ -396,8 +554,12 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 				}
 				continue
 			}
-			name := strings.TrimSpace(t.Function.Name)
-			if name == "" || seenToolNames[name] {
+			rawName := strings.TrimSpace(t.Function.Name)
+			if rawName == "" {
+				continue
+			}
+			name := resolveAnthToolName(rawName)
+			if seenToolNames[name] {
 				continue
 			}
 			seenToolNames[name] = true
@@ -442,7 +604,7 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 						fnName = choiceObj.Function.Name
 					}
 					if fnName != "" {
-						payload["tool_choice"] = map[string]interface{}{"type": "tool", "name": fnName}
+						payload["tool_choice"] = map[string]interface{}{"type": "tool", "name": resolveAnthToolName(fnName)}
 						forcesToolUse = true
 					} else {
 						switch choiceObj.Type {
@@ -460,6 +622,10 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 		}
 	}
 
+	var outCfgMap map[string]interface{}
+	if len(req.OutputConfig) > 0 {
+		_ = json.Unmarshal(req.OutputConfig, &outCfgMap)
+	}
 	effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
 	if effort == "" && len(req.Reasoning) > 0 {
 		var rObj struct {
@@ -469,31 +635,63 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 			effort = strings.ToLower(strings.TrimSpace(rObj.Effort))
 		}
 	}
+	if effort == "" && outCfgMap != nil {
+		if ocEff, ok := outCfgMap["effort"].(string); ok && strings.TrimSpace(ocEff) != "" {
+			effort = strings.ToLower(strings.TrimSpace(ocEff))
+		}
+	}
+
+	isDSAnthropic := isDeepSeekHost(baseURL)
+	isArkAnthropic := isVolcengineArkHost(baseURL)
+	lowerTarget := strings.ToLower(strings.TrimSpace(targetModel))
+	defaultThinkingUpstream := isDSAnthropic || isDeepSeekReasoningTarget(baseURL, targetModel, "medium") || (isArkAnthropic && isDoubaoThinkingModelName(lowerTarget))
 
 	thinkingEnabled := false
-	if effort != "" && effort != "none" && effort != "off" && effort != "0" && !forcesToolUse && !IsProbeRequest(req) {
-		budget := 0
-		switch effort {
-		case "minimal":
-			budget = 1024
-		case "low":
-			budget = 2048
-		case "medium":
-			budget = 4096
-		case "high":
-			budget = 8192
-		case "xhigh":
-			budget = 16384
-		}
-		if budget > 0 {
+	if (effort == "none" || effort == "off" || effort == "0" || forcesToolUse) && defaultThinkingUpstream &&
+		!strings.Contains(lowerTarget, "deepseek-reasoner") && !strings.Contains(lowerTarget, "deepseek-r1") {
+		payload["thinking"] = map[string]interface{}{"type": "disabled"}
+	} else if effort != "" && effort != "none" && effort != "off" && effort != "0" && !forcesToolUse && !IsProbeRequest(req) {
+		if isDSAnthropic {
+			// DeepSeek /anthropic ignores budget_tokens and controls effort exclusively via output_config.effort (low|high|max).
 			thinkingEnabled = true
-			if maxTokens <= budget {
-				maxTokens = budget + 4096
-				payload["max_tokens"] = maxTokens
+			payload["thinking"] = map[string]interface{}{"type": "enabled"}
+			dsEff := "high"
+			switch effort {
+			case "minimal", "low":
+				dsEff = "low"
+			case "max":
+				dsEff = "max"
 			}
-			payload["thinking"] = map[string]interface{}{
-				"type":          "enabled",
-				"budget_tokens": budget,
+			if outCfgMap == nil {
+				outCfgMap = map[string]interface{}{}
+			}
+			outCfgMap["effort"] = dsEff
+		} else {
+			budget := 0
+			switch effort {
+			case "minimal":
+				budget = 1024
+			case "low":
+				budget = 2048
+			case "medium":
+				budget = 4096
+			case "high":
+				budget = 8192
+			case "xhigh":
+				budget = 16384
+			case "max":
+				budget = 32000
+			}
+			if budget > 0 {
+				thinkingEnabled = true
+				if maxTokens <= budget {
+					maxTokens = budget + 4096
+					payload["max_tokens"] = maxTokens
+				}
+				payload["thinking"] = map[string]interface{}{
+					"type":          "enabled",
+					"budget_tokens": budget,
+				}
 			}
 		}
 	}
@@ -523,8 +721,64 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 		}
 		if hasUnsignedToolUse {
 			thinkingEnabled = false
-			delete(payload, "thinking")
+			if defaultThinkingUpstream && !strings.Contains(lowerTarget, "deepseek-reasoner") && !strings.Contains(lowerTarget, "deepseek-r1") {
+				payload["thinking"] = map[string]interface{}{"type": "disabled"}
+			} else {
+				delete(payload, "thinking")
+			}
+			if isDSAnthropic && outCfgMap != nil {
+				delete(outCfgMap, "effort")
+			}
 		}
+	}
+
+	// Synthesize output_config.format from ResponseFormat/Text when structured JSON Schema output is requested on Anthropic.
+	if (outCfgMap == nil || outCfgMap["format"] == nil) && IsOfficialAnthropicBaseURL(baseURL) {
+		var formatSrc json.RawMessage
+		if len(req.ResponseFormat) > 0 {
+			formatSrc = req.ResponseFormat
+		} else if len(req.Text) > 0 {
+			var tWrapper struct {
+				Format json.RawMessage `json:"format"`
+			}
+			if json.Unmarshal(req.Text, &tWrapper) == nil {
+				formatSrc = tWrapper.Format
+			}
+		}
+		if len(formatSrc) > 0 {
+			var rf struct {
+				Type       string                 `json:"type"`
+				Schema     map[string]interface{} `json:"schema"`
+				JSONSchema map[string]interface{} `json:"json_schema"`
+			}
+			if json.Unmarshal(formatSrc, &rf) == nil && rf.Type == "json_schema" {
+				schema := rf.Schema
+				if schema == nil && rf.JSONSchema != nil {
+					if inner, ok := rf.JSONSchema["schema"].(map[string]interface{}); ok {
+						schema = inner
+					}
+				}
+				if schema != nil {
+					if outCfgMap == nil {
+						outCfgMap = map[string]interface{}{}
+					}
+					outCfgMap["format"] = map[string]interface{}{
+						"type":   "json_schema",
+						"schema": schema,
+					}
+				}
+			}
+		}
+	}
+	if !IsOfficialAnthropicBaseURL(baseURL) && outCfgMap != nil {
+		// Official Anthropic supports output_config.{effort,format}; DeepSeek /anthropic supports only effort.
+		delete(outCfgMap, "format")
+		if !isDSAnthropic {
+			delete(outCfgMap, "effort")
+		}
+	}
+	if len(outCfgMap) > 0 {
+		payload["output_config"] = outCfgMap
 	}
 
 	// Anthropic disallows temperature/top_p overrides when extended thinking is enabled.
@@ -550,11 +804,14 @@ func buildAnthropicUpstreamPayloadWithBaseURL(baseURL, targetModel string, req m
 			stopSeqs = append(stopSeqs, arr...)
 		}
 	}
-	if len(stopSeqs) > 0 {
+	if len(stopSeqs) > 0 && !(isArkAnthropic && isDoubaoThinkingModelName(lowerTarget) && thinkingEnabled) {
+		if isArkAnthropic && len(stopSeqs) > 4 {
+			stopSeqs = stopSeqs[:4]
+		}
 		payload["stop_sequences"] = stopSeqs
 	}
 
-	return payload
+	return payload, sanitizedToOrig
 }
 
 // normalizeAnthropicInputSchema flattens top-level allOf/anyOf/oneOf combinators that Anthropic Messages rejects with 400.
@@ -686,7 +943,7 @@ func mapAnthropicStopReason(stopReason string, hasTools bool) string {
 
 func (a *AnthropicMessagesAdapter) Execute(ctx context.Context, client *http.Client, prov config.ProviderConfig, targetModel string, req model.CodexRequest) (*model.ModelResult, error) {
 	targetURL := resolveAnthropicMessagesURL(prov.BaseURL)
-	payload := buildAnthropicUpstreamPayloadWithBaseURL(prov.BaseURL, targetModel, req, false)
+	payload, nameMap := buildAnthropicUpstreamPayloadWithOptions(prov.BaseURL, targetModel, req, false)
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -767,11 +1024,15 @@ func (a *AnthropicMessagesAdapter) Execute(ctx context.Context, client *http.Cli
 			if argsStr == "" || argsStr == "null" {
 				argsStr = "{}"
 			}
+			fnName := blk.Name
+			if orig, ok := nameMap[fnName]; ok && orig != "" {
+				fnName = orig
+			}
 			res.ToolCalls = append(res.ToolCalls, model.OpenAIToolCall{
 				ID:   callID,
 				Type: "function",
 				Function: model.OpenAIFunctionCallDesc{
-					Name:      blk.Name,
+					Name:      fnName,
 					Arguments: argsStr,
 				},
 			})
@@ -783,7 +1044,7 @@ func (a *AnthropicMessagesAdapter) Execute(ctx context.Context, client *http.Cli
 
 func (a *AnthropicMessagesAdapter) ExecuteStream(ctx context.Context, client *http.Client, prov config.ProviderConfig, targetModel string, req model.CodexRequest, onChunk func(chunk model.StreamChunk) error) (*model.ModelResult, error) {
 	targetURL := resolveAnthropicMessagesURL(prov.BaseURL)
-	payload := buildAnthropicUpstreamPayloadWithBaseURL(prov.BaseURL, targetModel, req, true)
+	payload, nameMap := buildAnthropicUpstreamPayloadWithOptions(prov.BaseURL, targetModel, req, true)
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -853,12 +1114,16 @@ func (a *AnthropicMessagesAdapter) ExecuteStream(ctx context.Context, client *ht
 		if !json.Valid([]byte(argsStr)) {
 			return fmt.Errorf("upstream returned an incomplete tool call")
 		}
+		fnName := tb.name
+		if orig, ok := nameMap[fnName]; ok && orig != "" {
+			fnName = orig
+		}
 		tc := model.OpenAIToolCall{
 			Index: len(res.ToolCalls),
 			ID:    callID,
 			Type:  "function",
 			Function: model.OpenAIFunctionCallDesc{
-				Name:      tb.name,
+				Name:      fnName,
 				Arguments: argsStr,
 			},
 		}

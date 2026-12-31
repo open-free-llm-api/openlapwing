@@ -574,13 +574,17 @@ func (r *Router) tryResolveAutoPoolAffinity(cfg *config.Config, activeNames []st
 	if !supports || !isChatCapableModelName(matchedM) || !isModelVerifiedAvailableOnProvider(p, matchedM, rec.ModelName, cleanRec) || r.pool.cooldownRemaining(p.Name, rec.ModelName, now) > 0 {
 		return nil, "", false
 	}
+	needsVision := opts.wantVision && !config.InferModelSupportsVision(matchedM)
 	needsBetterSearch := opts.wantWebSearch && !supportsNativeWebSearch(p, matchedM)
 	needsUnbenchedTools := opts.wantTools && r.pool.isToolBenched(p.Name, rec.ModelName, now)
-	if needsBetterSearch || needsUnbenchedTools {
+	if needsVision || needsBetterSearch || needsUnbenchedTools {
 		pooled := r.rankPoolChoicesForOptions(cfg, activeNames, providerByName, preferredTarget, opts)
 		for _, pc := range pooled {
 			if pc.Cooldown > 0 {
 				continue
+			}
+			if needsVision && pc.VisionCapable {
+				return nil, "", false
 			}
 			if needsBetterSearch && pc.WebSearchCapable {
 				return nil, "", false
@@ -1203,6 +1207,7 @@ func (r *Router) getFallbackCandidatesForOptions(cfg *config.Config, tried map[s
 		cooldown    time.Duration
 		score       float64
 		hasVerified bool
+		visionOK    bool
 		webSearchOK bool
 		toolBenched bool
 	}
@@ -1253,6 +1258,7 @@ func (r *Router) getFallbackCandidatesForOptions(cfg *config.Config, tried map[s
 			cooldown:    r.pool.cooldownRemaining(p.Name, modelName, now),
 			score:       score,
 			hasVerified: hasVerified,
+			visionOK:    !opts.wantVision || config.InferModelSupportsVision(modelName),
 			webSearchOK: opts.wantWebSearch && supportsNativeWebSearch(p, modelName),
 			toolBenched: opts.wantTools && r.pool.isToolBenched(p.Name, modelName, now),
 		})
@@ -1260,6 +1266,9 @@ func (r *Router) getFallbackCandidatesForOptions(cfg *config.Config, tried map[s
 	sort.SliceStable(items, func(i, j int) bool {
 		if (items[i].cooldown == 0) != (items[j].cooldown == 0) {
 			return items[i].cooldown == 0
+		}
+		if opts.wantVision && items[i].visionOK != items[j].visionOK {
+			return items[i].visionOK
 		}
 		if opts.wantTools && items[i].toolBenched != items[j].toolBenched {
 			return !items[i].toolBenched
@@ -1513,6 +1522,7 @@ func (r *Router) ExecuteWithRouting(ctx context.Context, targetModel string, req
 	opts := routeOptions{
 		wantWebSearch:   requestHasWebSearch(req),
 		wantTools:       requestHasTools(req),
+		wantVision:      requestHasVisionMedia(req),
 		leadAffinityKey: leadAffinityKey,
 	}
 	var candidates []resolvedCandidate
@@ -1879,6 +1889,7 @@ func (r *Router) ExecuteStreamWithRouting(ctx context.Context, targetModel strin
 	opts := routeOptions{
 		wantWebSearch:   requestHasWebSearch(req),
 		wantTools:       requestHasTools(req),
+		wantVision:      requestHasVisionMedia(req),
 		leadAffinityKey: leadAffinityKey,
 	}
 	var candidates []resolvedCandidate

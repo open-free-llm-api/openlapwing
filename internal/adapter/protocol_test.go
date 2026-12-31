@@ -416,8 +416,8 @@ func TestResponsesTextFormatAndCustomTool(t *testing.T) {
 		t.Fatalf("expected sanitized name mapping preserved, got: %+v", nameMap)
 	}
 	lastParts := g.Contents[len(g.Contents)-1].Parts
-	if len(lastParts) != 2 || lastParts[0].FunctionResponse == nil || lastParts[1].InlineData["data"] != "YQ==" {
-		t.Fatalf("expected functionResponse + inlineData in tool output turn, got: %+v", lastParts)
+	if len(lastParts) != 1 || lastParts[0].FunctionResponse == nil || len(lastParts[0].FunctionResponse.Parts) != 1 || lastParts[0].FunctionResponse.Parts[0].InlineData["data"] != "YQ==" {
+		t.Fatalf("expected functionResponse with nested parts[0].inlineData on Gemini 3+/4, got: %+v", lastParts)
 	}
 }
 

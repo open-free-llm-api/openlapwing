@@ -376,11 +376,12 @@ func detectGeminiClient(r *http.Request) string {
 
 func convertGeminiMediaPartToMap(p geminiInboundPart) map[string]interface{} {
 	if id := p.effectiveInlineData(); id != nil && id.Data != "" {
-		mt := strings.TrimSpace(id.effectiveMimeType())
+		mt := model.NormalizeImageMimeType(strings.TrimSpace(id.effectiveMimeType()))
 		if mt == "" {
 			mt = "image/png"
 		}
-		dataURL := fmt.Sprintf("data:%s;base64,%s", mt, id.Data)
+		cleanData := model.StripBase64Whitespace(strings.TrimSpace(id.Data))
+		dataURL := fmt.Sprintf("data:%s;base64,%s", mt, cleanData)
 		if strings.HasPrefix(strings.ToLower(mt), "image/") {
 			return map[string]interface{}{
 				"type": "image_url",
@@ -444,6 +445,7 @@ func convertGeminiToCodexRequest(req geminiInboundRequest, targetModel, defaultM
 	}
 
 	pendingCallsByName := make(map[string][]string)
+	lastTurnWasAssistant := false
 
 	for _, c := range req.Contents {
 		rawRole := strings.ToLower(strings.TrimSpace(c.Role))
@@ -456,8 +458,14 @@ func convertGeminiToCodexRequest(req geminiInboundRequest, targetModel, defaultM
 		case "function", "tool":
 			role = "tool"
 		}
+		if role == "assistant" && !lastTurnWasAssistant {
+			// Scope unnamed functionCall -> functionResponse pairing to the most recent assistant turn
+			// so stale unconsumed calls from truncated earlier turns never mis-pair later turns.
+			pendingCallsByName = make(map[string][]string)
+		}
 
 		var textParts []string
+		var thoughtParts []string
 		var rawParts []map[string]interface{}
 		hasMedia := false
 		hasThinking := false
@@ -467,6 +475,9 @@ func convertGeminiToCodexRequest(req geminiInboundRequest, targetModel, defaultM
 		for _, p := range c.Parts {
 			if p.Thought {
 				hasThinking = true
+				if p.Text != "" {
+					thoughtParts = append(thoughtParts, p.Text)
+				}
 				continue
 			}
 			if p.Text != "" {
@@ -552,23 +563,28 @@ func convertGeminiToCodexRequest(req geminiInboundRequest, targetModel, defaultM
 		}
 
 		if len(toolResultMsgs) > 0 {
+			lastTurnWasAssistant = false
 			chatMsgs = append(chatMsgs, toolResultMsgs...)
 		}
 
 		if role == "assistant" {
+			lastTurnWasAssistant = true
 			if len(textParts) > 0 || len(toolCalls) > 0 {
 				chatMsgs = append(chatMsgs, model.ChatMessage{
-					Role:      "assistant",
-					Content:   strings.Join(textParts, "\n"),
-					ToolCalls: toolCalls,
+					Role:             "assistant",
+					Content:          strings.Join(textParts, "\n"),
+					ReasoningContent: strings.Join(thoughtParts, "\n"),
+					ToolCalls:        toolCalls,
 				})
 			} else if hasThinking {
 				chatMsgs = append(chatMsgs, model.ChatMessage{
-					Role:    "assistant",
-					Content: "[Assistant response interrupted]",
+					Role:             "assistant",
+					Content:          "[Assistant response interrupted]",
+					ReasoningContent: strings.Join(thoughtParts, "\n"),
 				})
 			}
 		} else if role != "tool" && (len(textParts) > 0 || hasMedia || len(toolResultMsgs) == 0) {
+			lastTurnWasAssistant = false
 			cm := model.ChatMessage{
 				Role:    role,
 				Content: strings.Join(textParts, "\n"),

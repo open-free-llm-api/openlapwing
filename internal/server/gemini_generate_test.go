@@ -285,8 +285,15 @@ func TestGeminiGenerateCrossProtocolToOpenAIAndConversions(t *testing.T) {
 	if capturedPayload["temperature"] != 0.25 || capturedPayload["top_p"] != 0.9 {
 		t.Fatalf("unexpected temperature/top_p: %+v", capturedPayload)
 	}
-	if capturedPayload["reasoning_effort"] != "medium" {
-		t.Fatalf("expected thinkingBudget=4096 -> reasoning_effort=medium, got %v", capturedPayload["reasoning_effort"])
+	// Official api.openai.com rejects reasoning_effort on non-reasoning gpt-4o (HTTP 400);
+	// verify convertGeminiToCodexRequest extracts ReasoningEffort="medium" and strips it for gpt-4o on api.openai.com.
+	var parsedIn geminiInboundRequest
+	_ = json.Unmarshal([]byte(reqBody), &parsedIn)
+	if conv := convertGeminiToCodexRequest(parsedIn, "gpt-4o", "gpt-4o"); conv.ReasoningEffort != "medium" {
+		t.Fatalf("expected thinkingBudget=4096 -> CodexRequest.ReasoningEffort=medium, got %q", conv.ReasoningEffort)
+	}
+	if _, leaked := capturedPayload["reasoning_effort"]; leaked {
+		t.Fatalf("expected reasoning_effort stripped for non-reasoning gpt-4o on api.openai.com, got %v", capturedPayload["reasoning_effort"])
 	}
 	tcObj, ok := capturedPayload["tool_choice"].(map[string]interface{})
 	if !ok || tcObj["type"] != "function" {

@@ -4081,10 +4081,35 @@ func supportsStandardGatewayEndpoints(endpoints []string) bool {
 	return false
 }
 
+// resolveVolcengineArkModelsURL maps Volcengine Ark / BytePlus endpoints to their corresponding
+// Bearer-authenticated GET .../models endpoint, preserving Coding Plan (/api/coding*) and Agent Plan
+// (/api/plan*) credential isolation with a fallback to /api/v3/models if the plan route returns 404.
+func resolveVolcengineArkModelsURL(rawBaseURL string) (primaryURL string, fallbackURL string, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(rawBaseURL))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", "", false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if !strings.HasSuffix(host, ".volces.com") && !strings.HasSuffix(host, ".bytepluses.com") {
+		return "", "", false
+	}
+	canonicalV3 := fmt.Sprintf("%s://%s/api/v3/models", u.Scheme, u.Host)
+	cleanPath := strings.ToLower(strings.TrimRight(u.Path, "/"))
+	switch {
+	case cleanPath == "/api/coding" || strings.HasPrefix(cleanPath, "/api/coding/"):
+		return fmt.Sprintf("%s://%s/api/coding/v3/models", u.Scheme, u.Host), canonicalV3, true
+	case cleanPath == "/api/plan" || strings.HasPrefix(cleanPath, "/api/plan/"):
+		return fmt.Sprintf("%s://%s/api/plan/v3/models", u.Scheme, u.Host), canonicalV3, true
+	default:
+		return canonicalV3, "", true
+	}
+}
+
 func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseURL, apiKey string) ([]string, int, string) {
 	provType = strings.ToLower(strings.TrimSpace(provType))
 	baseURL = strings.TrimSpace(baseURL)
 	apiKey = strings.TrimSpace(apiKey)
+	arkModelsURL, arkFallbackModelsURL, isArkEndpoint := resolveVolcengineArkModelsURL(baseURL)
 
 	if provType == "google_ai_studio" || provType == "ai_studio" {
 		if apiKey == "" {
@@ -4157,7 +4182,7 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 		return sortModelsSmart(models), http.StatusOK, ""
 	}
 
-	if provType == "anthropic" || provType == "anthropic_messages" || provType == "anthropic_compatible" {
+	if (provType == "anthropic" || provType == "anthropic_messages" || provType == "anthropic_compatible") && !isArkEndpoint {
 		if baseURL == "" {
 			baseURL = "https://api.anthropic.com"
 		}
@@ -4262,7 +4287,9 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 	}
 
 	targetURL := baseURL + "/models"
-	if provType == "seeapi" || provType == "see_api" {
+	if isArkEndpoint {
+		targetURL = arkModelsURL
+	} else if provType == "seeapi" || provType == "see_api" {
 		targetURL = resolveSeeAPIModelsURL(baseURL)
 	}
 
@@ -4288,6 +4315,21 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 	if err != nil {
 		return nil, http.StatusBadGateway, "Upstream request failed: " + trace.Redact(err, apiKey).Error()
 	}
+	if resp.StatusCode == http.StatusNotFound && isArkEndpoint && arkFallbackModelsURL != "" && arkFallbackModelsURL != targetURL {
+		_ = resp.Body.Close()
+		fbReq, fbErr := http.NewRequestWithContext(ctx, "GET", arkFallbackModelsURL, nil)
+		if fbErr == nil {
+			if apiKey != "" {
+				fbReq.Header.Set("Authorization", "Bearer "+apiKey)
+			}
+			adapter.ApplyOpenCodeGoHeaders(ctx, fbReq)
+			if fbResp, doErr := httpClient.Do(fbReq); doErr == nil {
+				resp = fbResp
+			} else {
+				return nil, http.StatusBadGateway, "Upstream request failed: " + trace.Redact(doErr, apiKey).Error()
+			}
+		}
+	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 
@@ -4301,6 +4343,7 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 	var parsed struct {
 		Data []struct {
 			ID                 string   `json:"id"`
+			Status             string   `json:"status"`
 			SupportedEndpoints []string `json:"supported_endpoints"`
 		} `json:"data"`
 		Models []struct {
@@ -4314,6 +4357,9 @@ func (s *Server) fetchUpstreamModels(parentCtx context.Context, provType, baseUR
 	var modelIDs []string
 	if err := json.Unmarshal(body, &parsed); err == nil && (len(parsed.Data) > 0 || len(parsed.Models) > 0) {
 		for _, item := range parsed.Data {
+			if strings.EqualFold(strings.TrimSpace(item.Status), "Shutdown") {
+				continue
+			}
 			if item.ID != "" && supportsStandardGatewayEndpoints(item.SupportedEndpoints) {
 				modelIDs = append(modelIDs, item.ID)
 			}
@@ -5199,7 +5245,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, codexR
 		sendChunk(finalProvider, finalModel, map[string]interface{}{}, "stop")
 	}
 
-	if res != nil {
+	explicitUsage, includeUsage := codexReq.StreamIncludeUsagePreference()
+	if res != nil && (!explicitUsage || includeUsage) {
 		usageChunk := map[string]interface{}{
 			"id":      chatId,
 			"object":  "chat.completion.chunk",

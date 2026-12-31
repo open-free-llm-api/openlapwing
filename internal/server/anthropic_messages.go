@@ -25,6 +25,7 @@ type anthropicMessagesRequest struct {
 	Tools         []anthropicTool    `json:"tools,omitempty"`
 	ToolChoice    json.RawMessage    `json:"tool_choice,omitempty"`
 	Thinking      *anthropicThinking `json:"thinking,omitempty"`
+	OutputConfig  json.RawMessage    `json:"output_config,omitempty"`
 	Metadata      map[string]any     `json:"metadata,omitempty"`
 }
 
@@ -91,7 +92,9 @@ func convertAnthropicBlockToMediaOrText(blk map[string]interface{}) (mediaPart m
 				if mt == "" {
 					mt = "image/png"
 				}
+				mt = model.NormalizeImageMimeType(mt)
 				data, _ := src["data"].(string)
+				data = model.StripBase64Whitespace(strings.TrimSpace(data))
 				if data != "" {
 					return map[string]interface{}{
 						"type": "image_url",
@@ -123,6 +126,7 @@ func convertAnthropicBlockToMediaOrText(blk map[string]interface{}) (mediaPart m
 					mt = "application/pdf"
 				}
 				data, _ := src["data"].(string)
+				data = model.StripBase64Whitespace(strings.TrimSpace(data))
 				if data != "" {
 					fileObj := map[string]interface{}{
 						"file_data": fmt.Sprintf("data:%s;base64,%s", mt, data),
@@ -391,7 +395,11 @@ func convertAnthropicToCodexRequest(anthReq anthropicMessagesRequest, defaultMod
 
 	var tools []model.OpenAITool
 	for _, t := range anthReq.Tools {
-		if strings.HasPrefix(t.Type, "web_search") || t.Name == "web_search" {
+		trimmedSchema := strings.TrimSpace(string(t.InputSchema))
+		hasInputSchema := trimmedSchema != "" && trimmedSchema != "null"
+		// Only treat as built-in server web_search when type is web_search* or no input_schema was supplied;
+		// custom/MCP client tools named "web_search" carry an input_schema and must remain function tools.
+		if strings.HasPrefix(t.Type, "web_search") || (t.Name == "web_search" && !hasInputSchema) {
 			tools = append(tools, model.OpenAITool{Type: "web_search"})
 			continue
 		}
@@ -464,6 +472,33 @@ func convertAnthropicToCodexRequest(anthReq anthropicMessagesRequest, defaultMod
 		}
 	}
 
+	var responseFormatRaw json.RawMessage
+	if len(anthReq.OutputConfig) > 0 && strings.TrimSpace(string(anthReq.OutputConfig)) != "null" {
+		var oc struct {
+			Effort string `json:"effort"`
+			Format *struct {
+				Type   string                 `json:"type"`
+				Schema map[string]interface{} `json:"schema"`
+			} `json:"format"`
+		}
+		if json.Unmarshal(anthReq.OutputConfig, &oc) == nil {
+			if eff := strings.ToLower(strings.TrimSpace(oc.Effort)); eff != "" && (anthReq.Thinking == nil || anthReq.Thinking.Type != "disabled") {
+				reasoningEffort = eff
+			}
+			if oc.Format != nil && oc.Format.Type == "json_schema" && oc.Format.Schema != nil {
+				if b, err := json.Marshal(map[string]interface{}{
+					"type": "json_schema",
+					"json_schema": map[string]interface{}{
+						"name":   "anthropic_output",
+						"schema": oc.Format.Schema,
+					},
+				}); err == nil {
+					responseFormatRaw = b
+				}
+			}
+		}
+	}
+
 	return model.CodexRequest{
 		Model:           targetModel,
 		Messages:        chatMsgs,
@@ -475,6 +510,8 @@ func convertAnthropicToCodexRequest(anthReq anthropicMessagesRequest, defaultMod
 		MaxTokens:       anthReq.MaxTokens,
 		StopSequences:   anthReq.StopSequences,
 		ReasoningEffort: reasoningEffort,
+		ResponseFormat:  responseFormatRaw,
+		OutputConfig:    anthReq.OutputConfig,
 	}
 }
 
@@ -881,6 +918,9 @@ func (s *Server) handleAnthropicStream(w http.ResponseWriter, r *http.Request, c
 		closeOpenBlockLocked()
 		callID := sanitizeAnthropicToolID(tc.ID)
 		emittedToolIDs[callID] = true
+		if tc.ID != "" {
+			emittedToolIDs[tc.ID] = true
+		}
 		idx := nextBlockIdx
 		nextBlockIdx++
 		sendSSELocked("content_block_start", map[string]interface{}{
@@ -1045,7 +1085,7 @@ func (s *Server) handleAnthropicStream(w http.ResponseWriter, r *http.Request, c
 
 	if res != nil {
 		for i, tc := range res.ToolCalls {
-			if (tc.ID != "" && emittedToolIDs[tc.ID]) || (tc.ID == "" && i < streamedToolCount) {
+			if (tc.ID != "" && (emittedToolIDs[tc.ID] || emittedToolIDs[sanitizeAnthropicToolID(tc.ID)])) || (tc.ID == "" && i < streamedToolCount) {
 				continue
 			}
 			emitToolUseBlockLocked(tc)

@@ -177,7 +177,29 @@ func applyForwardAnthropicBeta(ctx context.Context, req *http.Request) {
 	if req == nil {
 		return
 	}
-	if h, ok := forwardHeadersFromContext(ctx); ok && h.AnthropicBeta != "" {
-		req.Header.Set("anthropic-beta", h.AnthropicBeta)
+	h, ok := forwardHeadersFromContext(ctx)
+	if !ok || h.AnthropicBeta == "" {
+		return
 	}
+	if req.URL != nil {
+		host := strings.ToLower(strings.TrimSuffix(req.URL.Hostname(), "."))
+		if host == "api.deepseek.com" || strings.HasSuffix(host, ".deepseek.com") {
+			// DeepSeek /anthropic documents only files-api-2025-04-14; strip Claude-only beta flags.
+			var kept []string
+			for _, tok := range strings.Split(h.AnthropicBeta, ",") {
+				tok = strings.TrimSpace(tok)
+				if tok == "files-api-2025-04-14" {
+					kept = append(kept, tok)
+				}
+			}
+			if len(kept) > 0 {
+				req.Header.Set("anthropic-beta", strings.Join(kept, ","))
+			}
+			return
+		}
+		if strings.HasSuffix(host, ".volces.com") || strings.HasSuffix(host, ".bytepluses.com") {
+			return
+		}
+	}
+	req.Header.Set("anthropic-beta", h.AnthropicBeta)
 }
