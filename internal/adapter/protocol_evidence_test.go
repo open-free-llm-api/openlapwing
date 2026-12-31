@@ -489,3 +489,34 @@ func TestAnthropicOutboundPlainTextDocDeepSeekEffortAndBetaFiltering(t *testing.
 		t.Fatalf("Volcengine Ark anthropic-beta = %q, want empty", got)
 	}
 }
+
+func TestDownloadURLAsInlineDataUTF8TextVsMislabeledBinaryPNG(t *testing.T) {
+	prev := mediaHTTPClient.Load()
+	t.Cleanup(func() { SetMediaHTTPClient(prev) })
+
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R', 0xff, 0xfe}
+	SetMediaHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		switch r.URL.Path {
+		case "/notes.md":
+			h.Set("Content-Type", "text/markdown; charset=utf-8")
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("# Spec\nValid UTF-8\n")), Header: h}, nil
+		case "/mislabeled.bin":
+			// Misconfigured CDN serving raw binary PNG bytes with Content-Type: text/plain.
+			h.Set("Content-Type", "text/plain")
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(pngBytes))), Header: h}, nil
+		default:
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("404")), Header: h}, nil
+		}
+	})})
+
+	txtPart := downloadURLAsInlineData("https://93.184.216.34/notes.md")
+	if txtPart == nil || len(txtPart.InlineData) != 0 || !strings.Contains(txtPart.Text, "[File: /notes.md]") || !strings.Contains(txtPart.Text, "Valid UTF-8") {
+		t.Fatalf("expected valid UTF-8 text attachment inlined into Part.Text, got %+v", txtPart)
+	}
+
+	binPart := downloadURLAsInlineData("https://93.184.216.34/mislabeled.bin")
+	if binPart == nil || binPart.Text != "" || binPart.InlineData["mimeType"] != "image/png" || binPart.InlineData["data"] != base64.StdEncoding.EncodeToString(pngBytes) {
+		t.Fatalf("expected binary PNG mislabeled as text/plain to fall back to image/png inlineData, got %+v", binPart)
+	}
+}

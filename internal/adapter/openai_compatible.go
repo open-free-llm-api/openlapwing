@@ -409,7 +409,8 @@ func normalizeOpenAIChatMessagesWithTarget(rawMsgs []model.ChatMessage, provider
 				}
 			}
 			if allowNativeToolMedia {
-				// DeepSeek vision models support image_url in tool messages, not PDF file blocks.
+				// DeepSeek vision models natively support image_url parts (not PDF file blocks) inside role="tool"
+				// per https://api-docs.deepseek.com/guides/vision. Skip synthesized placeholder text when building tParts.
 				var imgOnly []map[string]interface{}
 				for _, mp := range mediaParts {
 					if mpType, _ := mp["type"].(string); mpType == "image_url" {
@@ -846,6 +847,11 @@ func buildOpenAIChatPayloadWithTarget(providerName, baseURL, targetModel string,
 		}
 	}
 
+	// OpenAI reasoning models (o1, o3, o4, and reasoning-active gpt-5) reject the "stop" parameter with HTTP 400
+	// ("Unsupported parameter: 'stop' is not supported with this model", see https://platform.openai.com/docs/guides/reasoning
+	// and https://platform.openai.com/docs/api-reference/chat/create); strip vendor prefixes (e.g. "openai/o3" on OpenRouter)
+	// before matching. Volcengine Ark Doubao-Seed also disallows stop sequences while deep thinking is active
+	// (https://www.volcengine.com/docs/82379).
 	bareTarget := lowerTarget
 	if idx := strings.LastIndex(bareTarget, "/"); idx != -1 {
 		bareTarget = bareTarget[idx+1:]

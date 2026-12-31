@@ -663,6 +663,11 @@ func (m ChatMessage) MarshalJSON() ([]byte, error) {
 		return marshalChatMessageWithReasoning(m, nil, false)
 	}
 	if m.Role == "tool" {
+		// OpenAI ChatCompletionToolMessageParam allows only string/text content in role="tool"
+		// (https://platform.openai.com/docs/api-reference/chat/create), whereas DeepSeek vision models
+		// (AllowToolMediaParts=true) natively accept [text, image_url] arrays inside role="tool"
+		// (https://api-docs.deepseek.com/guides/vision). Prepend m.Content only when m.Parts does not
+		// already carry a "text" block so normalized tool messages never emit duplicate text parts.
 		if !m.AllowToolMediaParts {
 			return marshalChatMessageWithReasoning(m, nil, false)
 		}

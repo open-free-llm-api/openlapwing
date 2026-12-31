@@ -341,6 +341,10 @@ func downloadURLAsInlineData(urlStr string) *model.GeminiPart {
 		}
 		mimeType = model.NormalizeImageMimeType(inferred)
 	}
+	// Gemini GenerateContent Part.text requires valid UTF-8 without NUL bytes
+	// (https://ai.google.dev/api/caching#Part). If a remote server/CDN mislabels binary media
+	// (such as PNG or PDF) with a text/* Content-Type, fall back to magic-byte MIME sniffing
+	// and emit inlineData rather than corrupting Part.text with raw binary bytes.
 	if model.IsInlineTextMimeType(mimeType, cleanPath) {
 		if utf8.Valid(data) && !bytes.ContainsRune(data, 0) {
 			return &model.GeminiPart{
@@ -946,8 +950,9 @@ func supportsGeminiXHighThinking(lower string) bool {
 }
 
 // supportsGeminiMultimodalFunctionResponse reports whether the Gemini model accepts
-// nested FunctionResponse.parts (inlineData / fileData inside functionResponse),
-// which Google's GenerateContent spec defines for Gemini 3+ (3, 3.8, 4, Helium).
+// nested FunctionResponse.parts (FunctionResponsePart inlineData / fileData inside functionResponse),
+// defined for Gemini 3+ (3, 3.8, 4, Helium) per https://ai.google.dev/gemini-api/docs/function-calling#multimodal
+// and https://ai.google.dev/api/caching#FunctionResponse.
 func supportsGeminiMultimodalFunctionResponse(lower string) bool {
 	return isModernGeminiThinkingModel(lower)
 }
@@ -1191,7 +1196,10 @@ func BuildGeminiRequestForProvider(req model.CodexRequest, targetModel string, s
 					if len(contents) == 0 {
 						systemParts = append(systemParts, model.GeminiPart{Text: sysText})
 					} else if hasFunctionCallPart(contents[len(contents)-1].Parts) || hasFunctionResponsePart(contents[len(contents)-1].Parts) || len(deferredToolMedia) > 0 {
-						// Defer mid-tool-window system/developer reminders until after FunctionResponse so 1:1 pairing stays intact.
+						// Gemini Function Calling requires every parallel FunctionCall turn to be immediately followed
+						// by a single contiguous FunctionResponse turn with a 1:1 response count
+						// (https://ai.google.dev/gemini-api/docs/function-calling). Defer mid-tool-window
+						// system/developer reminders (even between sibling tool results) until all FunctionResponses finish.
 						deferredReminders = append(deferredReminders, model.GeminiPart{Text: "[System Instruction]\n" + sysText})
 					} else {
 						contents = append(contents, model.GeminiContent{

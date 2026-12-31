@@ -4082,8 +4082,11 @@ func supportsStandardGatewayEndpoints(endpoints []string) bool {
 }
 
 // resolveVolcengineArkModelsURL maps Volcengine Ark / BytePlus endpoints to their corresponding
-// Bearer-authenticated GET .../models endpoint, preserving Coding Plan (/api/coding*) and Agent Plan
-// (/api/plan*) credential isolation with a fallback to /api/v3/models if the plan route returns 404.
+// Bearer-authenticated GET .../models endpoint per Volcengine Ark ListModels & Coding Plan docs
+// (https://www.volcengine.com/docs/82379): pay-as-you-go (/api/v3, /api/compatible) queries
+// GET /api/v3/models, while Coding Plan (/api/coding, /api/coding/v3) and Agent Plan (/api/plan,
+// /api/plan/v3) bind isolated subscription API keys to /api/coding/v3/models (or /api/plan/v3/models),
+// falling back to /api/v3/models only if the plan-scoped models route returns HTTP 404.
 func resolveVolcengineArkModelsURL(rawBaseURL string) (primaryURL string, fallbackURL string, ok bool) {
 	u, err := url.Parse(strings.TrimSpace(rawBaseURL))
 	if err != nil || u.Scheme == "" || u.Host == "" {

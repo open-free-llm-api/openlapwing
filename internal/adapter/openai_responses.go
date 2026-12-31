@@ -88,6 +88,9 @@ func convertPartsToResponsesInputContent(parts []map[string]interface{}) []map[s
 				}
 				contentParts = append(contentParts, imgPart)
 			} else if fid, ok := p["file_id"].(string); ok && strings.TrimSpace(fid) != "" {
+				// OpenAI Responses ResponseInputImage accepts either image_url or a Files API file_id
+				// (plus optional detail) per https://platform.openai.com/docs/guides/images-vision
+				// and https://platform.openai.com/docs/api-reference/responses/create.
 				imgPart := map[string]interface{}{
 					"type":    "input_image",
 					"file_id": strings.TrimSpace(fid),

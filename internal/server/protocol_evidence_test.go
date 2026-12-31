@@ -112,7 +112,7 @@ func TestVolcengineArkModelsFetchAndChatStreamIncludeUsageFalse(t *testing.T) {
 		if r.Method == http.MethodGet {
 			gotModelsPaths = append(gotModelsPaths, r.URL.Path)
 			gotAuthHeader = r.Header.Get("Authorization")
-			if failCodingModels404 && r.URL.Path == "/api/coding/v3/models" {
+			if failCodingModels404 && (r.URL.Path == "/api/coding/v3/models" || r.URL.Path == "/api/plan/v3/models") {
 				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header)}, nil
 			}
 			body := `{"data":[{"id":"doubao-seed-2-0-pro-260215","status":"Active"},{"id":"deepseek-v4-1-flash-260115","status":"Active"},{"id":"retired-ep","status":"Shutdown"}]}`
@@ -175,6 +175,20 @@ func TestVolcengineArkModelsFetchAndChatStreamIncludeUsageFalse(t *testing.T) {
 	}
 	if len(gotModelsPaths) != 2 || gotModelsPaths[0] != "/api/coding/v3/models" || gotModelsPaths[1] != "/api/v3/models" {
 		t.Fatalf("expected /api/coding/v3/models -> /api/v3/models fallback on 404, got paths=%+v", gotModelsPaths)
+	}
+
+	// 1c. Volcengine Ark Agent Plan (/api/plan or /api/plan/v3) queries /api/plan/v3/models first and falls back on 404.
+	gotModelsPaths = nil
+	failCodingModels404 = false
+	planModels, pCode, pErr := srv.fetchUpstreamModels(context.Background(), "openai_compatible", "https://ark.cn-beijing.volces.com/api/plan/v3", "ark-plan-key")
+	if pCode != http.StatusOK || pErr != "" || len(planModels) != 2 || len(gotModelsPaths) != 1 || gotModelsPaths[0] != "/api/plan/v3/models" {
+		t.Fatalf("Agent Plan fetchUpstreamModels failed: code=%d err=%s paths=%+v", pCode, pErr, gotModelsPaths)
+	}
+	gotModelsPaths = nil
+	failCodingModels404 = true
+	planFbModels, pfCode, pfErr := srv.fetchUpstreamModels(context.Background(), "anthropic_compatible", "https://ark.cn-beijing.volces.com/api/plan", "ark-plan-key")
+	if pfCode != http.StatusOK || pfErr != "" || len(planFbModels) != 2 || len(gotModelsPaths) != 2 || gotModelsPaths[0] != "/api/plan/v3/models" || gotModelsPaths[1] != "/api/v3/models" {
+		t.Fatalf("Agent Plan 404 fallback failed: code=%d err=%s paths=%+v", pfCode, pfErr, gotModelsPaths)
 	}
 
 	// 2. stream_options.include_usage=false must suppress the trailing usage chunk in /v1/chat/completions SSE.

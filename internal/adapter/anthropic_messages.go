@@ -771,7 +771,10 @@ func buildAnthropicUpstreamPayloadWithOptions(baseURL, targetModel string, req m
 		}
 	}
 	if !IsOfficialAnthropicBaseURL(baseURL) && outCfgMap != nil {
-		// Official Anthropic supports output_config.{effort,format}; DeepSeek /anthropic supports only effort.
+		// Official Anthropic Messages supports output_config.{effort,format}
+		// (https://docs.anthropic.com/en/docs/build-with-claude/structured-outputs),
+		// whereas DeepSeek /anthropic supports only output_config.effort and ignores budget_tokens/format
+		// (https://api-docs.deepseek.com/guides/anthropic_api).
 		delete(outCfgMap, "format")
 		if !isDSAnthropic {
 			delete(outCfgMap, "effort")
