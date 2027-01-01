@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { CloudSession } from '../api'
+import type { CloudHintCue } from '../utils/cloudHint'
 import { CloudAccountMenu } from './CloudAccountMenu'
 
 export type TabType = 'overview' | 'providers' | 'models' | 'routes' | 'agents' | 'mcp' | 'skills' | 'logs' | 'playground' | 'settings'
@@ -28,6 +29,8 @@ interface SidebarProps {
   updateAvailable?: boolean
   latestVersion?: string
   cloudSession?: CloudSession | null
+  cloudHintCue?: CloudHintCue | null
+  onDismissCloudHint?: () => void
   onCloudChanged: () => Promise<void>
   onOpenAccountSettings: () => void
   onOpenCloudImport?: (mode: 'vault' | 'catalog') => void
@@ -45,6 +48,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   updateAvailable = false,
   latestVersion,
   cloudSession,
+  cloudHintCue,
+  onDismissCloudHint,
   onCloudChanged,
   onOpenAccountSettings,
   onOpenCloudImport,
@@ -237,6 +242,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <CloudAccountMenu
           session={cloudSession}
           collapsed={collapsed}
+          hintCue={cloudHintCue}
+          onDismissHint={onDismissCloudHint}
           onChanged={onCloudChanged}
           onOpenAccountSettings={onOpenAccountSettings}
           onOpenCloudImport={onOpenCloudImport}

@@ -50,6 +50,7 @@ import { CloudLoginFallback } from '../components/CloudLoginFallback'
 import { SelfUpdateCard } from '../components/SelfUpdateCard'
 import { copyToClipboard } from '../utils/clipboard'
 import { formatProviderLabel } from '../utils/providerDisplay'
+import { getCloudHintActor, updateCloudHintFromAccount } from '../utils/cloudHint'
 
 interface SettingsPageProps {
   onConfigSaved?: () => Promise<void> | void
@@ -57,6 +58,7 @@ interface SettingsPageProps {
   onInitialSectionConsumed?: () => void
   cloudSession?: CloudSession | null
   onCloudChanged?: () => Promise<void>
+  onCloudHintUpdated?: () => void
   onOpenCloudImport?: (mode: 'vault' | 'catalog', options?: { upgrade?: boolean }) => void
   updateInfo?: UpdateCheckResult | null
   onUpdateChecked?: (res: UpdateCheckResult) => void
@@ -69,6 +71,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onInitialSectionConsumed,
   cloudSession,
   onCloudChanged,
+  onCloudHintUpdated,
   onOpenCloudImport,
   updateInfo,
   onUpdateChecked,
@@ -101,6 +104,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       const res = await api.cloudAccount()
       setCloudLiveSession(res.session)
       setCloudAccount(res.account_state)
+      if (res.session?.logged_in && !res.session.is_pro) {
+        updateCloudHintFromAccount(getCloudHintActor(res.session), res.account_state)
+        onCloudHintUpdated?.()
+      }
       await onCloudChanged?.()
     } catch (e: any) {
       onNotify?.(e?.message || t('cloud.panel_failed'), 'error')
@@ -932,7 +939,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         {!isPro && (
                           <button
                             type="button"
-                            onClick={() => void api.openExternal('https://freellm.net/pricing?utm_source=lapwing&utm_campaign=settings_upgrade')}
+                            onClick={() => {
+                              api.cloudFunnelEvent('paywall_cta_click', 'settings_upgrade', cloudLiveSession?.user_id)
+                              void api.openExternal('https://freellm.net/pricing?utm_source=lapwing&utm_campaign=settings_upgrade')
+                            }}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
                           >
                             <span>{t('cloud.panel_pricing')}</span>

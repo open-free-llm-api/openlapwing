@@ -341,6 +341,58 @@ func (m *Manager) ImportResources(ctx context.Context, kind, mode string, ids []
 	}
 	return &result, nil
 }
+
+// ReportFunnelEvent sends a privacy-safe in-app monetization funnel event to FreeLLM.net.
+// It uses the manager's configured HTTP client (inheriting proxy_url / DynamicTransport)
+// and NEVER clears or mutates local cloud session state on any upstream status or error.
+func (m *Manager) ReportFunnelEvent(ctx context.Context, eventType, triggerSurface string) error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	sess, base, client := m.session, m.baseURL, m.httpClient
+	m.mu.Unlock()
+
+	if !sess.LoggedIn || sess.Token == "" || sess.IsPro {
+		return nil
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+
+	payload, err := json.Marshal(struct {
+		EventType      string `json:"event_type"`
+		TriggerSurface string `json:"trigger_surface"`
+	}{
+		EventType:      eventType,
+		TriggerSurface: triggerSurface,
+	})
+	if err != nil {
+		return err
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, base+"/api/v1/gateway/funnel-event", bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("invalid cloud endpoint")
+	}
+	req.Header.Set("Authorization", "Bearer "+sess.Token)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return classifyCloudTransportError(reqCtx, err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	return fmt.Errorf("cloud funnel event failed (HTTP %d)", resp.StatusCode)
+}
 func (m *Manager) SetAutoSync(enabled bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

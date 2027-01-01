@@ -32,6 +32,13 @@ import {
 } from '../api'
 import { Checkbox } from './Checkbox'
 import { CloudLoginFallback } from './CloudLoginFallback'
+import {
+  getCloudHintActor,
+  updateCloudHintFromAccount,
+  updateCloudHintFromCatalogMeta,
+  updateCloudHintFromVaultPreview,
+  type CloudHintReason,
+} from '../utils/cloudHint'
 
 export interface CloudImportModalProps {
   open: boolean
@@ -42,8 +49,17 @@ export interface CloudImportModalProps {
   onImported: (message: string, autoVerify?: boolean) => Promise<void> | void
   onSessionChanged: () => Promise<void> | void
   onLoginStarted?: (mode: 'vault' | 'catalog') => void
+  onHintSnapshotUpdated?: () => void
+  onHintDismissed?: (reason: CloudHintReason, fingerprint?: string) => void
   onNotify?: (text: string, type?: 'success' | 'info' | 'error') => void
 }
+
+type PricingCampaignSurface =
+  | 'auto_sync'
+  | 'vault_limit'
+  | 'plus_provider'
+  | 'catalog_update'
+  | 'public_preview'
 
 const MAX_COLLAPSED_MODEL_CHIPS = 4
 
@@ -131,6 +147,8 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   onImported,
   onSessionChanged,
   onLoginStarted,
+  onHintSnapshotUpdated,
+  onHintDismissed,
   onNotify,
 }) => {
   const { t } = useTranslation()
@@ -144,6 +162,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   }, [activeTab])
 
   const [loading, setLoading] = useState(false)
+  const [previewReady, setPreviewReady] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
@@ -195,6 +214,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   const loadPublicCatalogPreview = async () => {
     const reqId = ++reqIdRef.current
     setLoading(true)
+    setPreviewReady(false)
     setError('')
     setInfo('')
     setVaultPreview(null)
@@ -221,7 +241,10 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       if (reqId !== reqIdRef.current) return
       setError(e?.message || msg('failed'))
     } finally {
-      if (reqId === reqIdRef.current) setLoading(false)
+      if (reqId === reqIdRef.current) {
+        setLoading(false)
+        setPreviewReady(true)
+      }
     }
   }
 
@@ -313,9 +336,11 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   const loadPreview = async (forceRestore = false, preserveTab = false) => {
     const reqId = ++reqIdRef.current
     setLoading(true)
+    setPreviewReady(false)
     setError('')
     setInfo('')
     if (!forceRestore) {
+      setAccount(null)
       setVaultPreview(null)
       setVaultSelected([])
       setVaultSyncError(null)
@@ -337,6 +362,10 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       if (reqId !== reqIdRef.current) return
       setLiveSession(acc.session)
       setAccount(acc.account_state)
+      if (acc.session?.logged_in && !acc.session.is_pro) {
+        updateCloudHintFromAccount(getCloudHintActor(acc.session), acc.account_state)
+        onHintSnapshotUpdated?.()
+      }
 
       if (!acc.session?.logged_in) {
         setActiveTab('catalog')
@@ -368,6 +397,10 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
         setVaultPreview(vData)
         if (!forceRestore) {
           nextVaultSel = computeInitialVaultSelected(vData, isProNow, acc.account_state)
+          if (!isProNow) {
+            updateCloudHintFromVaultPreview(getCloudHintActor(acc.session), vData, acc.account_state)
+            onHintSnapshotUpdated?.()
+          }
         }
       } else {
         const vErr = vaultSettled.reason as CloudImportError
@@ -384,6 +417,10 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       if (catalogSettled.status === 'fulfilled') {
         const cData = catalogSettled.value
         setCatalogPreview(cData)
+        if (!isProNow && !forceRestore) {
+          updateCloudHintFromCatalogMeta(getCloudHintActor(acc.session), cData)
+          onHintSnapshotUpdated?.()
+        }
         const claimedNow =
           !!cData.catalog_claimed || !!acc.account_state?.catalog_claimed || !!acc.session?.catalog_claimed
         const slugsNow = cData.free_catalog_slugs ?? acc.account_state?.free_catalog_slugs
@@ -393,6 +430,10 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
         if (cErr?.code === 'pro_required') {
           setLiveSession((prev) => (prev ? { ...prev, is_pro: false } : prev))
           setCatalogSyncError(cErr)
+          if (!forceRestore) {
+            updateCloudHintFromCatalogMeta(getCloudHintActor(acc.session), cErr)
+            onHintSnapshotUpdated?.()
+          }
           if (cErr.reason === 'plus_provider_selected') {
             setUpgradeReason('plus_provider_selected')
             setShowUpgrade(true)
@@ -442,14 +483,27 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       const cloudErr = e as CloudImportError
       setError(cloudErr?.message || msg('failed'))
     } finally {
-      if (reqId === reqIdRef.current) setLoading(false)
+      if (reqId === reqIdRef.current) {
+        setLoading(false)
+        setPreviewReady(true)
+      }
     }
   }
 
   useEffect(() => {
     if (!open) {
+      reqIdRef.current += 1
       openedDashboardRef.current = false
       setPendingAuthUrl('')
+      setPreviewReady(false)
+      setShowUpgrade(false)
+      setUpgradeReason('')
+      setAccount(null)
+      setVaultPreview(null)
+      setCatalogPreview(null)
+      setVaultSyncError(null)
+      setCatalogSyncError(null)
+      setError('')
       return
     }
     if (!session?.logged_in) {
@@ -746,6 +800,56 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     return out
   }, [sortedProviders, mode, isCatalogFreeFirstClaim, freeSlugs, isFreeVaultQuotaActive, vaultBoundSet, vaultRemainingNewSlots])
 
+  const vaultUnboundEligibleCount = isFreeVaultQuotaActive
+    ? sortedProviders.filter((p) => p.diff_status !== 'custom' && !vaultBoundSet.has(p.id)).length
+    : 0
+  const vaultLockedCount = isFreeVaultQuotaActive
+    ? Math.max(0, vaultUnboundEligibleCount - vaultRemainingNewSlots)
+    : 0
+  const vaultHasLockedKeys = vaultLockedCount > 0
+
+  const showUpgradeSurface: Exclude<PricingCampaignSurface, 'public_preview'> = initialUpgrade
+    ? 'auto_sync'
+    : mode === 'vault'
+    ? 'vault_limit'
+    : upgradeReason === 'plus_provider_selected'
+    ? 'plus_provider'
+    : 'catalog_update'
+
+  const openPricingForSurface = (surface: PricingCampaignSurface) => {
+    if (isLoggedIn && !isPro && surface !== 'public_preview') {
+      api.cloudFunnelEvent('paywall_cta_click', surface, liveSession?.user_id)
+    }
+    void api.openExternal(
+      `https://freellm.net/pricing?utm_source=lapwing&utm_campaign=${surface}`
+    )
+  }
+
+  const activeImpressionSurface: Exclude<PricingCampaignSurface, 'public_preview'> | null =
+    !open || loading || !previewReady || !isLoggedIn || isPro
+      ? null
+      : showUpgrade
+      ? showUpgradeSurface
+      : isCatalogFreeUpdateBlocked &&
+        (!error || Boolean(catalogSyncError) || preview !== null)
+      ? 'catalog_update'
+      : isCatalogFreeFirstClaim &&
+        preview !== null &&
+        preview.providers.length > 0 &&
+        plusProviderCount > 0
+      ? 'plus_provider'
+      : isFreeVaultQuotaActive &&
+        preview !== null &&
+        preview.providers.length > 0 &&
+        (vaultHasLockedKeys || vaultRemainingNewSlots === 0)
+      ? 'vault_limit'
+      : null
+
+  useEffect(() => {
+    if (!activeImpressionSurface) return
+    api.cloudFunnelEvent('paywall_impression', activeImpressionSurface, liveSession?.user_id)
+  }, [activeImpressionSurface, liveSession?.user_id])
+
   if (!open) return null
 
   const buildImportSuccessMessage = (res: CloudSyncResult): string => {
@@ -1029,20 +1133,8 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       ? diffStats.total > 0 && diffStats.newCount === 0
       : isCatalogProSync && claimed && hasCatalogChanges === false && diffStats.newCount === 0
   const listVisible = !allUpToDate || showSyncedList
-  const vaultUnboundEligibleCount = isFreeVaultQuotaActive
-    ? sortedProviders.filter((p) => p.diff_status !== 'custom' && !vaultBoundSet.has(p.id)).length
-    : 0
-  const vaultLockedCount = isFreeVaultQuotaActive
-    ? Math.max(0, vaultUnboundEligibleCount - vaultRemainingNewSlots)
-    : 0
-  const vaultHasLockedKeys = vaultLockedCount > 0
   const showFooterUnlockCTA =
     isFreeVaultQuotaActive && vaultRemainingNewSlots === 0 && vaultLockedCount > 0 && selected.length === 0
-  const pricingUrl = initialUpgrade
-    ? 'https://freellm.net/pricing?utm_source=lapwing&utm_campaign=auto_sync'
-    : mode === 'vault'
-    ? 'https://freellm.net/pricing?utm_source=lapwing&utm_campaign=vault_limit'
-    : 'https://freellm.net/pricing?utm_source=lapwing&utm_campaign=catalog_update'
   const isEmptyVault = mode === 'vault' && preview !== null && preview.providers.length === 0
   const effectiveVersion =
     catalogSyncError?.catalog_version ||
@@ -1124,8 +1216,28 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   const changedProviderCount = diffStats.newCount + diffStats.updatedCount
   const unchangedOrCustomCount = diffStats.existingCount + diffStats.customCount
 
+  const handleDismissWithoutUpgrade = () => {
+    if (!submitting && !loading && previewReady && isLoggedIn && !isPro) {
+      if (
+        (isCatalogFreeUpdateBlocked && (!error || Boolean(catalogSyncError) || preview !== null)) ||
+        (showUpgrade && showUpgradeSurface === 'catalog_update')
+      ) {
+        onHintDismissed?.('catalog_update')
+      } else if (
+        (mode === 'vault' &&
+          preview !== null &&
+          preview.providers.length > 0 &&
+          (vaultHasLockedKeys || vaultRemainingNewSlots === 0)) ||
+        (showUpgrade && showUpgradeSurface === 'vault_limit')
+      ) {
+        onHintDismissed?.('vault_limit')
+      }
+    }
+    onClose()
+  }
+
   return (
-    <ModalSurface label={title} onDismiss={() => { if (!submitting) onClose() }}>
+    <ModalSurface label={title} onDismiss={() => { if (!submitting) handleDismissWithoutUpgrade() }}>
       <div
         onClick={(e) => e.stopPropagation()}
         className="w-[calc(100vw-2rem)] max-w-xl rounded-2xl bg-panel border border-slate-200/90 shadow-2xl overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-150"
@@ -1150,7 +1262,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
           <button
             type="button"
             disabled={submitting}
-            onClick={onClose}
+            onClick={handleDismissWithoutUpgrade}
             aria-label={msg('close')}
             className="p-1.5 rounded-lg text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 transition-colors cursor-pointer disabled:opacity-40"
           >
@@ -1364,7 +1476,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                     </p>
                     <button
                       type="button"
-                      onClick={() => void api.openExternal(pricingUrl)}
+                      onClick={() => openPricingForSurface('public_preview')}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
                     >
                       <span>{t('cloud.public_unlock_all_cta', { totalCount: totalProviderCount })}</span>
@@ -1522,7 +1634,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={onClose}
+                    onClick={handleDismissWithoutUpgrade}
                     className="text-xs font-medium text-label-slate-500 hover:text-label-violet-700 transition-colors cursor-pointer"
                   >
                     {msg('later')}
@@ -1530,7 +1642,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => void api.openExternal(pricingUrl)}
+                  onClick={() => openPricingForSurface(showUpgradeSurface)}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
                 >
                   <span>{msg('pricing')}</span>
@@ -1748,7 +1860,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                         </p>
                         <button
                           type="button"
-                          onClick={() => void api.openExternal(pricingUrl)}
+                          onClick={() => openPricingForSurface('plus_provider')}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
                         >
                           <span>{t('cloud.unlock_more_providers_btn', { count: plusProviderCount })}</span>
@@ -1788,7 +1900,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => void api.openExternal(pricingUrl)}
+                    onClick={() => openPricingForSurface('vault_limit')}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
                   >
                     <span>{t('cloud.vault_quota_unlock_btn')}</span>
@@ -2189,7 +2301,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
             <div className="flex items-center justify-end gap-2.5 flex-wrap">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleDismissWithoutUpgrade}
                 className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
               >
                 {msg('later')}
@@ -2211,7 +2323,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => void api.openExternal(pricingUrl)}
+                onClick={() => openPricingForSurface('catalog_update')}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
@@ -2319,7 +2431,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                     <button
                       type="button"
                       disabled={submitting}
-                      onClick={onClose}
+                      onClick={handleDismissWithoutUpgrade}
                       className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer disabled:opacity-50"
                     >
                       {(isEmptyVault || allUpToDate) && totalCombinedCount === 0 ? msg('close') : t('cloud.cancel')}
@@ -2327,7 +2439,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                     {isEmptyVault && totalCombinedCount === 0 ? null : showFooterUnlockCTA && totalCombinedCount === 0 ? (
                       <button
                         type="button"
-                        onClick={() => void api.openExternal(pricingUrl)}
+                        onClick={() => openPricingForSurface('vault_limit')}
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
                       >
                         <Sparkles className="w-3.5 h-3.5" />

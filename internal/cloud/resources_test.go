@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"github.com/open-free-llm-api/lapwing/internal/config"
 	"net/http"
 	"net/http/httptest"
@@ -815,5 +816,108 @@ func TestRefreshAccountIsProPlanParityAndActionableErrors(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "secret-bearer-token-999") || strings.Contains(err.Error(), "secret-cloud.internal") {
 		t.Fatalf("network error leaked secret/URL: %v", err)
+	}
+}
+
+func TestReportFunnelEventAuthAndSessionIsolation(t *testing.T) {
+	var (
+		hits       atomic.Int32
+		statusCode atomic.Int32
+		gotMethod  string
+		gotPath    string
+		gotAuth    string
+		gotCT      string
+		gotBody    string
+	)
+	statusCode.Store(http.StatusNoContent)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		gotCT = r.Header.Get("Content-Type")
+		raw, _ := io.ReadAll(r.Body)
+		gotBody = string(raw)
+		w.WriteHeader(int(statusCode.Load()))
+		_, _ = w.Write([]byte("secret-upstream-detail"))
+	}))
+	defer srv.Close()
+
+	// Nil manager is a safe no-op.
+	var nilMgr *Manager
+	if err := nilMgr.ReportFunnelEvent(context.Background(), "paywall_impression", "vault_limit"); err != nil {
+		t.Fatalf("nil manager returned error: %v", err)
+	}
+
+	m := NewManager(openTestDB(t), srv.Client())
+	m.SetBaseURL(srv.URL)
+
+	// Logged-out session makes 0 upstream requests.
+	if err := m.ReportFunnelEvent(context.Background(), "paywall_impression", "vault_limit"); err != nil {
+		t.Fatalf("logged-out ReportFunnelEvent returned error: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 hits when logged out, got %d", hits.Load())
+	}
+
+	// Plus session makes 0 upstream requests.
+	m.session = Session{LoggedIn: true, Token: "tok-plus-secret", UserID: "u-plus", IsPro: true, Plan: "plus"}
+	if err := m.ReportFunnelEvent(context.Background(), "paywall_cta_click", "vault_limit"); err != nil {
+		t.Fatalf("plus ReportFunnelEvent returned error: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 hits for Plus user, got %d", hits.Load())
+	}
+
+	// Free logged-in session sends Bearer auth and exact JSON payload.
+	m.session = Session{LoggedIn: true, Token: "tok-free-secret", UserID: "u-free", IsPro: false, Plan: "free"}
+	if err := m.ReportFunnelEvent(context.Background(), "paywall_impression", "vault_limit"); err != nil {
+		t.Fatalf("free ReportFunnelEvent failed: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected 1 hit for Free user, got %d", hits.Load())
+	}
+	wantBody := `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`
+	if gotMethod != http.MethodPost || gotPath != "/api/v1/gateway/funnel-event" ||
+		gotAuth != "Bearer tok-free-secret" || gotCT != "application/json" || gotBody != wantBody {
+		t.Fatalf("unexpected request: method=%q path=%q auth=%q ct=%q body=%q", gotMethod, gotPath, gotAuth, gotCT, gotBody)
+	}
+
+	// Upstream 401/403/500 NEVER clear or mutate local session and never leak token/body/URL.
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		statusCode.Store(int32(code))
+		err := m.ReportFunnelEvent(context.Background(), "paywall_cta_click", "catalog_update")
+		if err == nil {
+			t.Fatalf("expected error for HTTP %d", code)
+		}
+		if strings.Contains(err.Error(), "tok-free-secret") || strings.Contains(err.Error(), srv.URL) || strings.Contains(err.Error(), "secret-upstream-detail") {
+			t.Fatalf("HTTP %d error leaked sensitive data: %v", code, err)
+		}
+		st := m.Status()
+		if !st.LoggedIn || st.UserID != "u-free" || st.IsPro || st.Plan != "free" {
+			t.Fatalf("HTTP %d mutated local session: %+v", code, st)
+		}
+	}
+
+	// Timeout error NEVER clears or mutates local session and never leaks token/URL.
+	timeoutClient := &http.Client{
+		Transport: stubRoundTripper{fn: func(r *http.Request) (*http.Response, error) {
+			return nil, context.DeadlineExceeded
+		}},
+	}
+	mTimeout := NewManager(openTestDB(t), timeoutClient)
+	mTimeout.SetBaseURL("https://internal-funnel.example")
+	mTimeout.session = Session{LoggedIn: true, Token: "tok-timeout-secret", UserID: "u-free", IsPro: false, Plan: "free"}
+	err := mTimeout.ReportFunnelEvent(context.Background(), "paywall_impression", "vault_limit")
+	if err == nil {
+		t.Fatal("expected error on timeout")
+	}
+	if strings.Contains(err.Error(), "tok-timeout-secret") || strings.Contains(err.Error(), "internal-funnel.example") {
+		t.Fatalf("timeout error leaked sensitive data: %v", err)
+	}
+	st := mTimeout.Status()
+	if !st.LoggedIn || st.UserID != "u-free" || st.IsPro || st.Plan != "free" {
+		t.Fatalf("timeout mutated local session: %+v", st)
 	}
 }

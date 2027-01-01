@@ -106,6 +106,12 @@ type Server struct {
 	onUpdateRestart        func()
 	proxyLimiter           *proxyRateLimiter
 	frozenBackoff          *frozenWallBackoff
+	funnelSem              chan struct{}
+	funnelSentMu           sync.Mutex
+	funnelSentDay          string
+	funnelSent             map[string]struct{}
+	funnelWG               sync.WaitGroup
+	funnelNow              func() time.Time
 	mu                     sync.RWMutex
 }
 
@@ -225,6 +231,9 @@ func NewServer(cfg *config.Config, r *router.Router, m *metrics.Manager, client 
 		adapters:       adapters,
 		proxyLimiter:   newProxyRateLimiter(defaultProxyRateLimitFromEnv()),
 		frozenBackoff:  newFrozenWallBackoff(defaultFrozenWallDelay),
+		funnelSem:      make(chan struct{}, 2),
+		funnelSent:     make(map[string]struct{}),
+		funnelNow:      time.Now,
 	}
 	srv.telemetry = srv.newTelemetryClient()
 	if m != nil && cfg != nil {
@@ -506,6 +515,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/cloud/callback", s.handleAPICloudCallback)
 	mux.HandleFunc("/api/cloud/sync", s.handleAPICloudSync)
 	mux.HandleFunc("/api/cloud/logout", s.handleAPICloudLogout)
+	mux.HandleFunc("/api/cloud/funnel-event", s.handleAPICloudFunnelEvent)
 	mux.HandleFunc("/api/cloud/deeplink/pending", s.handleAPIDeepLinkPending)
 	mux.HandleFunc("/api/cloud/deeplink/confirm", s.handleAPIDeepLinkConfirm)
 	mux.HandleFunc("/api/cloud/deeplink/dismiss", s.handleAPIDeepLinkDismiss)

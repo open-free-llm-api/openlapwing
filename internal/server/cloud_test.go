@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1201,5 +1204,362 @@ func TestCloudCallbackNetworkTimeoutPreservesStateAndRendersRetryGuidance(t *tes
 	mux.ServeHTTP(w3, req3)
 	if w3.Code != http.StatusBadRequest || strings.Contains(w3.Body.String(), "Retry Token Exchange") {
 		t.Fatalf("expected consumed state replay to omit Retry button, got %d: %s", w3.Code, w3.Body.String())
+	}
+}
+
+func TestAPICloudFunnelEventGuardsDedupeAndAsync(t *testing.T) {
+	t.Setenv("DO_NOT_TRACK", "")
+	t.Setenv("LAPWING_TELEMETRY", "")
+
+	type recordedEvent struct {
+		Auth string
+		CT   string
+		Body string
+	}
+
+	var (
+		mu             sync.Mutex
+		events         []recordedEvent
+		releaseCh      chan struct{}
+		startedCh      chan string
+		forceStatusMap = map[string]int{}
+		nextTokenUser  = "u1"
+		nextTokenValue = "tok-u1"
+		nextTokenPro   = false
+	)
+
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/oauth/token":
+			mu.Lock()
+			uid, tok, pro := nextTokenUser, nextTokenValue, nextTokenPro
+			mu.Unlock()
+			plan := "free"
+			if pro {
+				plan = "pro"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":  tok,
+				"is_pro": pro,
+				"plan":   plan,
+				"user": map[string]any{
+					"id":    uid,
+					"email": uid + "@freellm.net",
+				},
+			})
+		case "/api/v1/gateway/funnel-event":
+			raw, _ := io.ReadAll(r.Body)
+			var payload struct {
+				EventType      string `json:"event_type"`
+				TriggerSurface string `json:"trigger_surface"`
+			}
+			_ = json.Unmarshal(raw, &payload)
+
+			mu.Lock()
+			rel := releaseCh
+			stCh := startedCh
+			status := forceStatusMap[payload.TriggerSurface]
+			mu.Unlock()
+
+			if stCh != nil {
+				select {
+				case stCh <- payload.TriggerSurface:
+				default:
+				}
+			}
+			if rel != nil {
+				<-rel
+			}
+
+			mu.Lock()
+			events = append(events, recordedEvent{
+				Auth: r.Header.Get("Authorization"),
+				CT:   r.Header.Get("Content-Type"),
+				Body: string(raw),
+			})
+			mu.Unlock()
+
+			if status > 0 {
+				w.WriteHeader(status)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockUpstream.Close()
+
+	newIsolatedServer := func(cfg *config.Config) (*Server, http.Handler) {
+		if cfg == nil {
+			cfg = &config.Config{Host: "127.0.0.1", Port: "8399"}
+		}
+		srv := NewServer(cfg, nil, nil, mockUpstream.Client(), nil, filepath.Join(t.TempDir(), "config.toml"))
+		srv.Cloud().SetBaseURL(mockUpstream.URL)
+		return srv, srv.Routes()
+	}
+	loginAs := func(srv *Server, uid, tok string, pro bool) {
+		mu.Lock()
+		nextTokenUser, nextTokenValue, nextTokenPro = uid, tok, pro
+		mu.Unlock()
+		authURL, err := srv.Cloud().StartLogin("8399")
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, _ := url.Parse(authURL)
+		if _, err := srv.Cloud().HandleCallback(context.Background(), "code-"+uid, parsed.Query().Get("state")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doReq := func(h http.Handler, method, body, remoteAddr, origin string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/cloud/funnel-event", strings.NewReader(body))
+		if remoteAddr != "" {
+			req.RemoteAddr = remoteAddr
+		} else {
+			req.RemoteAddr = "127.0.0.1:12345"
+		}
+		req.Host = "127.0.0.1:8399"
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	waitAll := func(srv *Server) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		srv.WaitFunnelEvents(ctx)
+	}
+	eventCount := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(events)
+	}
+
+	srv, handler := newIsolatedServer(&config.Config{Host: "127.0.0.1", Port: "8399"})
+
+	// 1. Method guard: GET -> 405
+	if w := doReq(handler, http.MethodGet, "", "", ""); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for GET, got %d", w.Code)
+	}
+
+	// 2. Localhost / CORS guards -> 403
+	if w := doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "203.0.113.10:12345", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-loopback, got %d", w.Code)
+	}
+	if w := doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "", "https://evil.example"); w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin, got %d", w.Code)
+	}
+
+	// 3. Logged-out -> 204, 0 upstream
+	if w := doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 when logged out, got %d", w.Code)
+	}
+	waitAll(srv)
+	if eventCount() != 0 {
+		t.Fatalf("expected 0 upstream hits while logged out, got %d", eventCount())
+	}
+
+	// 4. Plus account -> 204, 0 upstream
+	loginAs(srv, "u-plus", "tok-plus", true)
+	if w := doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 for Plus, got %d", w.Code)
+	}
+	waitAll(srv)
+	if eventCount() != 0 {
+		t.Fatalf("expected 0 upstream hits for Plus user, got %d", eventCount())
+	}
+
+	// 5. Switch to Free user u1 and test invalid body / allowlist guards
+	loginAs(srv, "u1", "tok-u1", false)
+	invalidBodies := []string{
+		"",
+		"{bad json",
+		`{"event_type":"other_event","trigger_surface":"vault_limit"}`,
+		`{"event_type":"paywall_impression","trigger_surface":"public_preview"}`,
+		`{"event_type":"paywall_impression","trigger_surface":"unknown"}`,
+		`{"event_type":"paywall_impression","trigger_surface":"vault_limit","pad":"` + strings.Repeat("a", 1100) + `"}`,
+	}
+	for _, body := range invalidBodies {
+		w := doReq(handler, http.MethodPost, body, "", "")
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("expected 204 for invalid payload len=%d, got %d", len(body), w.Code)
+		}
+	}
+	waitAll(srv)
+	if eventCount() != 0 {
+		t.Fatalf("expected 0 upstream hits for invalid payloads, got %d", eventCount())
+	}
+
+	// 6. Opt-out guards: telemetry_enabled=false, DO_NOT_TRACK=1, LAPWING_TELEMETRY=0
+	disabledSrv, disabledHandler := newIsolatedServer(&config.Config{
+		Host:             "127.0.0.1",
+		Port:             "8399",
+		TelemetryEnabled: config.BoolPtr(false),
+	})
+	loginAs(disabledSrv, "u1", "tok-u1", false)
+	if w := doReq(disabledHandler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 when telemetry_enabled=false, got %d", w.Code)
+	}
+	waitAll(disabledSrv)
+	if eventCount() != 0 {
+		t.Fatalf("expected 0 upstream hits when telemetry_enabled=false, got %d", eventCount())
+	}
+
+	t.Run("DO_NOT_TRACK", func(t *testing.T) {
+		t.Setenv("DO_NOT_TRACK", "1")
+		if w := doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "", ""); w.Code != http.StatusNoContent {
+			t.Fatalf("expected 204 with DO_NOT_TRACK=1, got %d", w.Code)
+		}
+		waitAll(srv)
+		if eventCount() != 0 {
+			t.Fatalf("expected 0 upstream hits with DO_NOT_TRACK=1, got %d", eventCount())
+		}
+	})
+	t.Run("LAPWING_TELEMETRY", func(t *testing.T) {
+		t.Setenv("LAPWING_TELEMETRY", "0")
+		if w := doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "", ""); w.Code != http.StatusNoContent {
+			t.Fatalf("expected 204 with LAPWING_TELEMETRY=0, got %d", w.Code)
+		}
+		waitAll(srv)
+		if eventCount() != 0 {
+			t.Fatalf("expected 0 upstream hits with LAPWING_TELEMETRY=0, got %d", eventCount())
+		}
+	})
+
+	// 7. Non-blocking 204 + deterministic WaitFunnelEvents + UTC-day dedupe/rollover/user-switch
+	var now atomic.Int64
+	baseTime := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+	now.Store(baseTime.Unix())
+	srv.funnelNow = func() time.Time { return time.Unix(now.Load(), 0).UTC() }
+
+	rel := make(chan struct{})
+	started := make(chan string, 4)
+	mu.Lock()
+	releaseCh = rel
+	startedCh = started
+	mu.Unlock()
+
+	t0 := time.Now()
+	wAsync := doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "", "")
+	elapsed := time.Since(t0)
+	if wAsync.Code != http.StatusNoContent || wAsync.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected 204 no-store, got %d headers=%v", wAsync.Code, wAsync.Header())
+	}
+	if elapsed >= 50*time.Millisecond {
+		t.Fatalf("expected non-blocking 204 in <50ms, took %v", elapsed)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async upstream request to start")
+	}
+	close(rel)
+	waitAll(srv)
+
+	mu.Lock()
+	releaseCh = nil
+	startedCh = nil
+	got := append([]recordedEvent(nil), events...)
+	mu.Unlock()
+	if len(got) != 1 || got[0].Auth != "Bearer tok-u1" || got[0].CT != "application/json" ||
+		got[0].Body != `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}` {
+		t.Fatalf("unexpected first event: %+v", got)
+	}
+
+	// Duplicate same UTC day -> suppressed
+	doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "", "")
+	waitAll(srv)
+	if eventCount() != 1 {
+		t.Fatalf("expected duplicate on same UTC day suppressed (1 hit), got %d", eventCount())
+	}
+
+	// Advance clock by 24h -> allowed again
+	now.Store(baseTime.Add(24 * time.Hour).Unix())
+	doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "", "")
+	waitAll(srv)
+	if eventCount() != 2 {
+		t.Fatalf("expected rollover after 24h (2 hits), got %d", eventCount())
+	}
+
+	// Switch user on same UTC day -> allowed for new user
+	loginAs(srv, "u2", "tok-u2", false)
+	doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"vault_limit"}`, "", "")
+	waitAll(srv)
+	if eventCount() != 3 {
+		t.Fatalf("expected user switch to allow new hit (3 hits), got %d", eventCount())
+	}
+
+	// 8. 2-slot semaphore backpressure without poisoning dedupe
+	rel2 := make(chan struct{})
+	started2 := make(chan string, 4)
+	mu.Lock()
+	releaseCh = rel2
+	startedCh = started2
+	events = nil
+	mu.Unlock()
+
+	doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"catalog_update"}`, "", "")
+	doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"plus_provider"}`, "", "")
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started2:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for slot %d to occupy semaphore", i+1)
+		}
+	}
+
+	// 3rd distinct surface while both slots are held returns 204 immediately and must NOT be sent or poisoned.
+	t3 := time.Now()
+	w3 := doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"auto_sync"}`, "", "")
+	if w3.Code != http.StatusNoContent || time.Since(t3) >= 50*time.Millisecond {
+		t.Fatalf("expected immediate 204 on backpressure, got %d in %v", w3.Code, time.Since(t3))
+	}
+
+	close(rel2)
+	waitAll(srv)
+
+	mu.Lock()
+	releaseCh = nil
+	startedCh = nil
+	bpCount := len(events)
+	mu.Unlock()
+	if bpCount != 2 {
+		t.Fatalf("expected 2 upstream hits under 2-slot backpressure, got %d", bpCount)
+	}
+
+	// Retrying the 3rd surface after slots free succeeds because it was not prematurely marked in funnelSent.
+	doReq(handler, http.MethodPost, `{"event_type":"paywall_impression","trigger_surface":"auto_sync"}`, "", "")
+	waitAll(srv)
+	mu.Lock()
+	afterRetry := append([]recordedEvent(nil), events...)
+	mu.Unlock()
+	if len(afterRetry) != 3 {
+		t.Fatalf("expected retried 3rd surface to succeed (3 hits), got %d", len(afterRetry))
+	}
+	foundAutoSync := false
+	for _, ev := range afterRetry {
+		if strings.Contains(ev.Body, `"auto_sync"`) {
+			foundAutoSync = true
+		}
+	}
+	if !foundAutoSync {
+		t.Fatalf("expected retried auto_sync event in upstream deliveries, got %+v", afterRetry)
+	}
+
+	// 9. Upstream 401 and 500 never clear or mutate local session
+	mu.Lock()
+	forceStatusMap["settings_upgrade"] = http.StatusUnauthorized
+	forceStatusMap["account_menu"] = http.StatusInternalServerError
+	mu.Unlock()
+
+	doReq(handler, http.MethodPost, `{"event_type":"paywall_cta_click","trigger_surface":"settings_upgrade"}`, "", "")
+	doReq(handler, http.MethodPost, `{"event_type":"paywall_cta_click","trigger_surface":"account_menu"}`, "", "")
+	waitAll(srv)
+
+	st := srv.Cloud().Status()
+	if !st.LoggedIn || st.UserID != "u2" || st.IsPro {
+		t.Fatalf("upstream 401/500 mutated local session: %+v", st)
 	}
 }

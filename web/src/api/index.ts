@@ -713,6 +713,81 @@ export interface BackupImportResponse {
   message: string
 }
 
+export type CloudFunnelEventType = 'paywall_impression' | 'paywall_cta_click'
+export type CloudFunnelTriggerSurface =
+  | 'vault_limit'
+  | 'catalog_update'
+  | 'plus_provider'
+  | 'auto_sync'
+  | 'settings_upgrade'
+  | 'account_menu'
+
+const FUNNEL_KEY_PREFIX = 'lapwing_funnel:'
+const funnelMemorySent = new Set<string>()
+let funnelStoragePruned = false
+
+function pruneStaleFunnelKeys(todayUtc: string): void {
+  if (funnelStoragePruned) return
+  funnelStoragePruned = true
+  try {
+    const cutoffMs = Date.parse(`${todayUtc}T00:00:00Z`) - 7 * 86400 * 1000
+    const toRemove: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (!key || !key.startsWith(FUNNEL_KEY_PREFIX)) continue
+      const datePart = key.slice(FUNNEL_KEY_PREFIX.length, FUNNEL_KEY_PREFIX.length + 10)
+      const ts = Date.parse(`${datePart}T00:00:00Z`)
+      if (Number.isNaN(ts) || ts < cutoffMs) {
+        toRemove.push(key)
+      }
+    }
+    for (const k of toRemove) {
+      localStorage.removeItem(k)
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function sendCloudFunnelEvent(
+  eventType: CloudFunnelEventType,
+  triggerSurface: CloudFunnelTriggerSurface,
+  userId?: string
+): void {
+  const todayUtc = new Date().toISOString().slice(0, 10)
+  const actor = (userId || '').trim() || 'current'
+  const dedupeKey = `${FUNNEL_KEY_PREFIX}${todayUtc}:${actor}:${eventType}:${triggerSurface}`
+
+  // Synchronous check-and-set BEFORE fetch() guarantees React 19 StrictMode
+  // double-invoked effects emit at most 1 request.
+  if (funnelMemorySent.has(dedupeKey)) return
+  try {
+    pruneStaleFunnelKeys(todayUtc)
+    if (localStorage.getItem(dedupeKey) === '1') {
+      funnelMemorySent.add(dedupeKey)
+      return
+    }
+    localStorage.setItem(dedupeKey, '1')
+  } catch {
+    // Private/restricted storage: in-memory Set still dedupes for session
+  }
+  funnelMemorySent.add(dedupeKey)
+
+  try {
+    void fetch('/api/cloud/funnel-event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event_type: eventType,
+        trigger_surface: triggerSurface,
+      }),
+      keepalive: true,
+    }).catch(() => {})
+  } catch {
+    // strictly fire-and-forget, never throw
+  }
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   try {
     const langHeader = (i18n.language || 'zh').replace(/[^\x20-\x7E]/g, '').trim() || 'zh'
@@ -1152,6 +1227,13 @@ export const api = {
       body: JSON.stringify({ kind, mode, ids }),
     }),
   cloudPreferences: (auto_sync: boolean) => request<CloudSession>('/api/cloud/preferences', { method: 'POST', body: JSON.stringify({ auto_sync }) }),
+  cloudFunnelEvent: (
+    event_type: CloudFunnelEventType,
+    trigger_surface: CloudFunnelTriggerSurface,
+    user_id?: string
+  ): void => {
+    sendCloudFunnelEvent(event_type, trigger_surface, user_id)
+  },
   getPendingDeepLink: () => request<{ pending: DeepLinkPending | null }>('/api/cloud/deeplink/pending'),
   confirmDeepLink: (id: string, apiKey?: string, accountId?: string) =>
     request<{ success: boolean; name: string }>('/api/cloud/deeplink/confirm', {

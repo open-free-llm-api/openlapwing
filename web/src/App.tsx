@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { Sidebar, TabType } from './components/Sidebar'
 import { DeepLinkModal } from './components/DeepLinkModal'
@@ -16,6 +16,18 @@ import { LogsPage } from './pages/Logs'
 import { PlaygroundPage, PlaygroundApiTab } from './pages/Playground'
 import { SettingsPage } from './pages/Settings'
 import { api, GatewayConfig, CloudSession, DeepLinkPending, UpdateCheckResult } from './api'
+import {
+  buildCatalogHintFingerprint,
+  buildVaultHintFingerprint,
+  clearCloudHintDismissed,
+  deriveCloudHintCue,
+  dismissCloudHint,
+  getCloudHintActor,
+  readCloudHintDismissed,
+  readCloudHintState,
+  runScheduledCloudHintAccountCheck,
+  type CloudHintReason,
+} from './utils/cloudHint'
 import { useTranslation } from 'react-i18next'
 import { Check, AlertCircle, Info } from 'lucide-react'
 
@@ -47,6 +59,9 @@ export const App: React.FC = () => {
     upgrade: false,
   })
   const [cloudRefreshNonce, setCloudRefreshNonce] = useState<number>(0)
+  const [cloudHintNonce, setCloudHintNonce] = useState<number>(0)
+  const bumpCloudHint = useCallback(() => setCloudHintNonce((n) => n + 1), [])
+  const prevCloudActorRef = useRef<string>('')
   const [autoVerifyingIds, setAutoVerifyingIds] = useState<string[]>([])
   const autoVerifyingSetRef = useRef<Set<string>>(new Set())
   const pendingCloudLoginRef = useRef<{ mode: 'vault' | 'catalog'; startedAt: number } | null>(null)
@@ -137,6 +152,122 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [waitingForCloudLogin])
+
+  // Clear hint dismissal immediately on logout or upgrade to Plus.
+  useEffect(() => {
+    const loggedIn = Boolean(cloudSession?.logged_in)
+    const isPro = Boolean(cloudSession?.is_pro)
+    const actor = getCloudHintActor(cloudSession)
+    if (!loggedIn) {
+      if (prevCloudActorRef.current) {
+        const hadDismissed = clearCloudHintDismissed(prevCloudActorRef.current)
+        prevCloudActorRef.current = ''
+        if (hadDismissed) bumpCloudHint()
+      }
+      return
+    }
+    if (actor) {
+      prevCloudActorRef.current = actor
+      if (isPro) {
+        const hadDismissed = clearCloudHintDismissed(actor)
+        if (hadDismissed) bumpCloudHint()
+      }
+    }
+  }, [cloudSession?.logged_in, cloudSession?.is_pro, cloudSession?.user_id, cloudSession?.email, bumpCloudHint])
+
+  // Quiet 24h-cached /api/cloud/account check for logged-in Free users while window is visible.
+  useEffect(() => {
+    if (!cloudSession?.logged_in || cloudSession.is_pro) return
+    const actor = getCloudHintActor(cloudSession)
+    if (!actor) return
+    let cancelled = false
+    const currentIsPro = Boolean(cloudSession.is_pro)
+    const currentClaimed = Boolean(cloudSession.catalog_claimed)
+
+    const runCheck = () => {
+      if (cancelled || document.visibilityState !== 'visible') return
+      const pending = runScheduledCloudHintAccountCheck(actor, () => api.cloudAccount())
+      if (!pending) return
+      void pending
+        .then((res) => {
+          if (cancelled || !res?.session) return
+          if (
+            res.session.is_pro !== currentIsPro ||
+            Boolean(res.session.catalog_claimed) !== currentClaimed
+          ) {
+            setCloudSession(res.session)
+          }
+          if (res.session.logged_in && !res.session.is_pro) {
+            bumpCloudHint()
+          }
+        })
+        .catch(() => {
+          // Silent failure with 10m in-memory retry backoff; never disturb auth state.
+        })
+    }
+
+    if (document.visibilityState === 'visible') {
+      runCheck()
+    }
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        runCheck()
+      }
+    }
+    document.addEventListener('visibilitychange', onResume)
+    window.addEventListener('focus', onResume)
+    return () => {
+      cancelled = true
+      document.removeEventListener('visibilitychange', onResume)
+      window.removeEventListener('focus', onResume)
+    }
+  }, [cloudSession?.logged_in, cloudSession?.is_pro, cloudSession?.catalog_claimed, cloudSession?.user_id, cloudSession?.email, bumpCloudHint])
+
+  const localVaultCount = useMemo(
+    () => (gatewayConfig?.providers || []).filter((p) => p.source === 'freellm_vault').length,
+    [gatewayConfig?.providers]
+  )
+
+  const cloudHintCue = useMemo(() => {
+    if (!cloudSession?.logged_in || cloudSession.is_pro) return null
+    const actor = getCloudHintActor(cloudSession)
+    return deriveCloudHintCue({
+      session: cloudSession,
+      state: readCloudHintState(actor),
+      dismissed: readCloudHintDismissed(actor),
+      localVaultCount,
+    })
+  }, [cloudSession, localVaultCount, cloudHintNonce])
+
+  const handleDismissCloudHint = useCallback(
+    (explicitReason?: CloudHintReason, explicitFingerprint?: string) => {
+      if (!cloudSession?.logged_in || cloudSession.is_pro) return
+      const actor = getCloudHintActor(cloudSession)
+      if (!actor) return
+      const reason = explicitReason ?? cloudHintCue?.reason
+      if (!reason) return
+      const state = readCloudHintState(actor)
+      const fingerprint =
+        explicitFingerprint !== undefined
+          ? explicitFingerprint
+          : cloudHintCue && cloudHintCue.reason === reason
+          ? cloudHintCue.fingerprint
+          : reason === 'vault_limit'
+          ? buildVaultHintFingerprint(
+              state?.vaultLockedCount ?? 0,
+              state?.vaultImportedCount ?? 0,
+              localVaultCount
+            )
+          : buildCatalogHintFingerprint(
+              state?.catalogVersion || '',
+              state?.addedModelsCount ?? 0,
+              state?.deprecatedModelsCount ?? 0
+            )
+      dismissCloudHint(actor, reason, fingerprint)
+      bumpCloudHint()
+    },
+    [cloudSession, cloudHintCue, localVaultCount, bumpCloudHint]
+  )
 
   const loadGlobalData = useCallback(async () => {
     try {
@@ -504,6 +635,8 @@ export const App: React.FC = () => {
         onClose={() => setCloudImportModal((prev) => ({ ...prev, open: false, upgrade: false }))}
         onSessionChanged={loadGlobalData}
         onLoginStarted={handleCloudLoginStarted}
+        onHintSnapshotUpdated={bumpCloudHint}
+        onHintDismissed={handleDismissCloudHint}
         onNotify={showToast}
         onImported={async (msg, shouldAutoVerify) => {
           await loadGlobalData()
@@ -535,6 +668,8 @@ export const App: React.FC = () => {
         updateAvailable={Boolean(updateInfo?.update_available)}
         latestVersion={updateInfo?.latest_version}
         cloudSession={cloudSession}
+        cloudHintCue={cloudHintCue}
+        onDismissCloudHint={() => handleDismissCloudHint()}
         onCloudChanged={async () => {
           await loadGlobalData()
           setCloudRefreshNonce((n) => n + 1)
@@ -578,6 +713,8 @@ export const App: React.FC = () => {
               autoVerifyingIds={autoVerifyingIds}
               onConfigSaved={loadGlobalData}
               onOpenCloudImport={(mode) => openCloudImport(mode)}
+              cloudHintCue={cloudHintCue}
+              onDismissCloudHint={() => handleDismissCloudHint()}
               onNotify={showToast}
               onNavigateTab={(tab, extra) => {
                 if (extra?.provider) {
@@ -697,6 +834,7 @@ export const App: React.FC = () => {
                 await loadGlobalData()
                 setCloudRefreshNonce((n) => n + 1)
               }}
+              onCloudHintUpdated={bumpCloudHint}
               onOpenCloudImport={(mode, options) => openCloudImport(mode, options)}
               updateInfo={updateInfo}
               onUpdateChecked={setUpdateInfo}

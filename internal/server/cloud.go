@@ -17,6 +17,7 @@ import (
 
 	"github.com/open-free-llm-api/lapwing/internal/cloud"
 	"github.com/open-free-llm-api/lapwing/internal/config"
+	"github.com/open-free-llm-api/lapwing/internal/telemetry"
 	"github.com/open-free-llm-api/lapwing/internal/trace"
 )
 
@@ -308,6 +309,133 @@ func (s *Server) handleAPICloudLogout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+}
+
+var (
+	allowedCloudFunnelEventTypes = map[string]struct{}{
+		"paywall_impression": {},
+		"paywall_cta_click":  {},
+	}
+	allowedCloudFunnelSurfaces = map[string]struct{}{
+		"vault_limit":      {},
+		"catalog_update":   {},
+		"plus_provider":    {},
+		"auto_sync":        {},
+		"settings_upgrade": {},
+		"account_menu":     {},
+	}
+)
+
+// WaitFunnelEvents blocks until all in-flight detached funnel-event goroutines finish
+// or ctx expires. Used by tests for deterministic assertions without sleeps.
+func (s *Server) WaitFunnelEvents(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		s.funnelWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (s *Server) handleAPICloudFunnelEvent(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "Method Not Allowed")
+		return
+	}
+
+	var body struct {
+		EventType      string `json:"event_type"`
+		TriggerSurface string `json:"trigger_surface"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	body.EventType = strings.TrimSpace(body.EventType)
+	body.TriggerSurface = strings.TrimSpace(body.TriggerSurface)
+	if _, ok := allowedCloudFunnelEventTypes[body.EventType]; !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if _, ok := allowedCloudFunnelSurfaces[body.TriggerSurface]; !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	// Respect both Settings telemetry toggle and DO_NOT_TRACK / LAPWING_TELEMETRY=0.
+	if !s.isTelemetryConfigEnabled() || telemetry.IsEnvDisabled() {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	// Logged-in Free users ONLY.
+	if s.cloud == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	st := s.cloud.Status()
+	if !st.LoggedIn || st.IsPro {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	// Acquire non-blocking 2-slot semaphore + in-memory UTC-day dedupe.
+	// Only mark dedupeKey when a semaphore slot is acquired so backpressure does not
+	// permanently suppress a distinct event for the entire UTC day.
+	s.funnelSentMu.Lock()
+	nowFn := s.funnelNow
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	dayUTC := nowFn().UTC().Format("2006-01-02")
+	actor := strings.TrimSpace(st.UserID)
+	if actor == "" {
+		actor = strings.TrimSpace(st.Email)
+	}
+	if actor == "" {
+		actor = "session"
+	}
+	dedupeKey := actor + "|" + dayUTC + "|" + body.EventType + "|" + body.TriggerSurface
+
+	if s.funnelSem == nil {
+		s.funnelSem = make(chan struct{}, 2)
+	}
+	sem := s.funnelSem
+	if s.funnelSent == nil || s.funnelSentDay != dayUTC || len(s.funnelSent) > 256 {
+		s.funnelSent = make(map[string]struct{})
+		s.funnelSentDay = dayUTC
+	}
+	if _, dup := s.funnelSent[dedupeKey]; dup {
+		s.funnelSentMu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	select {
+	case sem <- struct{}{}:
+		s.funnelSent[dedupeKey] = struct{}{}
+	default:
+		s.funnelSentMu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	s.funnelSentMu.Unlock()
+
+	// Increment WaitGroup before returning 204 so WaitFunnelEvents cannot race
+	// with a client observing the completed response over a real socket.
+	s.funnelWG.Add(1)
+	w.WriteHeader(http.StatusNoContent)
+
+	go func(evType, surface string, slotSem chan struct{}) {
+		defer s.funnelWG.Done()
+		defer func() { <-slotSem }()
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = s.cloud.ReportFunnelEvent(bgCtx, evType, surface)
+	}(body.EventType, body.TriggerSurface, sem)
 }
 
 func (s *Server) handleAPIDeepLinkPending(w http.ResponseWriter, r *http.Request) {

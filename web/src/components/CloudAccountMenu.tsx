@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Cloud, KeyRound, RefreshCw, LogOut, Settings, ChevronUp, Loader2, HelpCircle } from 'lucide-react'
+import { Cloud, KeyRound, RefreshCw, LogOut, Settings, ChevronUp, Loader2, HelpCircle, Sparkles, ExternalLink, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api, CloudSession } from '../api'
+import type { CloudHintCue } from '../utils/cloudHint'
 
 interface Props {
   session?: CloudSession | null
   collapsed: boolean
+  hintCue?: CloudHintCue | null
+  onDismissHint?: () => void
   onChanged: () => Promise<void>
   onOpenAccountSettings: () => void
   onOpenCloudImport?: (mode: 'vault' | 'catalog') => void
@@ -21,6 +24,8 @@ function formatShortDate(version?: string): string {
 export const CloudAccountMenu: React.FC<Props> = ({
   session,
   collapsed,
+  hintCue,
+  onDismissHint,
   onChanged,
   onOpenAccountSettings,
   onOpenCloudImport,
@@ -33,7 +38,20 @@ export const CloudAccountMenu: React.FC<Props> = ({
   const msg = (key: string) => t(`cloud.panel_${key}`)
 
   const loggedIn = !!session?.logged_in
+  const activeHint = loggedIn && !session?.is_pro ? hintCue || null : null
   const shortDate = formatShortDate(session?.catalog_version)
+  const hintSubtitle = activeHint
+    ? activeHint.reason === 'vault_limit'
+      ? activeHint.vaultLockedCount > 0
+        ? t('cloud.hint_vault_locked', { count: activeHint.vaultLockedCount })
+        : t('cloud.hint_vault_cap', {
+            used: Math.max(activeHint.vaultImportedCount, activeHint.localVaultCount),
+            limit: activeHint.vaultFreeLimit || 5,
+          })
+      : activeHint.addedModelsCount > 0
+      ? t('cloud.hint_catalog_updates_count', { count: activeHint.addedModelsCount })
+      : t('cloud.hint_catalog_updates')
+    : ''
 
   useEffect(() => {
     if (!open) return
@@ -153,7 +171,15 @@ export const CloudAccountMenu: React.FC<Props> = ({
             {busy ? (
               <Loader2 className="w-4 h-4 shrink-0 animate-spin text-label-violet-600" />
             ) : (
-              <Cloud className={`w-4 h-4 shrink-0 ${session?.is_pro ? 'text-label-violet-600' : 'text-label-slate-500'}`} />
+              <span className="relative inline-flex shrink-0">
+                <Cloud className={`w-4 h-4 shrink-0 ${session?.is_pro ? 'text-label-violet-600' : 'text-label-slate-500'}`} />
+                {collapsed && activeHint && (
+                  <span
+                    className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-violet-500 ring-2 ring-panel"
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
             )}
             {!collapsed && (
               <>
@@ -178,14 +204,21 @@ export const CloudAccountMenu: React.FC<Props> = ({
             )}
           </div>
           {!collapsed && (
-            <p className="mt-1 text-[10px] leading-snug text-label-slate-400 truncate">
-              {shortDate ? `${t('cloud.directory_short')} ${shortDate}` : session?.email || session?.name}
-            </p>
+            activeHint ? (
+              <p className="mt-1 text-[10px] leading-snug text-label-violet-600 flex items-center gap-1.5 min-w-0" title={hintSubtitle}>
+                <span className="w-1.5 h-1.5 rounded-full bg-violet-500 shrink-0" aria-hidden="true" />
+                <span className="truncate">{hintSubtitle}</span>
+              </p>
+            ) : (
+              <p className="mt-1 text-[10px] leading-snug text-label-slate-400 truncate">
+                {shortDate ? `${t('cloud.directory_short')} ${shortDate}` : session?.email || session?.name}
+              </p>
+            )
           )}
         </button>
       )}
 
-      {/* Compact, strictly sidebar-aligned 3-item menu */}
+      {/* Compact, strictly sidebar-aligned menu */}
       {open && loggedIn && (
         <div
           role="menu"
@@ -201,26 +234,70 @@ export const CloudAccountMenu: React.FC<Props> = ({
             </p>
           </div>
           <div className="py-1">
-            <button
-              type="button"
-              role="menuitem"
-              title={t('cloud.import_vault_desc')}
-              onClick={() => handleOpenImport('vault')}
-              className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-label-slate-700 hover:bg-violet-50 hover:text-label-violet-700 transition-colors cursor-pointer"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-label-violet-500 shrink-0" />
-              <span className="truncate">{t('cloud.panel_vault')}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              title={t('cloud.import_catalog_desc')}
-              onClick={() => handleOpenImport('catalog')}
-              className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-label-slate-700 hover:bg-violet-50 hover:text-label-violet-700 transition-colors cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-label-sky-500 shrink-0" />
-              <span className="truncate">{t('cloud.panel_update')}</span>
-            </button>
+            <div role="none" className="flex items-center hover:bg-violet-50 transition-colors">
+              <button
+                type="button"
+                role="menuitem"
+                title={t('cloud.import_vault_desc')}
+                onClick={() => handleOpenImport('vault')}
+                className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 text-xs font-medium text-label-slate-700 hover:text-label-violet-700 transition-colors cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-label-violet-500 shrink-0" />
+                <span className="truncate">{t('cloud.panel_vault')}</span>
+                {activeHint?.reason === 'vault_limit' && (
+                  <span className="ml-auto shrink-0 px-1.5 py-0.5 rounded-md bg-violet-100 text-label-violet-700 text-[9.5px] font-semibold leading-none">
+                    {t('cloud.hint_pill_cap')}
+                  </span>
+                )}
+              </button>
+              {activeHint?.reason === 'vault_limit' && onDismissHint && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  title={t('cloud.hint_dismiss')}
+                  aria-label={t('cloud.hint_dismiss')}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onDismissHint()
+                  }}
+                  className="mr-1.5 p-1 rounded-md text-label-slate-400 hover:text-label-slate-700 hover:bg-violet-100/80 transition-colors shrink-0 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+            <div role="none" className="flex items-center hover:bg-violet-50 transition-colors">
+              <button
+                type="button"
+                role="menuitem"
+                title={t('cloud.import_catalog_desc')}
+                onClick={() => handleOpenImport('catalog')}
+                className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 text-xs font-medium text-label-slate-700 hover:text-label-violet-700 transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-label-sky-500 shrink-0" />
+                <span className="truncate">{t('cloud.panel_update')}</span>
+                {activeHint?.reason === 'catalog_update' && (
+                  <span className="ml-auto shrink-0 px-1.5 py-0.5 rounded-md bg-violet-100 text-label-violet-700 text-[9.5px] font-semibold leading-none">
+                    {t('cloud.hint_pill_updates')}
+                  </span>
+                )}
+              </button>
+              {activeHint?.reason === 'catalog_update' && onDismissHint && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  title={t('cloud.hint_dismiss')}
+                  aria-label={t('cloud.hint_dismiss')}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onDismissHint()
+                  }}
+                  className="mr-1.5 p-1 rounded-md text-label-slate-400 hover:text-label-slate-700 hover:bg-violet-100/80 transition-colors shrink-0 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
             <button
               type="button"
               role="menuitem"
@@ -233,6 +310,23 @@ export const CloudAccountMenu: React.FC<Props> = ({
               <Settings className="w-3.5 h-3.5 text-label-slate-400 shrink-0" />
               <span className="truncate">{t('cloud.menu_account_settings')}</span>
             </button>
+            {!session?.is_pro && (
+              <button
+                type="button"
+                role="menuitem"
+                title={t('cloud.menu_upgrade_plus')}
+                onClick={() => {
+                  setOpen(false)
+                  api.cloudFunnelEvent('paywall_cta_click', 'account_menu', session?.user_id)
+                  void api.openExternal('https://freellm.net/pricing?utm_source=lapwing&utm_campaign=account_menu')
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-label-violet-700 hover:bg-violet-50 transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-label-violet-500 shrink-0" />
+                <span className="truncate">{t('cloud.menu_upgrade_plus')}</span>
+                <ExternalLink className="w-3 h-3 ml-auto opacity-60 shrink-0" />
+              </button>
+            )}
           </div>
           <div className="pt-1 border-t border-slate-100">
             <button

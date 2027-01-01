@@ -78,6 +78,7 @@ import { formatProviderLabel } from '../utils/providerDisplay'
 import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
 import { FrozenProvidersBanner } from '../components/FrozenProvidersBanner'
 import { formatFreezeRemaining, formatResumeClock, getFreezeReasonLabel } from '../utils/freezeFormat'
+import type { CloudHintCue } from '../utils/cloudHint'
 
 const normalizeFormProviderType = (rawType?: string): string => {
   const t = (rawType || '').trim().toLowerCase()
@@ -1038,6 +1039,8 @@ interface ProvidersPageProps {
   onEditNonceConsumed?: () => void
   onNavigateTab?: (tab: string, extra?: any) => void
   onOpenCloudImport?: (mode: 'vault' | 'catalog') => void
+  cloudHintCue?: CloudHintCue | null
+  onDismissCloudHint?: () => void
   cloudRefreshNonce?: number
   autoVerifyingIds?: string[]
   onConfigSaved?: () => Promise<void> | void
@@ -1053,6 +1056,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   onEditNonceConsumed,
   onNavigateTab,
   onOpenCloudImport,
+  cloudHintCue,
+  onDismissCloudHint,
   cloudRefreshNonce,
   autoVerifyingIds,
   onConfigSaved,
@@ -5611,43 +5616,97 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
                     >
                       <Cloud className="w-3.5 h-3.5 text-label-violet-600 shrink-0" />
                       <span>{t('cloud.import_btn')}</span>
+                      {cloudHintCue && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-violet-500 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
                       <ChevronDown className={`w-3.5 h-3.5 text-label-slate-400 transition-transform ${cloudImportMenuOpen ? 'rotate-180' : ''}`} />
                     </button>
                     {cloudImportMenuOpen && (
                       <div
                         role="menu"
-                        className="absolute right-0 mt-1.5 w-60 rounded-xl border border-slate-200 bg-panel shadow-xl py-1.5 z-40 animate-in fade-in duration-100"
+                        className="absolute right-0 mt-1.5 w-64 rounded-xl border border-slate-200 bg-panel shadow-xl py-1.5 z-40 animate-in fade-in duration-100"
                       >
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setCloudImportMenuOpen(false)
-                            onOpenCloudImport('vault')
-                          }}
-                          className="w-full px-3.5 py-2.5 text-left hover:bg-violet-50/70 transition-colors cursor-pointer flex items-start gap-2.5"
-                        >
-                          <KeyRound className="w-4 h-4 text-label-violet-600 shrink-0 mt-0.5" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-label-slate-800">{t('cloud.panel_vault')}</div>
-                            <div className="text-[11px] text-label-slate-400 mt-0.5">{t('cloud.import_vault_desc')}</div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setCloudImportMenuOpen(false)
-                            onOpenCloudImport('catalog')
-                          }}
-                          className="w-full px-3.5 py-2.5 text-left hover:bg-violet-50/70 transition-colors cursor-pointer flex items-start gap-2.5"
-                        >
-                          <Cloud className="w-4 h-4 text-label-sky-600 shrink-0 mt-0.5" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-label-slate-800">{t('cloud.panel_update')}</div>
-                            <div className="text-[11px] text-label-slate-400 mt-0.5">{t('cloud.import_catalog_desc')}</div>
-                          </div>
-                        </button>
+                        <div role="none" className="flex items-start hover:bg-violet-50/70 transition-colors">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setCloudImportMenuOpen(false)
+                              onOpenCloudImport('vault')
+                            }}
+                            className="flex-1 min-w-0 px-3.5 py-2.5 text-left cursor-pointer flex items-start gap-2.5"
+                          >
+                            <KeyRound className="w-4 h-4 text-label-violet-600 shrink-0 mt-0.5" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-semibold text-label-slate-800 truncate">{t('cloud.panel_vault')}</span>
+                                {cloudHintCue?.reason === 'vault_limit' && (
+                                  <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-violet-100 text-label-violet-700 text-[9.5px] font-semibold leading-none">
+                                    {t('cloud.hint_pill_cap')}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-label-slate-400 mt-0.5">{t('cloud.import_vault_desc')}</div>
+                            </div>
+                          </button>
+                          {cloudHintCue?.reason === 'vault_limit' && onDismissCloudHint && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              title={t('cloud.hint_dismiss')}
+                              aria-label={t('cloud.hint_dismiss')}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onDismissCloudHint()
+                              }}
+                              className="mt-2 mr-2 p-1 rounded-md text-label-slate-400 hover:text-label-slate-700 hover:bg-violet-100/80 transition-colors shrink-0 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                        <div role="none" className="flex items-start hover:bg-violet-50/70 transition-colors">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setCloudImportMenuOpen(false)
+                              onOpenCloudImport('catalog')
+                            }}
+                            className="flex-1 min-w-0 px-3.5 py-2.5 text-left cursor-pointer flex items-start gap-2.5"
+                          >
+                            <Cloud className="w-4 h-4 text-label-sky-600 shrink-0 mt-0.5" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-semibold text-label-slate-800 truncate">{t('cloud.panel_update')}</span>
+                                {cloudHintCue?.reason === 'catalog_update' && (
+                                  <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-violet-100 text-label-violet-700 text-[9.5px] font-semibold leading-none">
+                                    {t('cloud.hint_pill_updates')}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-label-slate-400 mt-0.5">{t('cloud.import_catalog_desc')}</div>
+                            </div>
+                          </button>
+                          {cloudHintCue?.reason === 'catalog_update' && onDismissCloudHint && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              title={t('cloud.hint_dismiss')}
+                              aria-label={t('cloud.hint_dismiss')}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onDismissCloudHint()
+                              }}
+                              className="mt-2 mr-2 p-1 rounded-md text-label-slate-400 hover:text-label-slate-700 hover:bg-violet-100/80 transition-colors shrink-0 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
