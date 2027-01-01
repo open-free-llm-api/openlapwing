@@ -430,6 +430,11 @@ func TestSyncLocalSessionLogsAllFiveClientsAndDedup(t *testing.T) {
 	t.Setenv("HOME", tmpHome)
 	t.Setenv("CODEX_HOME", codexHome)
 	t.Setenv("XDG_DATA_HOME", xdgData)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmpHome, ".config"))
+	t.Setenv("APPDATA", filepath.Join(tmpHome, "AppData", "Roaming"))
+	t.Setenv("ORCA_USER_DATA_PATH", "")
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
 
@@ -685,6 +690,11 @@ func TestSyncLocalSessionLogsPiAndDedup(t *testing.T) {
 	t.Setenv("HOME", tmpHome)
 	t.Setenv("CODEX_HOME", filepath.Join(tmpHome, "no-codex"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(tmpHome, "no-xdg"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmpHome, ".config"))
+	t.Setenv("APPDATA", filepath.Join(tmpHome, "AppData", "Roaming"))
+	t.Setenv("ORCA_USER_DATA_PATH", "")
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
 

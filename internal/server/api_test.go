@@ -23,6 +23,15 @@ func TestAPILogsConfigAndAgents(t *testing.T) {
 	defer os.RemoveAll(tmpDir)
 
 	t.Setenv("HOME", tmpDir)
+	t.Setenv("ORCA_USER_DATA_PATH", "")
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", filepath.Join(tmpDir, ".codex"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(tmpDir, ".local", "share"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmpDir, ".config"))
+	t.Setenv("APPDATA", filepath.Join(tmpDir, "AppData", "Roaming"))
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
 
 	cfgPath := filepath.Join(tmpDir, "config.toml")
 	_ = os.WriteFile(cfgPath, []byte(`

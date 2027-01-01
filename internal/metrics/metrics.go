@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/open-free-llm-api/lapwing/internal/adapter"
@@ -71,7 +72,19 @@ type RecordOptions struct {
 	SuppressHealth bool
 }
 
+const (
+	defaultSessionSyncInitialDelay = 3 * time.Second
+	defaultSessionSyncInterval     = 60 * time.Second
+)
+
 func InitMetrics(dbPath string) (*Manager, error) {
+	if testing.Testing() {
+		return initMetricsWithSyncSchedule(dbPath, -1, 0)
+	}
+	return initMetricsWithSyncSchedule(dbPath, defaultSessionSyncInitialDelay, defaultSessionSyncInterval)
+}
+
+func initMetricsWithSyncSchedule(dbPath string, initialSyncDelay, syncInterval time.Duration) (*Manager, error) {
 	if dbPath == "" {
 		dbPath = config.GetDefaultDBPath()
 	}
@@ -199,6 +212,12 @@ func InitMetrics(dbPath string) (*Manager, error) {
 		  )
 	`)
 
+	startSyncWorker := initialSyncDelay >= 0 || syncInterval > 0
+	var syncDone chan struct{}
+	if startSyncWorker {
+		syncDone = make(chan struct{})
+	}
+
 	m := &Manager{
 		db:           db,
 		dbPath:       dbPath,
@@ -207,12 +226,14 @@ func InitMetrics(dbPath string) (*Manager, error) {
 		clearChan:    make(chan chan error),
 		stopChan:     make(chan struct{}),
 		doneChan:     make(chan struct{}),
-		syncDoneChan: make(chan struct{}),
+		syncDoneChan: syncDone,
 	}
 	m.retentionDays.Store(365)
 	m.warmupHealthMap()
 	go m.startBatchFlusher()
-	go m.startSessionSyncWorker(60 * time.Second)
+	if startSyncWorker {
+		go m.startSessionSyncWorker(initialSyncDelay, syncInterval)
+	}
 	log.Printf("[Metrics] SQLite ready at %s (WAL mode, batch writer enabled)", dbPath)
 	return m, nil
 }
@@ -245,32 +266,62 @@ func (m *Manager) PruneOldLogs(retentionDays int) (int64, error) {
 	return affected, nil
 }
 
-func (m *Manager) startSessionSyncWorker(interval time.Duration) {
+func (m *Manager) startSessionSyncWorker(initialDelay, interval time.Duration) {
 	defer close(m.syncDoneChan)
 	if interval <= 0 {
-		interval = 60 * time.Second
+		interval = defaultSessionSyncInterval
 	}
+	lastPrune := time.Now()
+
+	runSync := func() bool {
+		m.queueMu.RLock()
+		closed := m.closed
+		m.queueMu.RUnlock()
+		if closed {
+			return false
+		}
+		_, _ = m.SyncLocalSessionLogs()
+		if time.Since(lastPrune) >= 24*time.Hour {
+			lastPrune = time.Now()
+			if days := int(m.retentionDays.Load()); days > 0 {
+				_, _ = m.PruneOldLogs(days)
+			}
+		}
+		return true
+	}
+
+	if initialDelay > 0 {
+		initTimer := time.NewTimer(initialDelay)
+		select {
+		case <-m.stopChan:
+			if !initTimer.Stop() {
+				select {
+				case <-initTimer.C:
+				default:
+				}
+			}
+			return
+		case <-initTimer.C:
+			if !runSync() {
+				return
+			}
+		}
+	} else if initialDelay == 0 {
+		if !runSync() {
+			return
+		}
+	}
+
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	lastPrune := time.Now()
 
 	for {
 		select {
 		case <-m.stopChan:
 			return
 		case <-ticker.C:
-			m.queueMu.RLock()
-			closed := m.closed
-			m.queueMu.RUnlock()
-			if closed {
+			if !runSync() {
 				return
-			}
-			_, _ = m.SyncLocalSessionLogs()
-			if time.Since(lastPrune) >= 24*time.Hour {
-				lastPrune = time.Now()
-				if days := int(m.retentionDays.Load()); days > 0 {
-					_, _ = m.PruneOldLogs(days)
-				}
 			}
 		}
 	}

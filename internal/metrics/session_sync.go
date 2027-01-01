@@ -7,14 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/open-free-llm-api/lapwing/internal/model"
 )
 
@@ -95,13 +96,16 @@ type opencodeMessageFile struct {
 	ModelID    string `json:"modelID"`
 	ProviderID string `json:"providerID"`
 	Model      struct {
-		ModelID string `json:"modelID"`
+		ID         string `json:"id"`
+		ModelID    string `json:"modelID"`
+		ProviderID string `json:"providerID"`
 	} `json:"model"`
 	Time struct {
 		Created   int64 `json:"created"`
 		Completed int64 `json:"completed"`
 	} `json:"time"`
 	Tokens *struct {
+		Total     int `json:"total"`
 		Input     int `json:"input"`
 		Output    int `json:"output"`
 		Reasoning int `json:"reasoning"`
@@ -158,6 +162,209 @@ func expandHomePath(raw, home string) string {
 	return filepath.Clean(p)
 }
 
+func resolveRealPath(path string) string {
+	cleaned := filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil && resolved != "" {
+		return filepath.Clean(resolved)
+	}
+	return cleaned
+}
+
+func normalizedPathKey(path string) string {
+	cleaned := filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(cleaned)
+	}
+	return cleaned
+}
+
+func resolveOrcaUserDataDirs(home string) []string {
+	return resolveOrcaUserDataDirsForOS(runtime.GOOS, home)
+}
+
+func resolveOrcaUserDataDirsForOS(goos, home string) []string {
+	var candidates []string
+	if custom := strings.TrimSpace(os.Getenv("ORCA_USER_DATA_PATH")); custom != "" {
+		candidates = append(candidates, expandHomePath(custom, home))
+	}
+
+	switch goos {
+	case "darwin":
+		candidates = append(candidates, filepath.Join(home, "Library", "Application Support", "orca"))
+		devDir := filepath.Join(home, "Library", "Application Support", "orca-dev")
+		if info, err := os.Stat(devDir); err == nil && info.IsDir() {
+			candidates = append(candidates, devDir)
+		}
+	case "windows":
+		if appData := strings.TrimSpace(os.Getenv("APPDATA")); appData != "" {
+			candidates = append(candidates, filepath.Join(expandHomePath(appData, home), "orca"))
+		} else {
+			candidates = append(candidates, filepath.Join(home, "AppData", "Roaming", "orca"))
+		}
+	default:
+		xdgConfigHome := expandHomePath(os.Getenv("XDG_CONFIG_HOME"), home)
+		if xdgConfigHome == "" {
+			xdgConfigHome = filepath.Join(home, ".config")
+		}
+		candidates = append(candidates, filepath.Join(xdgConfigHome, "orca"))
+	}
+
+	var result []string
+	seen := make(map[string]bool, len(candidates))
+	for _, c := range candidates {
+		if c == "" {
+			continue
+		}
+		cleaned := filepath.Clean(c)
+		key := normalizedPathKey(resolveRealPath(cleaned))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		result = append(result, cleaned)
+	}
+	return result
+}
+
+type fileIdentityKey struct {
+	size    int64
+	modNano int64
+}
+
+type fileIdentityTracker struct {
+	seenPaths map[string]bool
+	seenIDs   map[unixFileID]bool
+	byStat    map[fileIdentityKey][]os.FileInfo
+}
+
+func newFileIdentityTracker() *fileIdentityTracker {
+	return &fileIdentityTracker{
+		seenPaths: make(map[string]bool),
+		seenIDs:   make(map[unixFileID]bool),
+		byStat:    make(map[fileIdentityKey][]os.FileInfo),
+	}
+}
+
+// markOrSeen returns true if the file has already been seen via the same resolved realpath
+// or via hardlink identity (Unix (dev, ino) immune to active-write size/mtime changes,
+// with cross-platform os.SameFile fallback on Windows).
+func (t *fileIdentityTracker) markOrSeen(path string, info os.FileInfo) bool {
+	if t == nil || info == nil {
+		return false
+	}
+	realKey := normalizedPathKey(resolveRealPath(path))
+	if t.seenPaths[realKey] {
+		return true
+	}
+	if fid, ok := extractUnixFileID(info); ok {
+		if t.seenIDs[fid] {
+			t.seenPaths[realKey] = true
+			return true
+		}
+		t.seenIDs[fid] = true
+		t.seenPaths[realKey] = true
+		return false
+	}
+	statKey := fileIdentityKey{size: info.Size(), modNano: info.ModTime().UnixNano()}
+	for _, prev := range t.byStat[statKey] {
+		if os.SameFile(prev, info) {
+			t.seenPaths[realKey] = true
+			return true
+		}
+	}
+	t.seenPaths[realKey] = true
+	t.byStat[statKey] = append(t.byStat[statKey], info)
+	return false
+}
+
+// listChildDirs returns immediate child directories (including symlinks to directories) in
+// deterministic sorted order without using filepath.Glob, avoiding ErrBadPattern when parent
+// paths contain glob metacharacters such as [, ], *, or ?.
+func listChildDirs(parent string) []string {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for _, entry := range entries {
+		p := filepath.Join(parent, entry.Name())
+		if entry.IsDir() {
+			dirs = append(dirs, p)
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			if info, statErr := os.Stat(p); statErr == nil && info.IsDir() {
+				dirs = append(dirs, p)
+			}
+		}
+	}
+	return dirs
+}
+
+// walkFilesDedup walks one or more root directories deterministically while deduplicating
+// directories by resolved realpath so symlinks are never double-walked or looped.
+func walkFilesDedup(roots []string, match func(name string) bool, visit func(root, path, relPath string)) {
+	seenDirs := make(map[string]bool)
+
+	var walkDir func(root, dir string)
+	walkDir = func(root, dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			childPath := filepath.Join(dir, entry.Name())
+			if entry.IsDir() {
+				realKey := normalizedPathKey(resolveRealPath(childPath))
+				if seenDirs[realKey] {
+					continue
+				}
+				seenDirs[realKey] = true
+				walkDir(root, childPath)
+				continue
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				info, statErr := os.Stat(childPath)
+				if statErr != nil {
+					continue
+				}
+				if info.IsDir() {
+					realKey := normalizedPathKey(resolveRealPath(childPath))
+					if seenDirs[realKey] {
+						continue
+					}
+					seenDirs[realKey] = true
+					walkDir(root, childPath)
+					continue
+				}
+			}
+			if match(entry.Name()) {
+				rel, relErr := filepath.Rel(root, childPath)
+				if relErr != nil {
+					rel = entry.Name()
+				}
+				visit(root, childPath, rel)
+			}
+		}
+	}
+
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		info, statErr := os.Stat(root)
+		if statErr != nil || !info.IsDir() {
+			continue
+		}
+		realRootKey := normalizedPathKey(resolveRealPath(root))
+		if seenDirs[realRootKey] {
+			continue
+		}
+		seenDirs[realRootKey] = true
+		walkDir(root, root)
+	}
+}
+
 func resolvePiSessionsDir(home string) string {
 	if custom := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_SESSION_DIR")); custom != "" {
 		return expandHomePath(custom, home)
@@ -170,7 +377,7 @@ func resolvePiSessionsDir(home string) string {
 }
 
 // SyncLocalSessionLogs performs a read-only incremental scan of local CLI session logs
-// for Antigravity, Claude Code, Codex, OpenCode, and Gemini CLI, importing new token
+// for Antigravity, Claude Code, Codex, OpenCode, Gemini CLI, and Pi, importing new token
 // usage records idempotently while deduplicating overlapping gateway records.
 func (m *Manager) SyncLocalSessionLogs() (model.SessionSyncResult, error) {
 	res := model.SessionSyncResult{
@@ -190,14 +397,15 @@ func (m *Manager) SyncLocalSessionLogs() (model.SessionSyncResult, error) {
 	if home == "" {
 		return res, nil
 	}
-	codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
+	codexHome := expandHomePath(os.Getenv("CODEX_HOME"), home)
 	if codexHome == "" {
 		codexHome = filepath.Join(home, ".codex")
 	}
-	xdgDataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
+	xdgDataHome := expandHomePath(os.Getenv("XDG_DATA_HOME"), home)
 	if xdgDataHome == "" {
 		xdgDataHome = filepath.Join(home, ".local", "share")
 	}
+	orcaUserDataDirs := resolveOrcaUserDataDirs(home)
 
 	prevStates, err := m.loadSyncStates()
 	if err != nil {
@@ -205,20 +413,27 @@ func (m *Manager) SyncLocalSessionLogs() (model.SessionSyncResult, error) {
 	}
 
 	type syncTarget struct {
-		client    string
-		path      string
-		surface   string
-		relPath   string
-		isJSONL   bool
-		info      os.FileInfo
-		prevState syncFileState
-		hasPrev   bool
+		client     string
+		path       string
+		surface    string
+		relPath    string
+		chunkPaths []string
+		isJSONL    bool
+		isSQLite   bool
+		modNano    int64
+		fileSize   int64
+		modTime    time.Time
+		prevState  syncFileState
+		hasPrev    bool
 	}
 
 	var targets []syncTarget
-	addTarget := func(client, path, surface, relPath string, isJSONL bool) {
+	addTarget := func(client, path, surface, relPath string, isJSONL bool, dedup *fileIdentityTracker) {
 		info, statErr := os.Stat(path)
 		if statErr != nil || info.IsDir() || info.Size() == 0 {
+			return
+		}
+		if dedup != nil && dedup.markOrSeen(path, info) {
 			return
 		}
 		res.ScannedFiles++
@@ -234,93 +449,224 @@ func (m *Manager) SyncLocalSessionLogs() (model.SessionSyncResult, error) {
 			surface:   surface,
 			relPath:   relPath,
 			isJSONL:   isJSONL,
-			info:      info,
+			modNano:   modNano,
+			fileSize:  info.Size(),
+			modTime:   info.ModTime(),
 			prevState: prev,
 			hasPrev:   hasPrev,
 		})
 	}
 
-	// 1. Antigravity (antigravity-cli, antigravity, antigravity-ide)
-	for _, surface := range []string{"antigravity-cli", "antigravity", "antigravity-ide"} {
-		pattern := filepath.Join(home, ".gemini", surface, "brain", "*", ".system_generated", "logs", "transcript.jsonl")
-		if matches, globErr := filepath.Glob(pattern); globErr == nil {
-			sort.Strings(matches)
-			for _, p := range matches {
-				addTarget("Antigravity", p, surface, p, true)
+	// 1. Antigravity: standalone surfaces, Orca agy-sessions, ~/.gemini/sessions fallback,
+	// and explicit ANTIGRAVITY_APP_DATA_DIR override. Deduplicates conversation logs dirs
+	// by realpath and only falls back to concatenated chunks/transcript/*.jsonl when
+	// transcript.jsonl is missing or empty.
+	seenAntigravityLogsDirs := make(map[string]bool)
+	antigravitySeenFiles := newFileIdentityTracker()
+	scanAntigravityBrain := func(brainDir, surface string) {
+		entries, readErr := os.ReadDir(brainDir)
+		if readErr != nil {
+			return
+		}
+		for _, entry := range entries {
+			logsDir := filepath.Join(brainDir, entry.Name(), ".system_generated", "logs")
+			logsInfo, statErr := os.Stat(logsDir)
+			if statErr != nil || !logsInfo.IsDir() {
+				continue
 			}
+			realLogsDir := normalizedPathKey(resolveRealPath(logsDir))
+			if seenAntigravityLogsDirs[realLogsDir] {
+				continue
+			}
+			seenAntigravityLogsDirs[realLogsDir] = true
+
+			transcriptPath := filepath.Join(logsDir, "transcript.jsonl")
+			if info, statErr := os.Stat(transcriptPath); statErr == nil && !info.IsDir() && info.Size() > 0 {
+				addTarget("Antigravity", transcriptPath, surface, transcriptPath, true, antigravitySeenFiles)
+				continue
+			} else if statErr != nil && !os.IsNotExist(statErr) {
+				continue
+			}
+
+			// Fallback ONLY when transcript.jsonl is missing or 0-byte.
+			// Antigravity splits transcript.jsonl into fixed 100 KiB raw byte slices under
+			// chunks/transcript/*.jsonl, so stream all sorted chunks as one logical byte stream.
+			chunksDir := filepath.Join(logsDir, "chunks", "transcript")
+			chunkEntries, chunkReadErr := os.ReadDir(chunksDir)
+			if chunkReadErr != nil {
+				continue
+			}
+			var chunkPaths []string
+			var totalSize int64
+			var maxModNano int64
+			var maxModTime time.Time
+			for _, ce := range chunkEntries {
+				if !strings.HasSuffix(strings.ToLower(ce.Name()), ".jsonl") {
+					continue
+				}
+				cp := filepath.Join(chunksDir, ce.Name())
+				cInfo, cStatErr := os.Stat(cp)
+				if cStatErr != nil || cInfo.IsDir() || cInfo.Size() == 0 {
+					continue
+				}
+				chunkPaths = append(chunkPaths, cp)
+				totalSize += cInfo.Size()
+				if modNano := cInfo.ModTime().UnixNano(); modNano > maxModNano {
+					maxModNano = modNano
+					maxModTime = cInfo.ModTime()
+				}
+			}
+			if len(chunkPaths) == 0 || totalSize == 0 {
+				continue
+			}
+			res.ScannedFiles++
+			prev, hasPrev := prevStates[chunksDir]
+			if hasPrev && prev.modTime == maxModNano && prev.fileSize == totalSize {
+				res.Skipped++
+				continue
+			}
+			targets = append(targets, syncTarget{
+				client:     "Antigravity",
+				path:       chunksDir,
+				surface:    surface,
+				relPath:    chunksDir,
+				chunkPaths: chunkPaths,
+				isJSONL:    true,
+				modNano:    maxModNano,
+				fileSize:   totalSize,
+				modTime:    maxModTime,
+				prevState:  prev,
+				hasPrev:    hasPrev,
+			})
 		}
 	}
 
-	// 2. Claude Code (~/.claude/projects/**/*.jsonl)
-	claudeRoot := filepath.Join(home, ".claude", "projects")
-	if _, statErr := os.Stat(claudeRoot); statErr == nil {
-		_ = filepath.WalkDir(claudeRoot, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d == nil || d.IsDir() {
-				return nil
-			}
-			if strings.HasSuffix(strings.ToLower(d.Name()), ".jsonl") {
-				rel, _ := filepath.Rel(claudeRoot, p)
-				addTarget("Claude Code", p, "", rel, true)
-			}
-			return nil
-		})
+	for _, surface := range []string{"antigravity-cli", "antigravity", "antigravity-ide"} {
+		scanAntigravityBrain(filepath.Join(home, ".gemini", surface, "brain"), surface)
+	}
+	for _, orcaDir := range orcaUserDataDirs {
+		for _, slotDir := range listChildDirs(filepath.Join(orcaDir, "agy-sessions")) {
+			scanAntigravityBrain(filepath.Join(slotDir, "brain"), "orca-agy-sessions")
+		}
+	}
+	for _, slotDir := range listChildDirs(filepath.Join(home, ".gemini", "sessions")) {
+		scanAntigravityBrain(filepath.Join(slotDir, "brain"), "gemini-sessions")
+	}
+	if customAgyDir := expandHomePath(os.Getenv("ANTIGRAVITY_APP_DATA_DIR"), home); customAgyDir != "" {
+		scanAntigravityBrain(filepath.Join(customAgyDir, "brain"), "antigravity-custom")
 	}
 
-	// 3. Codex (<CODEX_HOME or ~/.codex>/sessions/**/*.jsonl)
-	codexRoot := filepath.Join(codexHome, "sessions")
-	if _, statErr := os.Stat(codexRoot); statErr == nil {
-		_ = filepath.WalkDir(codexRoot, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d == nil || d.IsDir() {
-				return nil
-			}
-			if strings.HasSuffix(strings.ToLower(d.Name()), ".jsonl") {
-				rel, _ := filepath.Rel(codexRoot, p)
-				addTarget("Codex", p, "", rel, true)
-			}
-			return nil
-		})
+	// 2. Claude Code (~/.claude/projects, CLAUDE_CONFIG_DIR/projects, and Orca claude-profiles/*/home/projects)
+	var claudeRoots []string
+	claudeRoots = append(claudeRoots, filepath.Join(home, ".claude", "projects"))
+	if customClaude := expandHomePath(os.Getenv("CLAUDE_CONFIG_DIR"), home); customClaude != "" {
+		claudeRoots = append(claudeRoots, filepath.Join(customClaude, "projects"))
 	}
+	for _, orcaDir := range orcaUserDataDirs {
+		for _, profileDir := range listChildDirs(filepath.Join(orcaDir, "claude-profiles")) {
+			claudeRoots = append(claudeRoots, filepath.Join(profileDir, "home", "projects"))
+		}
+	}
+	claudeSeenFiles := newFileIdentityTracker()
+	walkFilesDedup(claudeRoots, func(name string) bool {
+		return strings.HasSuffix(strings.ToLower(name), ".jsonl")
+	}, func(_, p, rel string) {
+		addTarget("Claude Code", p, "", rel, true, claudeSeenFiles)
+	})
 
-	// 4. OpenCode (<XDG_DATA_HOME or ~/.local/share>/opencode/storage/message/**/*.json)
+	// 3. Codex (<CODEX_HOME or ~/.codex>, Orca codex-runtime-home, Linux/WSL XDG_DATA_HOME/orca/codex-runtime-home,
+	// and Orca codex-accounts/*/home; scanning both sessions/ and archived_sessions/ for .jsonl and .jsonl.zst).
+	// Deduplicates hardlinks/symlinks across roots via fileIdentityTracker (Unix (dev, ino) / Windows os.SameFile).
+	var codexHomes []string
+	codexHomes = append(codexHomes, codexHome)
+	for _, orcaDir := range orcaUserDataDirs {
+		codexHomes = append(codexHomes, filepath.Join(orcaDir, "codex-runtime-home", "home"))
+		for _, acctDir := range listChildDirs(filepath.Join(orcaDir, "codex-accounts")) {
+			codexHomes = append(codexHomes, filepath.Join(acctDir, "home"))
+		}
+	}
+	codexHomes = append(codexHomes, filepath.Join(xdgDataHome, "orca", "codex-runtime-home", "home"))
+
+	var codexRoots []string
+	for _, ch := range codexHomes {
+		codexRoots = append(codexRoots, filepath.Join(ch, "sessions"))
+		codexRoots = append(codexRoots, filepath.Join(ch, "archived_sessions"))
+	}
+	codexSeenFiles := newFileIdentityTracker()
+	walkFilesDedup(codexRoots, func(name string) bool {
+		lower := strings.ToLower(name)
+		return strings.HasSuffix(lower, ".jsonl") || strings.HasSuffix(lower, ".jsonl.zst")
+	}, func(_, p, rel string) {
+		isZst := strings.HasSuffix(strings.ToLower(p), ".jsonl.zst")
+		addTarget("Codex", p, "", rel, !isZst, codexSeenFiles)
+	})
+
+	// 4. OpenCode: legacy JSON files (<XDG_DATA_HOME or ~/.local/share>/opencode/storage/message/**/*.json)
+	// AND modern SQLite database (<XDG_DATA_HOME or ~/.local/share>/opencode/opencode.db).
 	opencodeRoot := filepath.Join(xdgDataHome, "opencode", "storage", "message")
-	if _, statErr := os.Stat(opencodeRoot); statErr == nil {
-		_ = filepath.WalkDir(opencodeRoot, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d == nil || d.IsDir() {
-				return nil
+	opencodeSeenFiles := newFileIdentityTracker()
+	walkFilesDedup([]string{opencodeRoot}, func(name string) bool {
+		return strings.HasSuffix(strings.ToLower(name), ".json")
+	}, func(_, p, rel string) {
+		addTarget("OpenCode", p, "", rel, false, opencodeSeenFiles)
+	})
+
+	opencodeDBPath := filepath.Join(xdgDataHome, "opencode", "opencode.db")
+	if dbInfo, statErr := os.Stat(opencodeDBPath); statErr == nil && !dbInfo.IsDir() && dbInfo.Size() > 0 {
+		combinedMod := dbInfo.ModTime().UnixNano()
+		combinedSize := dbInfo.Size()
+		if walInfo, walErr := os.Stat(opencodeDBPath + "-wal"); walErr == nil && !walInfo.IsDir() {
+			if walMod := walInfo.ModTime().UnixNano(); walMod > combinedMod {
+				combinedMod = walMod
 			}
-			if strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
-				rel, _ := filepath.Rel(opencodeRoot, p)
-				addTarget("OpenCode", p, "", rel, false)
-			}
-			return nil
-		})
+			combinedSize += walInfo.Size()
+		}
+		res.ScannedFiles++
+		prev, hasPrev := prevStates[opencodeDBPath]
+		if hasPrev && prev.modTime == combinedMod && prev.fileSize == combinedSize {
+			res.Skipped++
+		} else {
+			targets = append(targets, syncTarget{
+				client:    "OpenCode",
+				path:      opencodeDBPath,
+				isSQLite:  true,
+				modNano:   combinedMod,
+				fileSize:  combinedSize,
+				modTime:   dbInfo.ModTime(),
+				prevState: prev,
+				hasPrev:   hasPrev,
+			})
+		}
 	}
 
 	// 5. Gemini CLI (~/.gemini/tmp/*/chats/session-*.json)
 	geminiTmpRoot := filepath.Join(home, ".gemini", "tmp")
-	geminiPattern := filepath.Join(geminiTmpRoot, "*", "chats", "session-*.json")
-	if matches, globErr := filepath.Glob(geminiPattern); globErr == nil {
-		sort.Strings(matches)
-		for _, p := range matches {
+	geminiSeenFiles := newFileIdentityTracker()
+	for _, projDir := range listChildDirs(geminiTmpRoot) {
+		chatsDir := filepath.Join(projDir, "chats")
+		chatEntries, readErr := os.ReadDir(chatsDir)
+		if readErr != nil {
+			continue
+		}
+		for _, ce := range chatEntries {
+			name := ce.Name()
+			if !strings.HasPrefix(name, "session-") || !strings.HasSuffix(strings.ToLower(name), ".json") {
+				continue
+			}
+			p := filepath.Join(chatsDir, name)
 			rel, _ := filepath.Rel(geminiTmpRoot, p)
-			addTarget("Gemini CLI", p, "", rel, false)
+			addTarget("Gemini CLI", p, "", rel, false, geminiSeenFiles)
 		}
 	}
 
 	// 6. Pi Coding Agent (<PI_CODING_AGENT_SESSION_DIR> or <PI_CODING_AGENT_DIR or ~/.pi/agent>/sessions/**/*.jsonl)
 	piRoot := resolvePiSessionsDir(home)
-	if _, statErr := os.Stat(piRoot); statErr == nil {
-		_ = filepath.WalkDir(piRoot, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d == nil || d.IsDir() {
-				return nil
-			}
-			if strings.HasSuffix(strings.ToLower(d.Name()), ".jsonl") {
-				rel, _ := filepath.Rel(piRoot, p)
-				addTarget("Pi", p, "", rel, true)
-			}
-			return nil
-		})
-	}
+	piSeenFiles := newFileIdentityTracker()
+	walkFilesDedup([]string{piRoot}, func(name string) bool {
+		return strings.HasSuffix(strings.ToLower(name), ".jsonl")
+	}, func(_, p, rel string) {
+		addTarget("Pi", p, "", rel, true, piSeenFiles)
+	})
 
 	if len(targets) == 0 {
 		nowUnix := time.Now().Unix()
@@ -379,27 +725,39 @@ func (m *Manager) SyncLocalSessionLogs() (model.SessionSyncResult, error) {
 
 	for _, t := range targets {
 		startOffset := int64(0)
-		if t.isJSONL && t.hasPrev && t.prevState.lastOffset > 0 && t.info.Size() >= t.prevState.lastOffset {
+		if t.isSQLite {
+			if t.hasPrev && t.prevState.lastOffset > 0 {
+				startOffset = t.prevState.lastOffset
+			}
+		} else if t.isJSONL && t.hasPrev && t.prevState.lastOffset > 0 && t.fileSize >= t.prevState.lastOffset {
 			startOffset = t.prevState.lastOffset
 		}
 
 		var entries []syncedSessionEntry
-		newOffset := t.info.Size()
+		newOffset := t.fileSize
 		var parseErr error
 
 		switch t.client {
 		case "Antigravity":
-			entries, newOffset, parseErr = parseAntigravityTranscript(t.path, t.surface, startOffset, t.info.ModTime())
+			if len(t.chunkPaths) > 0 {
+				entries, newOffset, parseErr = parseAntigravityChunks(t.path, t.chunkPaths, t.surface, startOffset, t.modTime)
+			} else {
+				entries, newOffset, parseErr = parseAntigravityTranscript(t.path, t.surface, startOffset, t.modTime)
+			}
 		case "Claude Code":
-			entries, newOffset, parseErr = parseClaudeTranscript(t.path, startOffset, t.info.ModTime())
+			entries, newOffset, parseErr = parseClaudeTranscript(t.path, startOffset, t.modTime)
 		case "Codex":
-			entries, newOffset, parseErr = parseCodexTranscript(t.path, t.relPath, startOffset, t.info.ModTime())
+			entries, newOffset, parseErr = parseCodexTranscript(t.path, t.relPath, startOffset, t.modTime)
 		case "OpenCode":
-			entries, parseErr = parseOpenCodeMessage(t.path, t.info.ModTime())
+			if t.isSQLite {
+				entries, newOffset, parseErr = readOpenCodeSQLiteEntries(t.path, startOffset, t.modTime)
+			} else {
+				entries, parseErr = parseOpenCodeMessage(t.path, t.modTime)
+			}
 		case "Gemini CLI":
-			entries, parseErr = parseGeminiSession(t.path, t.relPath, t.info.ModTime())
+			entries, parseErr = parseGeminiSession(t.path, t.relPath, t.modTime)
 		case "Pi":
-			entries, newOffset, parseErr = parsePiTranscript(t.path, t.relPath, startOffset, t.info.ModTime())
+			entries, newOffset, parseErr = parsePiTranscript(t.path, t.relPath, startOffset, t.modTime)
 		}
 		if parseErr != nil {
 			continue
@@ -450,7 +808,7 @@ func (m *Manager) SyncLocalSessionLogs() (model.SessionSyncResult, error) {
 			}
 		}
 
-		_, _ = stateStmt.Exec(t.path, t.info.ModTime().UnixNano(), t.info.Size(), newOffset, nowUnix)
+		_, _ = stateStmt.Exec(t.path, t.modNano, t.fileSize, newOffset, nowUnix)
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -550,23 +908,13 @@ func parseSessionTimestamp(raw string, fallback time.Time) time.Time {
 	return time.Now()
 }
 
-func readJSONLLinesFromOffset(path string, startOffset int64, fn func(lineOffset int64, lineNum int, line []byte)) (int64, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return startOffset, err
-	}
-	defer f.Close()
+const maxZstdDecompressedBytes = 256 << 20 // 256 MiB safety cap per compressed rollout
 
-	if startOffset > 0 {
-		if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
-			return startOffset, err
-		}
-	}
-
-	reader := bufio.NewReaderSize(f, 64*1024)
+func readJSONLLinesFromReader(r io.Reader, startOffset int64, startLineNum int, fn func(lineOffset int64, lineNum int, line []byte)) (int64, error) {
+	reader := bufio.NewReaderSize(r, 64*1024)
 	curOffset := startOffset
 	newOffset := startOffset
-	lineNum := 0
+	lineNum := startLineNum
 
 	for {
 		raw, readErr := reader.ReadBytes('\n')
@@ -598,12 +946,138 @@ func readJSONLLinesFromOffset(path string, startOffset int64, fn func(lineOffset
 	return newOffset, nil
 }
 
-func parseAntigravityTranscript(path, surface string, startOffset int64, modTime time.Time) ([]syncedSessionEntry, int64, error) {
-	// Path format: ~/.gemini/<surface>/brain/<convID>/.system_generated/logs/transcript.jsonl
-	convID := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path))))
-	var entries []syncedSessionEntry
+func readJSONLLinesFromOffsetWithLineNum(path string, startOffset int64, startLineNum int, fn func(lineOffset int64, lineNum int, line []byte)) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return startOffset, err
+	}
+	defer f.Close()
 
-	newOffset, err := readJSONLLinesFromOffset(path, startOffset, func(lineOffset int64, lineNum int, line []byte) {
+	if startOffset > 0 {
+		if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
+			return startOffset, err
+		}
+	}
+
+	return readJSONLLinesFromReader(f, startOffset, startLineNum, fn)
+}
+
+func readJSONLLinesFromOffset(path string, startOffset int64, fn func(lineOffset int64, lineNum int, line []byte)) (int64, error) {
+	return readJSONLLinesFromOffsetWithLineNum(path, startOffset, 0, fn)
+}
+
+// chunkStreamReader streams ordered byte-slice chunk files sequentially as a single contiguous
+// reader, keeping at most one file descriptor open at a time.
+type chunkStreamReader struct {
+	paths     []string
+	idx       int
+	cur       *os.File
+	curOffset int64
+}
+
+func openChunkStreamFromOffset(chunkPaths []string, startOffset int64) (*chunkStreamReader, error) {
+	remaining := startOffset
+	startIdx := len(chunkPaths)
+	firstSeek := int64(0)
+	for i, p := range chunkPaths {
+		info, err := os.Stat(p)
+		if err != nil {
+			return nil, err
+		}
+		sz := info.Size()
+		if remaining >= sz && remaining > 0 {
+			remaining -= sz
+			continue
+		}
+		startIdx = i
+		firstSeek = remaining
+		break
+	}
+	return &chunkStreamReader{
+		paths:     chunkPaths[startIdx:],
+		curOffset: firstSeek,
+	}, nil
+}
+
+func (r *chunkStreamReader) Read(p []byte) (int, error) {
+	for {
+		if r.cur == nil {
+			if r.idx >= len(r.paths) {
+				return 0, io.EOF
+			}
+			f, err := os.Open(r.paths[r.idx])
+			if err != nil {
+				return 0, err
+			}
+			if r.idx == 0 && r.curOffset > 0 {
+				if _, err := f.Seek(r.curOffset, io.SeekStart); err != nil {
+					_ = f.Close()
+					return 0, err
+				}
+			}
+			r.cur = f
+		}
+		n, err := r.cur.Read(p)
+		if err == io.EOF {
+			_ = r.cur.Close()
+			r.cur = nil
+			r.idx++
+			if n > 0 {
+				return n, nil
+			}
+			continue
+		}
+		return n, err
+	}
+}
+
+func (r *chunkStreamReader) Close() error {
+	if r.cur != nil {
+		err := r.cur.Close()
+		r.cur = nil
+		return err
+	}
+	return nil
+}
+
+func readZstdJSONLLines(path string, fn func(lineOffset int64, lineNum int, line []byte)) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+
+	dec, err := zstd.NewReader(f, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(128<<20))
+	if err != nil {
+		return 0, err
+	}
+	defer dec.Close()
+
+	return readJSONLLinesFromReader(io.LimitReader(dec, maxZstdDecompressedBytes), 0, 0, fn)
+}
+
+func extractAntigravityConvID(path string) string {
+	dir := filepath.Dir(filepath.Clean(path))
+	for {
+		if filepath.Base(dir) == ".system_generated" {
+			parent := filepath.Dir(dir)
+			base := filepath.Base(parent)
+			if base != "" && base != "." && base != string(filepath.Separator) {
+				return base
+			}
+			break
+		}
+		next := filepath.Dir(dir)
+		if next == dir {
+			break
+		}
+		dir = next
+	}
+	return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+}
+
+func makeAntigravityLineHandler(surface, convID string, modTime time.Time, entries *[]syncedSessionEntry) func(lineOffset int64, lineNum int, line []byte) {
+	return func(lineOffset int64, lineNum int, line []byte) {
 		var rec antigravityTranscriptLine
 		if json.Unmarshal(line, &rec) != nil {
 			return
@@ -616,7 +1090,7 @@ func parseAntigravityTranscript(path, surface string, startOffset int64, modTime
 		}
 		// In Antigravity transcript.jsonl, input_tokens is uncached/new input and cache_read_tokens is cached input.
 		promptTokens := rec.InputTokens + rec.CacheReadTokens
-		entries = append(entries, syncedSessionEntry{
+		*entries = append(*entries, syncedSessionEntry{
 			ExternalID:       fmt.Sprintf("antigravity:%s:%s:%d", surface, convID, rec.StepIndex),
 			Timestamp:        parseSessionTimestamp(rec.CreatedAt, modTime),
 			Client:           "Antigravity",
@@ -625,7 +1099,29 @@ func parseAntigravityTranscript(path, surface string, startOffset int64, modTime
 			CompletionTokens: rec.OutputTokens,
 			CachedTokens:     rec.CacheReadTokens,
 		})
-	})
+	}
+}
+
+func parseAntigravityTranscript(path, surface string, startOffset int64, modTime time.Time) ([]syncedSessionEntry, int64, error) {
+	// Path format: <root>/brain/<convID>/.system_generated/logs/transcript.jsonl
+	convID := extractAntigravityConvID(path)
+	var entries []syncedSessionEntry
+
+	newOffset, err := readJSONLLinesFromOffset(path, startOffset, makeAntigravityLineHandler(surface, convID, modTime, &entries))
+	return entries, newOffset, err
+}
+
+func parseAntigravityChunks(chunksDir string, chunkPaths []string, surface string, startOffset int64, modTime time.Time) ([]syncedSessionEntry, int64, error) {
+	// Path format: <root>/brain/<convID>/.system_generated/logs/chunks/transcript
+	convID := extractAntigravityConvID(chunksDir)
+	stream, err := openChunkStreamFromOffset(chunkPaths, startOffset)
+	if err != nil {
+		return nil, startOffset, err
+	}
+	defer stream.Close()
+
+	var entries []syncedSessionEntry
+	newOffset, err := readJSONLLinesFromReader(stream, startOffset, 0, makeAntigravityLineHandler(surface, convID, modTime, &entries))
 	return entries, newOffset, err
 }
 
@@ -682,18 +1178,21 @@ func parseClaudeTranscript(path string, startOffset int64, modTime time.Time) ([
 	return entries, newOffset, err
 }
 
-func findLastCodexModelBeforeOffset(path string, limitOffset int64) string {
+// scanCodexPrefixBeforeOffset scans [0, limitOffset) in a single pass to recover both the
+// last declared model and the exact line count preceding limitOffset so incremental .jsonl
+// syncs assign the exact same line numbers (and ExternalIDs) as full .jsonl.zst/copy reads.
+func scanCodexPrefixBeforeOffset(path string, limitOffset int64) (lastModel string, lineCount int) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	defer f.Close()
 
 	reader := bufio.NewReaderSize(io.LimitReader(f, limitOffset), 64*1024)
-	var lastModel string
 	for {
 		raw, readErr := reader.ReadBytes('\n')
 		if len(raw) > 0 {
+			lineCount++
 			var rec codexTranscriptLine
 			if json.Unmarshal(bytes.TrimSpace(raw), &rec) == nil {
 				if rec.Type == "turn_context" || rec.Type == "session_meta" {
@@ -708,17 +1207,26 @@ func findLastCodexModelBeforeOffset(path string, limitOffset int64) string {
 			break
 		}
 	}
-	return lastModel
+	return lastModel, lineCount
 }
 
 func parseCodexTranscript(path, relPath string, startOffset int64, modTime time.Time) ([]syncedSessionEntry, int64, error) {
 	var entries []syncedSessionEntry
 	var currentModel string
 	var prevTotal *codexTokenUsage
-	checkedPrefixModel := startOffset == 0
+	isZst := strings.HasSuffix(strings.ToLower(path), ".jsonl.zst")
+	startLineNum := 0
+	if isZst {
+		startOffset = 0
+	} else if startOffset > 0 {
+		currentModel, startLineNum = scanCodexPrefixBeforeOffset(path, startOffset)
+	}
 	slashRel := filepath.ToSlash(relPath)
+	if strings.HasSuffix(strings.ToLower(slashRel), ".jsonl.zst") {
+		slashRel = slashRel[:len(slashRel)-len(".zst")]
+	}
 
-	newOffset, err := readJSONLLinesFromOffset(path, startOffset, func(lineOffset int64, lineNum int, line []byte) {
+	handleLine := func(lineOffset int64, lineNum int, line []byte) {
 		var rec codexTranscriptLine
 		if json.Unmarshal(line, &rec) != nil {
 			return
@@ -771,10 +1279,6 @@ func parseCodexTranscript(path, relPath string, startOffset int64, modTime time.
 				return
 			}
 
-			if currentModel == "" && !checkedPrefixModel {
-				checkedPrefixModel = true
-				currentModel = findLastCodexModelBeforeOffset(path, startOffset)
-			}
 			mdl := currentModel
 			if mdl == "" {
 				mdl = "codex"
@@ -791,46 +1295,89 @@ func parseCodexTranscript(path, relPath string, startOffset int64, modTime time.
 				ReasoningTokens:  usage.ReasoningOutputTokens,
 			})
 		}
-	})
+	}
+
+	var newOffset int64
+	var err error
+	if isZst {
+		newOffset, err = readZstdJSONLLines(path, handleLine)
+	} else {
+		newOffset, err = readJSONLLinesFromOffsetWithLineNum(path, startOffset, startLineNum, handleLine)
+	}
 	return entries, newOffset, err
 }
 
-func parseOpenCodeMessage(path string, modTime time.Time) ([]syncedSessionEntry, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+func openCodeUnixMillis(v int64) int64 {
+	if v <= 0 {
+		return 0
 	}
+	switch {
+	case v >= 1_000_000_000_000_000_000:
+		return v / 1_000_000
+	case v >= 1_000_000_000_000_000:
+		return v / 1_000
+	case v >= 1_000_000_000_000:
+		return v
+	default:
+		return v * 1_000
+	}
+}
+
+func parseOpenCodeMessageData(fallbackID, rowType string, rowTimeCreated int64, data []byte, fallbackModTime time.Time) (syncedSessionEntry, bool) {
 	var msg opencodeMessageFile
 	if err := json.Unmarshal(data, &msg); err != nil {
-		return nil, err
+		return syncedSessionEntry{}, false
 	}
-	if msg.Role != "assistant" || msg.Tokens == nil {
-		return nil, nil
+	role := strings.ToLower(strings.TrimSpace(msg.Role))
+	rt := strings.ToLower(strings.TrimSpace(rowType))
+	isCountedTurn := role == "assistant" || rt == "assistant" || rt == "compaction"
+	if !isCountedTurn || msg.Tokens == nil {
+		return syncedSessionEntry{}, false
 	}
 	promptTokens := msg.Tokens.Input + msg.Tokens.Cache.Read + msg.Tokens.Cache.Write
-	completionTokens := msg.Tokens.Output
+	// OpenCode stores tokens.output and tokens.reasoning disjointly, while OpenLapwing tracks
+	// CompletionTokens as total completion (output + reasoning, matching parseGeminiSession and
+	// gateway adapters). Guard against any build where output already includes reasoning.
+	completionTokens := msg.Tokens.Output + msg.Tokens.Reasoning
+	if msg.Tokens.Total > 0 && promptTokens+msg.Tokens.Output == msg.Tokens.Total && msg.Tokens.Reasoning > 0 && msg.Tokens.Output >= msg.Tokens.Reasoning {
+		completionTokens = msg.Tokens.Output
+	}
 	if promptTokens == 0 && completionTokens == 0 {
-		return nil, nil
+		return syncedSessionEntry{}, false
 	}
 
-	mdl := msg.ModelID
+	mdl := strings.TrimSpace(msg.ModelID)
 	if mdl == "" {
-		mdl = msg.Model.ModelID
+		mdl = strings.TrimSpace(msg.Model.ModelID)
 	}
+	if mdl == "" {
+		mdl = strings.TrimSpace(msg.Model.ID)
+	}
+
 	id := strings.TrimSpace(msg.ID)
 	if id == "" {
-		id = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		id = strings.TrimSpace(fallbackID)
 	}
-	ts := modTime
-	if msg.Time.Created > 0 {
-		ts = time.UnixMilli(msg.Time.Created)
-	}
-	var durMs int64
-	if msg.Time.Created > 0 && msg.Time.Completed > msg.Time.Created {
-		durMs = msg.Time.Completed - msg.Time.Created
+	if id == "" {
+		return syncedSessionEntry{}, false
 	}
 
-	return []syncedSessionEntry{{
+	createdMs := openCodeUnixMillis(msg.Time.Created)
+	if createdMs <= 0 {
+		createdMs = openCodeUnixMillis(rowTimeCreated)
+	}
+	completedMs := openCodeUnixMillis(msg.Time.Completed)
+
+	ts := fallbackModTime
+	if createdMs > 0 {
+		ts = time.UnixMilli(createdMs)
+	}
+	var durMs int64
+	if createdMs > 0 && completedMs > createdMs {
+		durMs = completedMs - createdMs
+	}
+
+	return syncedSessionEntry{
 		ExternalID:       "opencode:" + id,
 		Timestamp:        ts,
 		Client:           "OpenCode",
@@ -840,7 +1387,261 @@ func parseOpenCodeMessage(path string, modTime time.Time) ([]syncedSessionEntry,
 		CachedTokens:     msg.Tokens.Cache.Read,
 		ReasoningTokens:  msg.Tokens.Reasoning,
 		DurationMs:       durMs,
-	}}, nil
+	}, true
+}
+
+func parseOpenCodeMessage(path string, modTime time.Time) ([]syncedSessionEntry, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	fallbackID := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	entry, ok := parseOpenCodeMessageData(fallbackID, "", 0, data, modTime)
+	if !ok {
+		return nil, nil
+	}
+	return []syncedSessionEntry{entry}, nil
+}
+
+func buildReadOnlySQLiteDSN(dbPath string, immutable bool) string {
+	absPath := filepath.Clean(dbPath)
+	if p, err := filepath.Abs(absPath); err == nil {
+		absPath = p
+	}
+	slashPath := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(slashPath, "/") {
+		slashPath = "/" + slashPath
+	}
+	q := "mode=ro&_pragma=busy_timeout(2000)&_pragma=query_only(ON)"
+	if immutable {
+		q += "&immutable=1"
+	}
+	u := url.URL{
+		Scheme:   "file",
+		Path:     slashPath,
+		RawQuery: q,
+	}
+	return u.String()
+}
+
+func openReadOnlySQLite(dbPath string) (*sql.DB, error) {
+	tryOpen := func(immutable bool) (*sql.DB, error) {
+		db, err := sql.Open("sqlite", buildReadOnlySQLiteDSN(dbPath, immutable))
+		if err != nil {
+			return nil, err
+		}
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+		var dummy int
+		if err := db.QueryRow(`SELECT 1 FROM sqlite_master LIMIT 1`).Scan(&dummy); err != nil && err != sql.ErrNoRows {
+			_ = db.Close()
+			return nil, err
+		}
+		return db, nil
+	}
+
+	walInfo, walErr := os.Stat(dbPath + "-wal")
+	_, shmErr := os.Stat(dbPath + "-shm")
+	if os.IsNotExist(walErr) && os.IsNotExist(shmErr) {
+		// Cleanly closed DB (no active WAL/SHM sidecars): open with immutable=1 first so
+		// SQLite does not create and leave behind empty -wal/-shm files on close.
+		if immDB, immErr := tryOpen(true); immErr == nil {
+			return immDB, nil
+		}
+		return tryOpen(false)
+	}
+
+	db, err := tryOpen(false)
+	if err == nil {
+		return db, nil
+	}
+	// If mode=ro failed and there is no non-empty -wal file, fall back to immutable=1.
+	if walErr != nil || walInfo.Size() == 0 {
+		if immDB, immErr := tryOpen(true); immErr == nil {
+			return immDB, nil
+		}
+	}
+	return nil, err
+}
+
+func inspectSQLiteTableColumns(db *sql.DB, tableName string) map[string]bool {
+	var found string
+	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, tableName).Scan(&found); err != nil || found == "" {
+		return nil
+	}
+	rows, err := db.Query(fmt.Sprintf(`PRAGMA table_info("%s")`, tableName))
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err == nil {
+			cols[strings.ToLower(name)] = true
+		}
+	}
+	return cols
+}
+
+func sqlNormalizeUnixMillisExpr(rawExpr string) string {
+	return fmt.Sprintf(`(CASE WHEN (%s) >= 1000000000000000000 THEN (%s) / 1000000 WHEN (%s) >= 1000000000000000 THEN (%s) / 1000 WHEN (%s) >= 1000000000000 THEN (%s) WHEN (%s) > 0 THEN (%s) * 1000 ELSE 0 END)`,
+		rawExpr, rawExpr, rawExpr, rawExpr, rawExpr, rawExpr, rawExpr, rawExpr)
+}
+
+func openCodeTableTSExprs(cols map[string]bool) (tsMsExpr, createdExpr string) {
+	hasUpdated := cols["time_updated"]
+	hasCreated := cols["time_created"]
+	var rawTS string
+	switch {
+	case hasUpdated && hasCreated:
+		rawTS = "COALESCE(time_updated, time_created, 0)"
+	case hasUpdated:
+		rawTS = "COALESCE(time_updated, 0)"
+	case hasCreated:
+		rawTS = "COALESCE(time_created, 0)"
+	default:
+		rawTS = ""
+	}
+	if rawTS == "" {
+		tsMsExpr = "0"
+	} else {
+		tsMsExpr = sqlNormalizeUnixMillisExpr(rawTS)
+	}
+	if hasCreated {
+		createdExpr = "COALESCE(time_created, 0)"
+	} else if rawTS != "" {
+		createdExpr = rawTS
+	} else {
+		createdExpr = "0"
+	}
+	return tsMsExpr, createdExpr
+}
+
+// readOpenCodeSQLiteEntries opens opencode.db strictly read-only and incrementally reads
+// assistant/compaction turns from session_message (v2) and message (v1) tables using
+// normalized millisecond time_updated high-water tracking.
+func readOpenCodeSQLiteEntries(dbPath string, highWater int64, fallbackModTime time.Time) ([]syncedSessionEntry, int64, error) {
+	db, err := openReadOnlySQLite(dbPath)
+	if err != nil {
+		return nil, highWater, err
+	}
+	defer db.Close()
+
+	smCols := inspectSQLiteTableColumns(db, "session_message")
+	msgCols := inspectSQLiteTableColumns(db, "message")
+	hasSessionMsg := smCols != nil && smCols["id"] && smCols["data"]
+	hasLegacyMsg := msgCols != nil && msgCols["id"] && msgCols["data"]
+	if !hasSessionMsg && !hasLegacyMsg {
+		return nil, highWater, nil
+	}
+
+	effectiveHighWater := openCodeUnixMillis(highWater)
+	if effectiveHighWater > 0 {
+		var maxDBTs int64
+		if hasSessionMsg {
+			tsMsExpr, _ := openCodeTableTSExprs(smCols)
+			if tsMsExpr != "0" {
+				q := fmt.Sprintf(`SELECT COALESCE(MAX(%s), 0) FROM session_message`, tsMsExpr)
+				if smCols["type"] {
+					q += ` WHERE type IN ('assistant', 'compaction')`
+				}
+				var v int64
+				if db.QueryRow(q).Scan(&v) == nil && v > maxDBTs {
+					maxDBTs = v
+				}
+			}
+		}
+		if hasLegacyMsg {
+			tsMsExpr, _ := openCodeTableTSExprs(msgCols)
+			if tsMsExpr != "0" {
+				var v int64
+				if db.QueryRow(fmt.Sprintf(`SELECT COALESCE(MAX(%s), 0) FROM message`, tsMsExpr)).Scan(&v) == nil && v > maxDBTs {
+					maxDBTs = v
+				}
+			}
+		}
+		if maxDBTs < effectiveHighWater {
+			effectiveHighWater = 0
+		}
+	}
+
+	var entries []syncedSessionEntry
+	seenIDs := make(map[string]bool)
+	maxSeenTS := effectiveHighWater
+
+	queryTable := func(table string, cols map[string]bool, filterType bool) error {
+		tsMsExpr, createdExpr := openCodeTableTSExprs(cols)
+		typeExpr := "''"
+		var conds []string
+		var args []any
+
+		if filterType && cols["type"] {
+			typeExpr = "COALESCE(type, '')"
+			conds = append(conds, "type IN ('assistant', 'compaction')")
+		}
+		if tsMsExpr != "0" && effectiveHighWater > 0 {
+			conds = append(conds, tsMsExpr+" >= ?")
+			args = append(args, effectiveHighWater)
+		}
+
+		q := fmt.Sprintf(`SELECT id, %s, %s, %s, data FROM "%s"`, typeExpr, createdExpr, tsMsExpr, table)
+		if len(conds) > 0 {
+			q += " WHERE " + strings.Join(conds, " AND ")
+		}
+		if tsMsExpr != "0" {
+			q += fmt.Sprintf(" ORDER BY %s ASC, id ASC", tsMsExpr)
+		} else {
+			q += " ORDER BY id ASC"
+		}
+
+		rows, qErr := db.Query(q, args...)
+		if qErr != nil {
+			return qErr
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var id, rowType, dataStr string
+			var rowCreated, rowUpdatedMs int64
+			if scanErr := rows.Scan(&id, &rowType, &rowCreated, &rowUpdatedMs, &dataStr); scanErr != nil {
+				continue
+			}
+			if rowUpdatedMs > maxSeenTS {
+				maxSeenTS = rowUpdatedMs
+			}
+			id = strings.TrimSpace(id)
+			if id != "" && seenIDs[id] {
+				continue
+			}
+			entry, ok := parseOpenCodeMessageData(id, rowType, rowCreated, []byte(dataStr), fallbackModTime)
+			if !ok {
+				continue
+			}
+			if id != "" {
+				seenIDs[id] = true
+			}
+			entries = append(entries, entry)
+		}
+		return rows.Err()
+	}
+
+	if hasSessionMsg {
+		if err := queryTable("session_message", smCols, true); err != nil {
+			return nil, highWater, err
+		}
+	}
+	if hasLegacyMsg {
+		if err := queryTable("message", msgCols, false); err != nil {
+			return nil, highWater, err
+		}
+	}
+
+	return entries, maxSeenTS, nil
 }
 
 func parseGeminiSession(path, relPath string, modTime time.Time) ([]syncedSessionEntry, error) {
