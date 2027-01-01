@@ -1584,6 +1584,7 @@
     "update_gate_modal_title": "New model updates available",
     "update_gate_changes_title": "Latest model changes detected",
     "update_gate_notice_desc": "Free accounts include one initial sync for {{freeCount}} curated providers. Upgrade to FreeLLM Plus to sync these new model updates, unlock all {{totalCount}} curated providers, unlimited Vault sync, and daily auto-sync.",
+    "update_gate_notice_desc_claimed": "This account already claimed the initial free sync for {{freeCount}} curated providers on {{date}}. These are subsequent model updates—upgrade to FreeLLM Plus to sync them, unlock all {{totalCount}} curated providers, unlimited Vault sync, and daily auto-sync.",
     "update_gate_upgrade_btn": "Upgrade to Plus to Sync Now",
     "toast_catalog_up_to_date": "Synced free model directory is already up to date.",
     "toast_catalog_restored": "Re-imported your previously synced directory version.",

@@ -990,10 +990,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             {isPro
                               ? t('cloud.panel_vault_hint_pro')
                               : cloudAccount && typeof cloudAccount.vault_imported_count === 'number'
-                              ? t('cloud.panel_vault_hint_quota', {
-                                  used: cloudAccount.vault_imported_count,
-                                  limit: cloudAccount.vault_free_limit ?? 5,
-                                })
+                              ? (() => {
+                                  const vaultLimit =
+                                    cloudAccount.vault_free_limit && cloudAccount.vault_free_limit > 0
+                                      ? cloudAccount.vault_free_limit
+                                      : 5
+                                  return t('cloud.panel_vault_hint_quota', {
+                                    used: Math.min(Math.max(0, cloudAccount.vault_imported_count), vaultLimit),
+                                    limit: vaultLimit,
+                                  })
+                                })()
                               : t('cloud.panel_vault_hint', { limit: cloudAccount?.vault_free_limit ?? 5 })}
                           </p>
                         </div>

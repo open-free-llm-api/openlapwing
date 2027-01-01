@@ -1584,6 +1584,7 @@
     "update_gate_modal_title": "Neue Modell-Updates verfügbar",
     "update_gate_changes_title": "Aktuelle Modelländerungen erkannt",
     "update_gate_notice_desc": "Kostenlose Konten enthalten eine Erstsynchronisierung für {{freeCount}} kuratierte Anbieter. Upgrade auf FreeLLM Plus, um diese Modell-Updates zu synchronisieren und alle {{totalCount}} Anbieter, unbegrenzten Vault-Sync und täglichen Auto-Sync freizuschalten.",
+    "update_gate_notice_desc_claimed": "Dieses Konto hat die kostenlose Erstsynchronisierung für {{freeCount}} kuratierte Anbieter bereits am {{date}} eingelöst. Dies sind spätere Modell-Updates – upgrade auf FreeLLM Plus, um sie zu synchronisieren und alle {{totalCount}} Anbieter, unbegrenzten Vault-Sync und täglichen Auto-Sync freizuschalten.",
     "update_gate_upgrade_btn": "Auf Plus upgraden & jetzt syncen",
     "toast_catalog_up_to_date": "Das synchronisierte kostenlose Modellverzeichnis ist bereits aktuell.",
     "toast_catalog_restored": "Zuvor synchronisierte Verzeichnisversion neu importiert.",

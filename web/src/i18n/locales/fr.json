@@ -1584,6 +1584,7 @@
     "update_gate_modal_title": "Nouvelles mises à jour de modèles disponibles",
     "update_gate_changes_title": "Derniers changements de modèles détectés",
     "update_gate_notice_desc": "Les comptes gratuits incluent une première synchronisation pour {{freeCount}} fournisseurs sélectionnés. Passez à FreeLLM Plus pour synchroniser ces mises à jour de modèles, débloquer les {{totalCount}} fournisseurs sélectionnés, la synchronisation illimitée du Coffre et la synchronisation auto quotidienne.",
+    "update_gate_notice_desc_claimed": "Ce compte a déjà utilisé la première synchronisation gratuite du catalogue pour {{freeCount}} fournisseurs sélectionnés le {{date}}. Il s'agit de mises à jour de modèles ultérieures : passez à FreeLLM Plus pour les synchroniser, débloquer les {{totalCount}} fournisseurs sélectionnés, la synchronisation illimitée du Coffre et la synchronisation auto quotidienne.",
     "update_gate_upgrade_btn": "Passer à Plus pour synchroniser maintenant",
     "toast_catalog_up_to_date": "Le catalogue gratuit synchronisé est déjà à jour.",
     "toast_catalog_restored": "Votre version précédente du catalogue synchronisé a été réimportée.",

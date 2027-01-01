@@ -1584,6 +1584,7 @@
     "update_gate_modal_title": "Nieuwe modelupdates beschikbaar",
     "update_gate_changes_title": "Nieuwste modelwijzigingen gedetecteerd",
     "update_gate_notice_desc": "Gratis accounts bevatten één eerste synchronisatie voor {{freeCount}} samengestelde providers. Upgrade naar FreeLLM Plus om deze nieuwe modelupdates te synchroniseren, alle {{totalCount}} samengestelde providers te ontgrendelen, plus onbeperkte Vault-synchronisatie en dagelijkse automatische synchronisatie.",
+    "update_gate_notice_desc_claimed": "Dit account heeft de eerste gratis synchronisatie van de Catalogus voor {{freeCount}} samengestelde providers al op {{date}} geclaimd. Dit zijn latere modelupdates: upgrade naar FreeLLM Plus om ze te synchroniseren, alle {{totalCount}} samengestelde providers te ontgrendelen, plus onbeperkte Vault-synchronisatie en dagelijkse automatische synchronisatie.",
     "update_gate_upgrade_btn": "Upgrade naar Plus om nu te synchroniseren",
     "toast_catalog_up_to_date": "De gesynchroniseerde gratis modelcatalogus is al up-to-date.",
     "toast_catalog_restored": "Je eerder gesynchroniseerde catalogusversie is opnieuw geïmporteerd.",

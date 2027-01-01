@@ -1584,6 +1584,7 @@
     "update_gate_modal_title": "新しいモデル更新があります",
     "update_gate_changes_title": "最新のモデル変更を検出しました",
     "update_gate_notice_desc": "無料アカウントでは {{freeCount}} 件の厳選プロバイダーの初回同期を 1 回利用できます。FreeLLM Plus にアップグレードすると、これらの最新モデル更新の同期、全 {{totalCount}} 件の厳選プロバイダー、無制限の Vault 同期、毎日の自動同期が解放されます。",
+    "update_gate_notice_desc_claimed": "このアカウントは {{date}} に {{freeCount}} 件の厳選プロバイダーの初回無料同期を受け取り済みです。今回はその後のモデル更新のため、FreeLLM Plus にアップグレードすると最新更新の同期、全 {{totalCount}} 件の厳選プロバイダー、無制限の Vault 同期、毎日の自動同期が解放されます。",
     "update_gate_upgrade_btn": "Plus にアップグレードして今すぐ同期",
     "toast_catalog_up_to_date": "同期済みの無料モデルディレクトリはすでに最新です。",
     "toast_catalog_restored": "以前同期したディレクトリバージョンを再インポートしました。",

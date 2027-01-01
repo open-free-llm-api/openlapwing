@@ -57,7 +57,7 @@ type AccountState struct {
 	TotalModelCount          int           `json:"total_model_count,omitempty"`
 	VaultRequiresPlus        *bool         `json:"vault_requires_plus,omitempty"`
 	VaultFreeLimit           int           `json:"vault_free_limit,omitempty"`
-	VaultImportedCount       int           `json:"vault_imported_count,omitempty"`
+	VaultImportedCount       int           `json:"vault_imported_count"`
 	VaultImportedIDs         []string      `json:"vault_imported_ids,omitempty"`
 }
 
@@ -238,6 +238,9 @@ func (m *Manager) RefreshAccount(ctx context.Context) (*AccountState, error) {
 	}
 	if result.Account == nil {
 		return nil, fmt.Errorf("missing cloud account")
+	}
+	if result.VaultImportedCount < len(result.VaultImportedIDs) {
+		result.VaultImportedCount = len(result.VaultImportedIDs)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

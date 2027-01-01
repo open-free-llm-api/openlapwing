@@ -1584,6 +1584,7 @@
     "update_gate_modal_title": "有新的模型更新可用",
     "update_gate_changes_title": "偵測到最新模型變更",
     "update_gate_notice_desc": "免費帳號包含 {{freeCount}} 家精選供應商的一次初始同步。升級至 FreeLLM Plus 即可同步這些新模型更新，並解鎖全部 {{totalCount}} 家精選供應商、無限 Vault 同步與每日自動同步。",
+    "update_gate_notice_desc_claimed": "此帳號已於 {{date}} 領取過 {{freeCount}} 家免費供應商的首次同步。本次為後續模型變更，升級至 FreeLLM Plus 即可同步這些更新，並解鎖全部 {{totalCount}} 家精選供應商、無限 Vault 同步與每日自動同步。",
     "update_gate_upgrade_btn": "升級 Plus 立即同步",
     "toast_catalog_up_to_date": "已同步的免費模型目錄已是最新版本。",
     "toast_catalog_restored": "已重新匯入你先前同步的目錄版本。",

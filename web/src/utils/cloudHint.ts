@@ -23,6 +23,7 @@ export interface CloudHintState {
   vaultImportedCount: number
   vaultFreeLimit: number
   vaultLockedCount: number
+  hasServerVaultState?: boolean
   updatedAt: number
 }
 
@@ -42,6 +43,7 @@ export interface CloudHintCue {
   vaultFreeLimit: number
   vaultLockedCount: number
   localVaultCount: number
+  usedVaultCount: number
 }
 
 export interface CloudAccountResponse {
@@ -58,11 +60,10 @@ export function getCloudHintActor(session?: CloudSession | null): string {
 
 export function buildVaultHintFingerprint(
   vaultLockedCount: number,
-  vaultImportedCount: number,
-  localVaultCount: number
+  usedVaultCount: number
 ): string {
   const locked = Math.max(0, vaultLockedCount)
-  const used = Math.max(0, vaultImportedCount, localVaultCount)
+  const used = Math.max(0, usedVaultCount)
   return `locked:${locked}:used:${used}`
 }
 
@@ -108,6 +109,7 @@ export function readCloudHintState(userId?: string): CloudHintState | null {
         typeof parsed.vaultLockedCount === 'number' && parsed.vaultLockedCount > 0
           ? parsed.vaultLockedCount
           : 0,
+      hasServerVaultState: Boolean(parsed.hasServerVaultState),
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
     }
   } catch {
@@ -133,6 +135,7 @@ export function saveCloudHintState(
         ? patch.vaultFreeLimit
         : prev?.vaultFreeLimit ?? 5,
     vaultLockedCount: patch.vaultLockedCount ?? prev?.vaultLockedCount ?? 0,
+    hasServerVaultState: patch.hasServerVaultState ?? prev?.hasServerVaultState ?? false,
     updatedAt: patch.updatedAt ?? Date.now(),
   }
   try {
@@ -191,17 +194,20 @@ export function updateCloudHintFromAccount(
       : prev?.vaultFreeLimit ?? 5
   patch.vaultFreeLimit = limit
 
+  const countFromField =
+    typeof account.vault_imported_count === 'number' ? account.vault_imported_count : undefined
+  const countFromIds = Array.isArray(account.vault_imported_ids)
+    ? account.vault_imported_ids.length
+    : undefined
   const importedCount =
-    typeof account.vault_imported_count === 'number'
-      ? account.vault_imported_count
-      : Array.isArray(account.vault_imported_ids)
-      ? account.vault_imported_ids.length
+    typeof countFromField === 'number' || typeof countFromIds === 'number'
+      ? Math.max(countFromField ?? 0, countFromIds ?? 0)
+      : typeof account.vault_free_limit === 'number' && account.vault_free_limit > 0
+      ? 0
       : undefined
   if (typeof importedCount === 'number') {
     patch.vaultImportedCount = Math.max(0, importedCount)
-    if (importedCount < limit && prev?.vaultLockedCount) {
-      patch.vaultLockedCount = 0
-    }
+    patch.hasServerVaultState = true
   }
 
   return saveCloudHintState(actor, patch)
@@ -227,6 +233,7 @@ export function updateCloudHintFromVaultPreview(
     vaultFreeLimit: limit,
     vaultImportedCount: boundSet.size,
     vaultLockedCount: lockedCount,
+    hasServerVaultState: true,
     updatedAt: Date.now(),
   })
 }
@@ -391,23 +398,26 @@ export function deriveCloudHintCue(params: {
   const vaultLockedCount = state?.vaultLockedCount ?? 0
   const addedModelsCount = state?.addedModelsCount ?? 0
   const deprecatedModelsCount = state?.deprecatedModelsCount ?? 0
+  const effectiveVaultUsed = state?.hasServerVaultState
+    ? vaultImportedCount
+    : Math.max(vaultImportedCount, localVaultCount)
 
   let candidate: CloudHintCue | null = null
 
   if (
     vaultLockedCount > 0 ||
-    (vaultFreeLimit > 0 && vaultImportedCount >= vaultFreeLimit) ||
-    (vaultFreeLimit > 0 && localVaultCount >= vaultFreeLimit)
+    (vaultFreeLimit > 0 && effectiveVaultUsed >= vaultFreeLimit)
   ) {
     candidate = {
       reason: 'vault_limit',
-      fingerprint: buildVaultHintFingerprint(vaultLockedCount, vaultImportedCount, localVaultCount),
+      fingerprint: buildVaultHintFingerprint(vaultLockedCount, effectiveVaultUsed),
       addedModelsCount,
       deprecatedModelsCount,
       vaultImportedCount,
       vaultFreeLimit,
       vaultLockedCount,
       localVaultCount,
+      usedVaultCount: effectiveVaultUsed,
     }
   } else if (
     Boolean(session.catalog_claimed) &&
@@ -427,6 +437,7 @@ export function deriveCloudHintCue(params: {
       vaultFreeLimit,
       vaultLockedCount,
       localVaultCount,
+      usedVaultCount: effectiveVaultUsed,
     }
   }
 

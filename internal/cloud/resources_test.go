@@ -921,3 +921,45 @@ func TestReportFunnelEventAuthAndSessionIsolation(t *testing.T) {
 		t.Fatalf("timeout mutated local session: %+v", st)
 	}
 }
+
+func TestAccountStateSerializesZeroVaultImportedCount(t *testing.T) {
+	raw, err := json.Marshal(AccountState{
+		Account:            &CloudAccount{ID: "u-free", Plan: "free"},
+		CatalogClaimed:     true,
+		VaultFreeLimit:     5,
+		VaultImportedCount: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"vault_imported_count":0`) {
+		t.Fatalf("expected explicit zero vault_imported_count in JSON, got %s", string(raw))
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	val, exists := decoded["vault_imported_count"]
+	if !exists || val != float64(0) {
+		t.Fatalf("expected vault_imported_count key with value 0, got exists=%v val=%#v", exists, val)
+	}
+}
+
+func TestRefreshAccountNormalizesVaultImportedCountFromIDs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"account":{"id":"u-free","plan":"free"},"catalog_claimed":true,"vault_free_limit":5,"vault_imported_ids":["k1","k2"]}`)
+	}))
+	defer srv.Close()
+	m := NewManager(openTestDB(t), srv.Client())
+	m.SetBaseURL(srv.URL)
+	m.session = Session{LoggedIn: true, Token: "fixture", UserID: "u-free"}
+
+	state, err := m.RefreshAccount(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.VaultImportedCount != 2 {
+		t.Fatalf("expected VaultImportedCount normalized to 2 from vault_imported_ids, got %d", state.VaultImportedCount)
+	}
+}

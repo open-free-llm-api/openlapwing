@@ -40,13 +40,15 @@ export const CloudAccountMenu: React.FC<Props> = ({
   const loggedIn = !!session?.logged_in
   const activeHint = loggedIn && !session?.is_pro ? hintCue || null : null
   const shortDate = formatShortDate(session?.catalog_version)
+  const vaultCapLimit = activeHint?.vaultFreeLimit || 5
+  const vaultCapUsed = activeHint ? Math.min(activeHint.usedVaultCount, vaultCapLimit) : 0
   const hintSubtitle = activeHint
     ? activeHint.reason === 'vault_limit'
       ? activeHint.vaultLockedCount > 0
         ? t('cloud.hint_vault_locked', { count: activeHint.vaultLockedCount })
         : t('cloud.hint_vault_cap', {
-            used: Math.max(activeHint.vaultImportedCount, activeHint.localVaultCount),
-            limit: activeHint.vaultFreeLimit || 5,
+            used: vaultCapUsed,
+            limit: vaultCapLimit,
           })
       : activeHint.addedModelsCount > 0
       ? t('cloud.hint_catalog_updates_count', { count: activeHint.addedModelsCount })

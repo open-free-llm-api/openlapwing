@@ -1584,6 +1584,7 @@
     "update_gate_modal_title": "Yeni model güncellemeleri mevcut",
     "update_gate_changes_title": "En son model değişiklikleri algılandı",
     "update_gate_notice_desc": "Ücretsiz hesaplar {{freeCount}} seçkin sağlayıcı için bir ilk eşitleme içerir. Bu yeni model güncellemelerini eşitlemek, {{totalCount}} seçkin sağlayıcının tamamını, sınırsız Vault eşitlemeyi ve günlük otomatik eşitlemeyi açmak için FreeLLM Plus'a yükseltin.",
+    "update_gate_notice_desc_claimed": "Bu hesap, {{freeCount}} seçkin sağlayıcı için ücretsiz ilk eşitlemeyi {{date}} tarihinde zaten aldı. Bunlar sonraki model güncellemeleridir; eşitlemek, {{totalCount}} seçkin sağlayıcının tamamını, sınırsız Vault eşitlemeyi ve günlük otomatik eşitlemeyi açmak için FreeLLM Plus'a yükseltin.",
     "update_gate_upgrade_btn": "Şimdi Eşitlemek İçin Plus'a Yükselt",
     "toast_catalog_up_to_date": "Eşitlenen ücretsiz model dizini zaten güncel.",
     "toast_catalog_restored": "Daha önce eşitlenen dizin sürümünüz yeniden içe aktarıldı.",

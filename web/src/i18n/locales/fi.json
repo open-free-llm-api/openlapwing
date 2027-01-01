@@ -1584,6 +1584,7 @@
     "update_gate_modal_title": "Uusia mallipäivityksiä saatavilla",
     "update_gate_changes_title": "Uusimmat mallimuutokset havaittu",
     "update_gate_notice_desc": "Ilmaistiliin sisältyy yksi ensisynkronointi {{freeCount}} kuratoidulle palveluntarjoajalle. Päivitä FreeLLM Plussaan synkronoidaksesi nämä mallipäivitykset, avataksesi kaikki {{totalCount}} kuratoitua tarjoajaa, rajattoman Vault-synkronoinnin ja päivittäisen automaattisynkronoinnin.",
+    "update_gate_notice_desc_claimed": "Tämä tili on jo lunastanut ensimmäisen ilmaisen synkronoinnin {{freeCount}} kuratoidulle palveluntarjoajalle {{date}}. Nämä ovat myöhempiä mallipäivityksiä – päivitä FreeLLM Plussaan synkronoidaksesi ne, avataksesi kaikki {{totalCount}} kuratoitua tarjoajaa, rajattoman Vault-synkronoinnin ja päivittäisen automaattisynkronoinnin.",
     "update_gate_upgrade_btn": "Päivitä Plussaan ja synkronoi nyt",
     "toast_catalog_up_to_date": "Synkronoitu ilmaisten mallien hakemisto on jo ajan tasalla.",
     "toast_catalog_restored": "Aiemmin synkronoitu hakemistoversio tuotu uudelleen.",

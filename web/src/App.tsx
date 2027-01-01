@@ -223,10 +223,14 @@ export const App: React.FC = () => {
     }
   }, [cloudSession?.logged_in, cloudSession?.is_pro, cloudSession?.catalog_claimed, cloudSession?.user_id, cloudSession?.email, bumpCloudHint])
 
-  const localVaultCount = useMemo(
-    () => (gatewayConfig?.providers || []).filter((p) => p.source === 'freellm_vault').length,
-    [gatewayConfig?.providers]
-  )
+  const localVaultCount = useMemo(() => {
+    const uid = (cloudSession?.user_id || '').trim()
+    if (!uid) return 0
+    const prefix = `${uid}:`
+    return (gatewayConfig?.providers || []).filter(
+      (p) => p.source === 'freellm_vault' && (p.cloud_id || '').trim().startsWith(prefix)
+    ).length
+  }, [gatewayConfig?.providers, cloudSession?.user_id])
 
   const cloudHintCue = useMemo(() => {
     if (!cloudSession?.logged_in || cloudSession.is_pro) return null
@@ -247,17 +251,16 @@ export const App: React.FC = () => {
       const reason = explicitReason ?? cloudHintCue?.reason
       if (!reason) return
       const state = readCloudHintState(actor)
+      const effectiveVaultUsed = state?.hasServerVaultState
+        ? state.vaultImportedCount
+        : Math.max(state?.vaultImportedCount ?? 0, localVaultCount)
       const fingerprint =
         explicitFingerprint !== undefined
           ? explicitFingerprint
           : cloudHintCue && cloudHintCue.reason === reason
           ? cloudHintCue.fingerprint
           : reason === 'vault_limit'
-          ? buildVaultHintFingerprint(
-              state?.vaultLockedCount ?? 0,
-              state?.vaultImportedCount ?? 0,
-              localVaultCount
-            )
+          ? buildVaultHintFingerprint(state?.vaultLockedCount ?? 0, effectiveVaultUsed)
           : buildCatalogHintFingerprint(
               state?.catalogVersion || '',
               state?.addedModelsCount ?? 0,

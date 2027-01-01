@@ -69,6 +69,22 @@ function formatCatalogDate(version?: string): string {
   return m ? m[1] : version
 }
 
+function formatIsoDate(raw?: string): string {
+  if (!raw) return ''
+  const trimmed = raw.trim()
+  const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/)
+  if (!m) return ''
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  if (y < 2000 || y > 2100) return ''
+  const dt = new Date(Date.UTC(y, mo - 1, d))
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+    return ''
+  }
+  return `${m[1]}-${m[2]}-${m[3]}`
+}
+
 function isProviderFreeEligible(p: CloudResourcePreviewItem, freeSlugs?: string[]): boolean {
   if (typeof p.free_eligible === 'boolean') return p.free_eligible
   if (freeSlugs && freeSlugs.length > 0) {
@@ -333,7 +349,11 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     return []
   }
 
-  const loadPreview = async (forceRestore = false, preserveTab = false) => {
+  const loadPreview = async (
+    forceRestore = false,
+    preserveTab = false,
+    advanceIfCatalogBlocked = false
+  ) => {
     const reqId = ++reqIdRef.current
     setLoading(true)
     setPreviewReady(false)
@@ -444,6 +464,28 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       }
 
       let targetTab: 'vault' | 'catalog' = activeTabRef.current
+      const catalogClaimedFresh =
+        catalogSettled.status === 'fulfilled'
+          ? !!catalogSettled.value.catalog_claimed ||
+            !!acc.account_state?.catalog_claimed ||
+            !!acc.session?.catalog_claimed
+          : !!acc.account_state?.catalog_claimed || !!acc.session?.catalog_claimed
+      const catalogErrFresh =
+        catalogSettled.status === 'rejected' ? (catalogSettled.reason as CloudImportError) : null
+      const catalogErrIsPlusSelected =
+        catalogErrFresh?.code === 'pro_required' && catalogErrFresh?.reason === 'plus_provider_selected'
+      const catalogErrIsUpdateBlocked =
+        catalogErrFresh?.code === 'pro_required' &&
+        !catalogErrIsPlusSelected &&
+        catalogErrFresh?.has_catalog_changes !== false
+      const catalogBlockedFresh =
+        !forceRestore &&
+        !isProNow &&
+        catalogClaimedFresh &&
+        (catalogErrIsUpdateBlocked ||
+          (catalogSettled.status === 'fulfilled' && catalogSettled.value.has_catalog_changes === true) ||
+          acc.account_state?.has_catalog_changes === true)
+
       if (forceRestore) {
         targetTab = 'catalog'
       } else if (!preserveTab) {
@@ -456,6 +498,15 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
           // Default left-to-right 2-step flow: Step 1 (Catalog) -> Step 2 (Vault Keys)
           targetTab = 'catalog'
         }
+      } else if (
+        advanceIfCatalogBlocked &&
+        activeTabRef.current === 'catalog' &&
+        !catalogErrIsPlusSelected &&
+        (catalogBlockedFresh || nextCatalogSel.length === 0) &&
+        nextVaultSel.length > 0
+      ) {
+        // Returning from Dashboard after saving Vault keys when Step 1 is update-blocked or has no selectable items -> jump to Step 2
+        targetTab = 'vault'
       }
       setActiveTab(targetTab)
 
@@ -522,7 +573,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     const onFocus = () => {
       if (!openedDashboardRef.current) return
       openedDashboardRef.current = false
-      void loadPreview(false, true)
+      void loadPreview(false, true, true)
     }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
@@ -551,6 +602,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     !!preview?.catalog_claimed ||
     !!account?.catalog_claimed ||
     !!liveSession?.catalog_claimed
+  const claimedDate = useMemo(() => formatIsoDate(account?.claimed_at), [account?.claimed_at])
 
   const catalogDelta = useMemo(() => {
     const list = preview?.providers || []
@@ -710,7 +762,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     return { newCount, updatedCount, existingCount, customCount, plusLockedCount, total: list.length }
   }, [preview, mode, isRestoreMode, isCatalogFreeFirstClaim, freeSlugs])
 
-  // In Branch 2 (free claimed, zero changes), count ONLY free-eligible channels missing locally
+  // In Branch 2 (free claimed, zero changes) and Branch 4 (update blocked), count ONLY free-eligible channels missing locally
   const freeLocallyRemovedCount = useMemo(() => {
     if (mode !== 'catalog' || !preview?.providers?.length) return 0
     return preview.providers.filter(
@@ -1740,15 +1792,28 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                   <Sparkles className="w-4 h-4 text-label-violet-600 shrink-0 mt-0.5" />
                   <div className="space-y-1.5">
                     <p className="text-xs leading-relaxed text-label-slate-700">
-                      {t('cloud.update_gate_notice_desc', {
-                        freeCount: freeProviderCount,
-                        totalCount: totalProviderCount,
-                      })}
+                      {claimedDate
+                        ? t('cloud.update_gate_notice_desc_claimed', {
+                            date: claimedDate,
+                            freeCount: freeProviderCount,
+                            totalCount: totalProviderCount,
+                          })
+                        : t('cloud.update_gate_notice_desc', {
+                            freeCount: freeProviderCount,
+                            totalCount: totalProviderCount,
+                          })}
                     </p>
                     <p className="text-[11px] leading-relaxed text-label-slate-500">{msg('keep_local')}</p>
                   </div>
                 </div>
               </div>
+
+              {freeLocallyRemovedCount > 0 && (
+                <div className="flex items-start gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-2.5 text-xs text-label-slate-600">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-label-slate-400" />
+                  <span>{t('cloud.catalog_local_removed_hint', { count: freeLocallyRemovedCount })}</span>
+                </div>
+              )}
             </div>
           ) : preview ? (
             <>
@@ -1884,7 +1949,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                       <Lock className="w-3.5 h-3.5 text-label-violet-600 shrink-0" />
                       <span>
                         {t('cloud.vault_quota_title', {
-                          used: vaultUsedSlots,
+                          used: Math.min(vaultUsedSlots, vaultFreeLimit),
                           limit: vaultFreeLimit,
                         })}
                       </span>
@@ -2336,9 +2401,9 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void loadPreview(true)}
-                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-label-slate-400 hover:text-label-violet-700 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-label-slate-500 hover:text-label-violet-700 transition-colors cursor-pointer"
                 >
-                  <RefreshCw className="w-3 h-3" />
+                  <RefreshCw className="w-3.5 h-3.5" />
                   <span>{t('cloud.panel_restore_snapshot_no_updates')}</span>
                 </button>
               </div>

@@ -1584,6 +1584,7 @@
     "update_gate_modal_title": "Pembaruan model baru tersedia",
     "update_gate_changes_title": "Perubahan model terbaru terdeteksi",
     "update_gate_notice_desc": "Akun gratis mencakup satu sinkronisasi awal untuk {{freeCount}} penyedia terkurasi. Upgrade ke FreeLLM Plus untuk menyinkronkan pembaruan model baru ini, membuka semua {{totalCount}} penyedia terkurasi, sinkronisasi Vault tanpa batas, dan sinkronisasi otomatis harian.",
+    "update_gate_notice_desc_claimed": "Akun ini sudah mengklaim sinkronisasi awal gratis untuk {{freeCount}} penyedia terkurasi pada {{date}}. Ini adalah pembaruan model berikutnya—upgrade ke FreeLLM Plus untuk menyinkronkannya, membuka semua {{totalCount}} penyedia terkurasi, sinkronisasi Vault tanpa batas, dan sinkronisasi otomatis harian.",
     "update_gate_upgrade_btn": "Upgrade ke Plus untuk Sinkronkan Sekarang",
     "toast_catalog_up_to_date": "Direktori model gratis tersinkron sudah mutakhir.",
     "toast_catalog_restored": "Berhasil mengimpor ulang versi direktori yang sebelumnya disinkronkan.",
