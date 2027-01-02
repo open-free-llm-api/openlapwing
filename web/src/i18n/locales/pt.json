@@ -1465,6 +1465,7 @@
     "panel_auto": "Sincronização automática",
     "panel_auto_hint": "Desativada por padrão. Atualiza automaticamente o diretório e as chaves do Vault importadas desta conta uma vez a cada 24 horas após a última sincronização.",
     "panel_last_sync": "Última importação / sincronização",
+    "modal_last_synced": "Última sincronização {{date}}",
     "panel_sync_now": "Sincronizar configuração em nuvem importada agora",
     "panel_logout": "Sair",
     "panel_keep_local": "Sair da conta ou ter a assinatura expirada não apaga configurações nem chaves importadas.",

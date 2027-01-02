@@ -1465,6 +1465,7 @@
     "panel_auto": "自動同步",
     "panel_auto_hint": "預設關閉。啟用後，將於距離上次同步滿 24 小時後自動更新目錄與此帳號已匯入的 Vault 金鑰。",
     "panel_last_sync": "上次匯入／同步",
+    "modal_last_synced": "上次同步 {{date}}",
     "panel_sync_now": "立即同步已匯入的雲端設定",
     "panel_logout": "登出",
     "panel_keep_local": "登出或會員到期不會刪除任何已匯入的設定或金鑰。",

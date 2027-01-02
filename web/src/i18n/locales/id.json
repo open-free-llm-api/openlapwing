@@ -1465,6 +1465,7 @@
     "panel_auto": "Sinkronisasi otomatis",
     "panel_auto_hint": "Nonaktif secara default. Otomatis memperbarui direktori dan kunci Vault yang diimpor akun ini setiap 24 jam setelah sinkronisasi terakhir.",
     "panel_last_sync": "Impor / sinkronisasi terakhir",
+    "modal_last_synced": "Terakhir disinkronkan {{date}}",
     "panel_sync_now": "Sinkronkan konfigurasi cloud yang diimpor sekarang",
     "panel_logout": "Keluar",
     "panel_keep_local": "Keluar atau langganan berakhir tidak akan menghapus pengaturan atau kunci yang sudah diimpor.",

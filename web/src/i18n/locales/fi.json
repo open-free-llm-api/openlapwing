@@ -1465,6 +1465,7 @@
     "panel_auto": "Automaattinen synkronointi",
     "panel_auto_hint": "Oletuksena pois päältä. Päivittää hakemiston ja tämän tilin tuodut Vault-avaimet automaattisesti 24 tunnin välein edellisestä synkronoinnista.",
     "panel_last_sync": "Viimeisin tuonti / synkronointi",
+    "modal_last_synced": "Viimeksi synkronoitu {{date}}",
     "panel_sync_now": "Synkronoi tuodut pilviasetukset nyt",
     "panel_logout": "Kirjaudu ulos",
     "panel_keep_local": "Uloskirjautuminen tai jäsenyyden päättyminen ei poista tuotuja asetuksia tai avaimia.",

@@ -1465,6 +1465,7 @@
     "panel_auto": "自动同步",
     "panel_auto_hint": "默认关闭。开启后在距上次同步满 24 小时后自动更新目录和本账号已导入的 Vault 密钥（不定点触发）。",
     "panel_last_sync": "最近导入 / 同步",
+    "modal_last_synced": "上次同步 {{date}}",
     "panel_sync_now": "立即同步已导入的云端配置",
     "panel_logout": "退出登录",
     "panel_keep_local": "退出或会员到期不会删除已导入的配置和密钥。",

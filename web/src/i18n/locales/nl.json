@@ -1465,6 +1465,7 @@
     "panel_auto": "Automatische synchronisatie",
     "panel_auto_hint": "Standaard uit. Werkt de catalogus en de geïmporteerde Vault-sleutels van dit account elke 24 uur na de laatste synchronisatie automatisch bij.",
     "panel_last_sync": "Laatste import / synchronisatie",
+    "modal_last_synced": "Laatst gesynchroniseerd {{date}}",
     "panel_sync_now": "Geïmporteerde cloudconfiguratie nu synchroniseren",
     "panel_logout": "Uitloggen",
     "panel_keep_local": "Uitloggen of een verlopen lidmaatschap verwijdert geen geïmporteerde instellingen of sleutels.",

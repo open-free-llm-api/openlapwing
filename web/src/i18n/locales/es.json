@@ -1465,6 +1465,7 @@
     "panel_auto": "Sincronización automática",
     "panel_auto_hint": "Desactivada por defecto. Actualiza automáticamente el directorio y las claves de Vault importadas de esta cuenta una vez cada 24 horas tras la última sincronización.",
     "panel_last_sync": "Última importación / sincronización",
+    "modal_last_synced": "Última sincronización {{date}}",
     "panel_sync_now": "Sincronizar ahora la configuración importada en la nube",
     "panel_logout": "Cerrar sesión",
     "panel_keep_local": "Cerrar sesión o que expire la suscripción no elimina los ajustes ni las claves importadas.",

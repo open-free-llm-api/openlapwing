@@ -1465,6 +1465,7 @@
     "panel_auto": "Automatische Synchronisierung",
     "panel_auto_hint": "Standardmäßig aus. Aktualisiert das Verzeichnis und die importierten Vault-Schlüssel dieses Kontos automatisch alle 24 Stunden nach dem letzten Sync.",
     "panel_last_sync": "Letzter Import / Sync",
+    "modal_last_synced": "Zuletzt synchronisiert {{date}}",
     "panel_sync_now": "Importierte Cloud-Konfiguration jetzt synchronisieren",
     "panel_logout": "Abmelden",
     "panel_keep_local": "Durch Abmelden oder ein abgelaufenes Abo werden importierte Einstellungen oder Schlüssel nicht gelöscht.",

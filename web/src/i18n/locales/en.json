@@ -1465,6 +1465,7 @@
     "panel_auto": "Automatic sync",
     "panel_auto_hint": "Off by default. Automatically updates the directory and this account’s imported Vault keys once every 24 hours after the last sync.",
     "panel_last_sync": "Last import / sync",
+    "modal_last_synced": "Last synced {{date}}",
     "panel_sync_now": "Sync imported cloud configuration now",
     "panel_logout": "Sign out",
     "panel_keep_local": "Signing out or an expired membership does not delete imported settings or keys.",

@@ -1465,6 +1465,7 @@
     "panel_auto": "Synchronisation automatique",
     "panel_auto_hint": "Désactivée par défaut. Met automatiquement à jour le catalogue et les clés du Coffre importées de ce compte toutes les 24 heures après la dernière synchronisation.",
     "panel_last_sync": "Dernier import / synchro",
+    "modal_last_synced": "Dernière synchronisation {{date}}",
     "panel_sync_now": "Synchroniser la configuration cloud importée maintenant",
     "panel_logout": "Se déconnecter",
     "panel_keep_local": "La déconnexion ou l'expiration d'un abonnement ne supprime ni les paramètres ni les clés importés.",

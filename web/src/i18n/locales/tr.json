@@ -1465,6 +1465,7 @@
     "panel_auto": "Otomatik eşitleme",
     "panel_auto_hint": "Varsayılan olarak kapalıdır. Son eşitlemeden sonra her 24 saatte bir dizini ve bu hesabın içe aktarılan Vault anahtarlarını otomatik günceller.",
     "panel_last_sync": "Son içe aktarma / eşitleme",
+    "modal_last_synced": "Son eşitleme {{date}}",
     "panel_sync_now": "İçe aktarılan bulut yapılandırmasını şimdi eşitle",
     "panel_logout": "Çıkış yap",
     "panel_keep_local": "Çıkış yapmak veya üyeliğin sona ermesi içe aktarılan ayarları veya anahtarları silmez.",

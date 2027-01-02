@@ -85,6 +85,58 @@ function formatIsoDate(raw?: string): string {
   return `${m[1]}-${m[2]}-${m[3]}`
 }
 
+function parseIsoDateCandidate(raw?: string): { date: string; ms: number } | null {
+  if (!formatIsoDate(raw) || !raw) return null
+  const trimmed = raw.trim()
+  if (trimmed.length === 10) {
+    const ms = Date.parse(`${trimmed}T00:00:00Z`)
+    if (!Number.isFinite(ms)) return null
+    return { date: trimmed, ms }
+  }
+  let normalized = trimmed
+    .replace(/^(\d{4}-\d{2}-\d{2})\s+/, '$1T')
+    .replace(/\s+([+-]\d{2}(?::?\d{2})?|Z)$/i, '$1')
+  if (/[+-]\d{2}$/.test(normalized)) {
+    normalized += ':00'
+  } else if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)) {
+    normalized += 'Z'
+  }
+  const ms = Date.parse(normalized)
+  if (!Number.isFinite(ms)) return null
+  const dt = new Date(ms)
+  if (Number.isNaN(dt.getTime())) return null
+  const date = formatIsoDate(dt.toISOString())
+  if (!date) return null
+  return { date, ms }
+}
+
+function parseUnixDateCandidate(raw?: number): { date: string; ms: number } | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return null
+  const ms = raw >= 1e11 ? raw : raw * 1000
+  if (!Number.isFinite(ms)) return null
+  const dt = new Date(ms)
+  if (Number.isNaN(dt.getTime())) return null
+  const date = formatIsoDate(dt.toISOString())
+  if (!date) return null
+  return { date, ms }
+}
+
+function resolveLatestSyncDate(
+  lastCatalogSyncAt?: string,
+  claimedAt?: string,
+  sessionLastSyncAt?: number
+): string {
+  const catalogCandidate = parseIsoDateCandidate(lastCatalogSyncAt)
+  const accountCandidate = catalogCandidate ?? parseIsoDateCandidate(claimedAt)
+  const sessionCandidate = parseUnixDateCandidate(sessionLastSyncAt)
+  if (accountCandidate && sessionCandidate) {
+    return sessionCandidate.ms > accountCandidate.ms
+      ? sessionCandidate.date
+      : accountCandidate.date
+  }
+  return accountCandidate?.date || sessionCandidate?.date || ''
+}
+
 function isProviderFreeEligible(p: CloudResourcePreviewItem, freeSlugs?: string[]): boolean {
   if (typeof p.free_eligible === 'boolean') return p.free_eligible
   if (freeSlugs && freeSlugs.length > 0) {
@@ -603,6 +655,17 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     !!account?.catalog_claimed ||
     !!liveSession?.catalog_claimed
   const claimedDate = useMemo(() => formatIsoDate(account?.claimed_at), [account?.claimed_at])
+  const lastSyncedDate = useMemo(
+    () =>
+      isLoggedIn
+        ? resolveLatestSyncDate(
+            account?.last_catalog_sync_at,
+            account?.claimed_at,
+            liveSession?.last_sync_at
+          )
+        : '',
+    [isLoggedIn, account?.last_catalog_sync_at, account?.claimed_at, liveSession?.last_sync_at]
+  )
 
   const catalogDelta = useMemo(() => {
     const list = preview?.providers || []
@@ -1288,6 +1351,20 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     onClose()
   }
 
+  const accountIdentity = (liveSession?.email || liveSession?.name || '').trim()
+  const subtitleDirectoryText = effectiveVersion
+    ? `${msg('directory_date')} ${formatCatalogDate(effectiveVersion)}`
+    : ''
+  const subtitleLastSyncedText = lastSyncedDate
+    ? t('cloud.modal_last_synced', { date: lastSyncedDate })
+    : ''
+  const subtitleItems = [
+    accountIdentity ? { key: 'account', text: accountIdentity } : null,
+    subtitleDirectoryText ? { key: 'directory', text: subtitleDirectoryText } : null,
+    subtitleLastSyncedText ? { key: 'last-synced', text: subtitleLastSyncedText } : null,
+  ].filter((item): item is { key: string; text: string } => item !== null)
+  const subtitleTooltip = subtitleItems.map((item) => item.text).join(' · ')
+
   return (
     <ModalSurface label={title} onDismiss={() => { if (!submitting) handleDismissWithoutUpgrade() }}>
       <div
@@ -1301,10 +1378,26 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-bold text-label-slate-900 truncate">{title}</h2>
             {isLoggedIn && !showUpgrade ? (
-              <p className="text-[11px] text-label-slate-400 truncate mt-0.5">
-                {liveSession?.email || liveSession?.name}
-                {effectiveVersion ? ` · ${msg('directory_date')} ${formatCatalogDate(effectiveVersion)}` : ''}
-              </p>
+              subtitleItems.length > 0 ? (
+                <div
+                  title={subtitleTooltip}
+                  className="mt-0.5 overflow-hidden min-w-0"
+                >
+                  <p className="-ms-3.5 flex flex-wrap items-center gap-y-0.5 text-[11px] text-label-slate-400 leading-snug">
+                    {subtitleItems.map((item) => (
+                      <span
+                        key={item.key}
+                        className="inline-flex items-center max-w-full min-w-0"
+                      >
+                        <span aria-hidden="true" className="w-3.5 text-center shrink-0">
+                          ·
+                        </span>
+                        <span className="truncate min-w-0">{item.text}</span>
+                      </span>
+                    ))}
+                  </p>
+                </div>
+              ) : null
             ) : !isLoggedIn && isUnauthPublicCatalog && effectiveVersion ? (
               <p className="text-[11px] text-label-slate-400 truncate mt-0.5">
                 {msg('directory_date')} {formatCatalogDate(effectiveVersion)}
@@ -1316,7 +1409,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
             disabled={submitting}
             onClick={handleDismissWithoutUpgrade}
             aria-label={msg('close')}
-            className="p-1.5 rounded-lg text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 transition-colors cursor-pointer disabled:opacity-40"
+            className="shrink-0 p-1.5 rounded-lg text-label-slate-400 hover:text-label-slate-700 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 transition-colors cursor-pointer disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>
