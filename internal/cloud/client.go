@@ -342,6 +342,9 @@ func (m *Manager) HandleCallback(ctx context.Context, code, state string) (Sessi
 	}
 	if isProPlan(sess.IsPro, sess.Plan) {
 		sess.IsPro = true
+		sess.AutoSync = true
+	} else {
+		sess.AutoSync = false
 	}
 
 	m.mu.Lock()

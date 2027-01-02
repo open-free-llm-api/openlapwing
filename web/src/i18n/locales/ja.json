@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "無料ディレクトリ受取済み",
     "panel_restore": "前回のディレクトリを再インポート",
     "panel_auto": "自動同期",
-    "panel_auto_hint": "デフォルトではオフです。前回の同期から 24 時間ごとに、ディレクトリとこのアカウントのインポート済み Vault キーを自動更新します。",
+    "panel_auto_hint": "Plus アカウントではデフォルトでオンです（いつでもオフにできます）。前回の同期から 24 時間経過後に、ディレクトリとインポート済み Vault キーを自動更新します（実行時刻は分散されます）。",
     "panel_last_sync": "最終インポート / 同期",
     "modal_last_synced": "最終同期 {{date}}",
     "panel_sync_now": "インポート済みクラウド設定を今すぐ同期",
@@ -1503,6 +1503,7 @@
     "panel_empty": "インポート可能なプロバイダーがありません。",
     "panel_vault_empty_title": "FreeLLM Vault に API キーがまだありません",
     "panel_vault_empty_desc": "まず FreeLLM ダッシュボードで無料または有料の API キーを追加してください。その後ここに戻って「一覧を更新」をクリックするとローカルへ同期できます。",
+    "panel_vault_empty_desc_free": "無料プランで最大 {{limit}} 個のクラウド API キーを無料同期できます（Plus 不要）。FreeLLM クラウドに保存するとワンクリックでインポートできます。",
     "panel_vault_empty_cta": "ダッシュボードで API キーを追加",
     "panel_vault_empty_refresh": "一覧を更新",
     "panel_manage_vault": "Vault を管理",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "API キーを同期",
     "step_vault_ready_count": "{{count}} 件",
     "step_vault_none": "なし",
+    "step_vault_free_quota": "無料 {{limit}} 個",
     "step_skipped": "スキップ",
     "step_progress_1_of_2": "ステップ 1 / 2",
     "step_skip_catalog_btn": "ディレクトリをスキップ",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "前回同期した {{count}} 件のチャネルがローカルにありません（旧版）",
     "catalog_local_removed_inline_plain": "前回同期した {{count}} 件のチャネルがローカルにありません",
     "restore_previous_short_btn": "前回を復元",
-    "vault_nudge_compact": "クラウド Vault に API キーが未保存です — 保存すると端末間でワンクリック同期できます"
+    "vault_nudge_compact": "クラウド Vault に API キーが未保存です — 保存すると端末間でワンクリック同期できます",
+    "vault_nudge_compact_free": "無料プランでクラウド API キーを最大 {{limit}} 個同期可能（Plus 不要）— 保存していつでもインポート"
   },
   "routes": {
     "title": "ルート",

@@ -1573,7 +1573,9 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                 ) : null}
               </button>
 
-              <ArrowRight className="w-3.5 h-3.5 text-label-slate-300 shrink-0" aria-hidden="true" />
+              {isCatalogFreeFirstClaim && !showUpgrade && (
+                <ArrowRight className="w-3.5 h-3.5 text-label-slate-300 shrink-0" aria-hidden="true" />
+              )}
 
               <button
                 type="button"
@@ -1605,9 +1607,15 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                       : t('cloud.step_vault_ready_count', { count: vaultReadyCount })}
                   </span>
                 ) : vaultTotalCount === 0 ? (
-                  <span className="text-[10px] font-medium text-label-slate-400 shrink-0">
-                    {t('cloud.step_vault_none')}
-                  </span>
+                  !isPro ? (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-none bg-violet-50 text-label-violet-700 border border-violet-200/80 shrink-0">
+                      {t('cloud.step_vault_free_quota', { limit: cardVaultFreeLimit })}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-medium text-label-slate-400 shrink-0">
+                      {t('cloud.step_vault_none')}
+                    </span>
+                  )
                 ) : (
                   <span className="text-[10px] font-medium text-label-slate-400 shrink-0">
                     {t('cloud.tab_badge_unselected')}
@@ -2371,7 +2379,11 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                     </div>
                     <div className="space-y-1.5 max-w-sm mx-auto">
                       <p className="text-sm font-semibold text-label-slate-800">{t('cloud.panel_vault_empty_title')}</p>
-                      <p className="text-xs leading-relaxed text-label-slate-500">{t('cloud.panel_vault_empty_desc')}</p>
+                      <p className="text-xs leading-relaxed text-label-slate-500">
+                        {isLoggedIn && !isPro
+                          ? t('cloud.panel_vault_empty_desc_free', { limit: cardVaultFreeLimit })
+                          : t('cloud.panel_vault_empty_desc')}
+                      </p>
                     </div>
                     <div className="pt-1 flex items-center justify-center gap-2.5 flex-wrap">
                       <button
@@ -2408,8 +2420,17 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
           >
             <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-label-slate-500">
               <KeyRound className="w-3 h-3 text-label-slate-400 shrink-0" aria-hidden="true" />
-              <span className="truncate" title={t('cloud.vault_nudge_desc')}>
-                {t('cloud.vault_nudge_compact')}
+              <span
+                className="truncate"
+                title={
+                  !isPro
+                    ? t('cloud.vault_nudge_compact_free', { limit: cardVaultFreeLimit })
+                    : t('cloud.vault_nudge_desc')
+                }
+              >
+                {!isPro
+                  ? t('cloud.vault_nudge_compact_free', { limit: cardVaultFreeLimit })
+                  : t('cloud.vault_nudge_compact')}
               </span>
             </div>
             <button

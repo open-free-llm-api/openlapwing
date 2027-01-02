@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "Directorio gratuito obtenido",
     "panel_restore": "Volver a importar directorio anterior",
     "panel_auto": "Sincronización automática",
-    "panel_auto_hint": "Desactivada por defecto. Actualiza automáticamente el directorio y las claves de Vault importadas de esta cuenta una vez cada 24 horas tras la última sincronización.",
+    "panel_auto_hint": "Activada por defecto para Plus (se puede desactivar en cualquier momento). Actualiza automáticamente el directorio y tus claves de Vault importadas 24 h después de la última sincronización (de forma escalonada).",
     "panel_last_sync": "Última importación / sincronización",
     "modal_last_synced": "Última sincronización {{date}}",
     "panel_sync_now": "Sincronizar ahora la configuración importada en la nube",
@@ -1503,6 +1503,7 @@
     "panel_empty": "No hay proveedores disponibles para importar.",
     "panel_vault_empty_title": "Aún no tienes claves API en tu FreeLLM Vault",
     "panel_vault_empty_desc": "Añade primero tus claves API gratuitas o de pago en el panel de FreeLLM. Luego vuelve aquí o haz clic en Actualizar para sincronizarlas localmente.",
+    "panel_vault_empty_desc_free": "El plan gratuito sincroniza gratis hasta {{limit}} claves API en la nube (no requiere Plus). Guárdalas en FreeLLM Cloud para importarlas con un clic.",
     "panel_vault_empty_cta": "Añadir claves API en el panel",
     "panel_vault_empty_refresh": "Actualizar lista",
     "panel_manage_vault": "Gestionar Vault",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "Sincronizar claves",
     "step_vault_ready_count": "{{count}} listas",
     "step_vault_none": "Ninguna",
+    "step_vault_free_quota": "{{limit}} gratis",
     "step_skipped": "Omitido",
     "step_progress_1_of_2": "Paso 1 de 2",
     "step_skip_catalog_btn": "Omitir directorio",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "Faltan {{count}} canales sincronizados localmente (versión anterior)",
     "catalog_local_removed_inline_plain": "Faltan {{count}} canales sincronizados previamente en local",
     "restore_previous_short_btn": "Restaurar anterior",
-    "vault_nudge_compact": "Sin claves en Vault aún — guárdalas en la nube para sincronizar en 1 clic"
+    "vault_nudge_compact": "Sin claves en Vault aún — guárdalas en la nube para sincronizar en 1 clic",
+    "vault_nudge_compact_free": "El plan gratuito sincroniza hasta {{limit}} claves API en la nube (sin Plus) — guárdalas para importarlas cuando quieras"
   },
   "routes": {
     "title": "Rutas",

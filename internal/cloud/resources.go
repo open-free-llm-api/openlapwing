@@ -247,6 +247,7 @@ func (m *Manager) RefreshAccount(ctx context.Context) (*AccountState, error) {
 	if !m.session.LoggedIn || m.session.Token != reqToken || m.authEpoch != reqEpoch {
 		return nil, ErrSessionRevoked
 	}
+	wasPro := m.session.IsPro
 	a := result.Account
 	effectivePro := isProPlan(a.IsPro, a.Plan)
 	a.IsPro = effectivePro
@@ -256,6 +257,8 @@ func (m *Manager) RefreshAccount(ctx context.Context) (*AccountState, error) {
 	m.session.CatalogClaimed = result.CatalogClaimed
 	if !effectivePro {
 		m.session.AutoSync = false
+	} else if !wasPro {
+		m.session.AutoSync = true
 	}
 	if m.db != nil {
 		if err := saveSessionToDB(m.db, m.session); err != nil {

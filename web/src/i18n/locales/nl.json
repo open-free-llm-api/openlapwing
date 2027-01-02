@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "Gratis catalogus geclaimd",
     "panel_restore": "Vorige catalogus opnieuw importeren",
     "panel_auto": "Automatische synchronisatie",
-    "panel_auto_hint": "Standaard uit. Werkt de catalogus en de geïmporteerde Vault-sleutels van dit account elke 24 uur na de laatste synchronisatie automatisch bij.",
+    "panel_auto_hint": "Standaard ingeschakeld voor Plus (altijd uit te zetten). Werkt de catalogus en je geïmporteerde Vault-sleutels 24 uur na de laatste synchronisatie automatisch bij (gespreid).",
     "panel_last_sync": "Laatste import / synchronisatie",
     "modal_last_synced": "Laatst gesynchroniseerd {{date}}",
     "panel_sync_now": "Geïmporteerde cloudconfiguratie nu synchroniseren",
@@ -1503,6 +1503,7 @@
     "panel_empty": "Geen providers beschikbaar om te importeren.",
     "panel_vault_empty_title": "Nog geen API-sleutels in je FreeLLM Vault",
     "panel_vault_empty_desc": "Voeg eerst je gratis of betaalde API-sleutels toe op het FreeLLM Dashboard. Keer daarna terug of klik op Vernieuwen om ze lokaal te synchroniseren.",
+    "panel_vault_empty_desc_free": "Met het gratis abonnement synchroniseer je gratis tot {{limit}} cloud-API-sleutels (geen Plus nodig). Sla ze op in FreeLLM Cloud om ze met één klik te importeren.",
     "panel_vault_empty_cta": "API-sleutels toevoegen op Dashboard",
     "panel_vault_empty_refresh": "Lijst vernieuwen",
     "panel_manage_vault": "Vault beheren",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "API-sleutels synchroniseren",
     "step_vault_ready_count": "{{count}} gereed",
     "step_vault_none": "Geen",
+    "step_vault_free_quota": "{{limit}} gratis",
     "step_skipped": "Overgeslagen",
     "step_progress_1_of_2": "Stap 1 van 2",
     "step_skip_catalog_btn": "Catalogus overslaan",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "{{count}} gesyncte kanalen ontbreken lokaal (oude versie)",
     "catalog_local_removed_inline_plain": "{{count}} eerder gesyncte kanalen ontbreken lokaal",
     "restore_previous_short_btn": "Vorige herstellen",
-    "vault_nudge_compact": "Nog geen Vault-sleutels opgeslagen — bewaar ze in de cloud voor 1-klik sync"
+    "vault_nudge_compact": "Nog geen Vault-sleutels opgeslagen — bewaar ze in de cloud voor 1-klik sync",
+    "vault_nudge_compact_free": "Gratis tot {{limit}} cloud-API-sleutels synchroniseren (geen Plus nodig) — sla op om altijd te importeren"
   },
   "routes": {
     "title": "Routes",

@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "Free directory claimed",
     "panel_restore": "Re-import previous directory",
     "panel_auto": "Automatic sync",
-    "panel_auto_hint": "Off by default. Automatically updates the directory and this account’s imported Vault keys once every 24 hours after the last sync.",
+    "panel_auto_hint": "Enabled by default for Plus (can be turned off anytime). Automatically updates the directory and your imported Vault keys 24h after the last sync (staggered).",
     "panel_last_sync": "Last import / sync",
     "modal_last_synced": "Last synced {{date}}",
     "panel_sync_now": "Sync imported cloud configuration now",
@@ -1503,6 +1503,7 @@
     "panel_empty": "No providers available to import.",
     "panel_vault_empty_title": "No API keys in your FreeLLM Vault yet",
     "panel_vault_empty_desc": "Add your free or paid API keys on the FreeLLM Dashboard first. Return here or click Refresh to sync them locally.",
+    "panel_vault_empty_desc_free": "Free plan syncs up to {{limit}} cloud API keys for free (no Plus needed). Save them in FreeLLM Cloud to import with one click.",
     "panel_vault_empty_cta": "Add API keys on Dashboard",
     "panel_vault_empty_refresh": "Refresh list",
     "panel_manage_vault": "Manage Vault",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "Sync API Keys",
     "step_vault_ready_count": "{{count}} ready",
     "step_vault_none": "None",
+    "step_vault_free_quota": "{{limit}} free",
     "step_skipped": "Skipped",
     "step_progress_1_of_2": "Step 1 of 2",
     "step_skip_catalog_btn": "Skip Directory",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "{{count}} synced channel(s) missing locally (old version)",
     "catalog_local_removed_inline_plain": "{{count}} previously synced channel(s) missing locally",
     "restore_previous_short_btn": "Restore previous",
-    "vault_nudge_compact": "No Vault keys saved yet — save API keys in the cloud for 1-click device sync"
+    "vault_nudge_compact": "No Vault keys saved yet — save API keys in the cloud for 1-click device sync",
+    "vault_nudge_compact_free": "Free plan syncs up to {{limit}} cloud API keys (no Plus needed) — save to import anytime"
   },
   "routes": {
     "title": "Routes",

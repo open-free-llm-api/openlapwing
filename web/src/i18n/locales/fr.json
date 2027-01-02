@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "Catalogue gratuit récupéré",
     "panel_restore": "Réimporter le catalogue précédent",
     "panel_auto": "Synchronisation automatique",
-    "panel_auto_hint": "Désactivée par défaut. Met automatiquement à jour le catalogue et les clés du Coffre importées de ce compte toutes les 24 heures après la dernière synchronisation.",
+    "panel_auto_hint": "Activée par défaut pour Plus (désactivable à tout moment). Met automatiquement à jour le catalogue et vos clés du Coffre importées 24 h après la dernière synchronisation (de façon décalée).",
     "panel_last_sync": "Dernier import / synchro",
     "modal_last_synced": "Dernière synchronisation {{date}}",
     "panel_sync_now": "Synchroniser la configuration cloud importée maintenant",
@@ -1503,6 +1503,7 @@
     "panel_empty": "Aucun fournisseur disponible à importer.",
     "panel_vault_empty_title": "Aucune clé API dans votre Coffre FreeLLM pour le moment",
     "panel_vault_empty_desc": "Ajoutez d'abord vos clés API gratuites ou payantes sur le tableau de bord FreeLLM. Revenez ici ou cliquez sur Actualiser pour les synchroniser localement.",
+    "panel_vault_empty_desc_free": "L’offre gratuite synchronise gratuitement jusqu’à {{limit}} clés API cloud (sans Plus). Enregistrez-les dans FreeLLM Cloud pour les importer en un clic.",
     "panel_vault_empty_cta": "Ajouter des clés API sur le tableau de bord",
     "panel_vault_empty_refresh": "Actualiser la liste",
     "panel_manage_vault": "Gérer le Coffre",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "Synchroniser les clés",
     "step_vault_ready_count": "{{count}} prêtes",
     "step_vault_none": "Aucune",
+    "step_vault_free_quota": "{{limit}} gratuites",
     "step_skipped": "Ignoré",
     "step_progress_1_of_2": "Étape 1 sur 2",
     "step_skip_catalog_btn": "Ignorer le répertoire",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "{{count}} canal(aux) synchronisé(s) absent(s) localement (ancienne version)",
     "catalog_local_removed_inline_plain": "{{count}} canal(aux) précédemment synchronisé(s) absent(s) localement",
     "restore_previous_short_btn": "Restaurer l'ancien",
-    "vault_nudge_compact": "Aucune clé Vault enregistrée — sauvegardez vos clés dans le cloud pour synchroniser en 1 clic"
+    "vault_nudge_compact": "Aucune clé Vault enregistrée — sauvegardez vos clés dans le cloud pour synchroniser en 1 clic",
+    "vault_nudge_compact_free": "L’offre gratuite synchronise jusqu’à {{limit}} clés API cloud (sans Plus) — enregistrez-les pour les importer"
   },
   "routes": {
     "title": "Routes",

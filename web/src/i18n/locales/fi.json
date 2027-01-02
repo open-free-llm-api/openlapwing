@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "Ilmainen hakemisto lunastettu",
     "panel_restore": "Tuo aiempi hakemisto uudelleen",
     "panel_auto": "Automaattinen synkronointi",
-    "panel_auto_hint": "Oletuksena pois päältä. Päivittää hakemiston ja tämän tilin tuodut Vault-avaimet automaattisesti 24 tunnin välein edellisestä synkronoinnista.",
+    "panel_auto_hint": "Käytössä oletuksena Plus-tileillä (voi kytkeä pois milloin tahansa). Päivittää hakemiston ja tuodut Vault-avaimesi automaattisesti 24 h edellisestä synkronoinnista (porrastetusti).",
     "panel_last_sync": "Viimeisin tuonti / synkronointi",
     "modal_last_synced": "Viimeksi synkronoitu {{date}}",
     "panel_sync_now": "Synkronoi tuodut pilviasetukset nyt",
@@ -1503,6 +1503,7 @@
     "panel_empty": "Tuotavia palveluntarjoajia ei ole saatavilla.",
     "panel_vault_empty_title": "FreeLLM Vaultissasi ei ole vielä API-avaimia",
     "panel_vault_empty_desc": "Lisää ilmaiset tai maksulliset API-avaimesi ensin FreeLLM Dashboardissa. Palaa tänne tai napsauta Päivitä synkronoidaksesi ne paikallisesti.",
+    "panel_vault_empty_desc_free": "Ilmaistasolla synkronoit maksutta jopa {{limit}} pilvi-API-avainta (et tarvitse Plusia). Tallenna ne FreeLLM Cloudiin ja tuo yhdellä napsautuksella.",
     "panel_vault_empty_cta": "Lisää API-avaimia Dashboardissa",
     "panel_vault_empty_refresh": "Päivitä luettelo",
     "panel_manage_vault": "Hallitse Vaultia",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "Synkronoi API-avaimet",
     "step_vault_ready_count": "{{count}} valmiina",
     "step_vault_none": "Ei yhtään",
+    "step_vault_free_quota": "{{limit}} maksutonta",
     "step_skipped": "Ohitettu",
     "step_progress_1_of_2": "Vaihe 1 / 2",
     "step_skip_catalog_btn": "Ohita hakemisto",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "{{count}} aiemmin synkronoitua kanavaa puuttuu paikallisesti (vanha versio)",
     "catalog_local_removed_inline_plain": "{{count}} aiemmin synkronoitua kanavaa puuttuu paikallisesti",
     "restore_previous_short_btn": "Palauta aiempi",
-    "vault_nudge_compact": "Vaultissa ei ole vielä avaimia — tallenna pilveen yhden klikkauksen synkronointia varten"
+    "vault_nudge_compact": "Vaultissa ei ole vielä avaimia — tallenna pilveen yhden klikkauksen synkronointia varten",
+    "vault_nudge_compact_free": "Ilmaistasolla synkronoit jopa {{limit}} pilvi-API-avainta (ilman Plusia) — tallenna ja tuo milloin tahansa"
   },
   "routes": {
     "title": "Reitit",

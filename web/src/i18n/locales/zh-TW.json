@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "免費目錄領取日期",
     "panel_restore": "重新匯入先前目錄",
     "panel_auto": "自動同步",
-    "panel_auto_hint": "預設關閉。啟用後，將於距離上次同步滿 24 小時後自動更新目錄與此帳號已匯入的 Vault 金鑰。",
+    "panel_auto_hint": "Plus 帳號預設開啟（可隨時關閉）。開啟後將於距離上次同步滿 24 小時後自動更新目錄與此帳號已匯入的 Vault 金鑰（非定點觸發）。",
     "panel_last_sync": "上次匯入／同步",
     "modal_last_synced": "上次同步 {{date}}",
     "panel_sync_now": "立即同步已匯入的雲端設定",
@@ -1503,6 +1503,7 @@
     "panel_empty": "沒有可匯入的供應商。",
     "panel_vault_empty_title": "你的 FreeLLM Vault 中尚未儲存任何 API 金鑰",
     "panel_vault_empty_desc": "請先前往 FreeLLM 儀表板新增你的免費或付費 API 金鑰，完成後回到這裡或點擊「重新整理」即可同步至本機。",
+    "panel_vault_empty_desc_free": "免費版即可免費同步最多 {{limit}} 組雲端 API 金鑰（無需 Plus），在 FreeLLM 雲端儲存後即可一鍵匯入。",
     "panel_vault_empty_cta": "前往儀表板新增 API 金鑰",
     "panel_vault_empty_refresh": "重新整理清單",
     "panel_manage_vault": "管理 Vault",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "同步 API 金鑰",
     "step_vault_ready_count": "{{count}} 組就緒",
     "step_vault_none": "無",
+    "step_vault_free_quota": "免費 {{limit}} 組",
     "step_skipped": "已略過",
     "step_progress_1_of_2": "第 1 步，共 2 步",
     "step_skip_catalog_btn": "略過目錄",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "本機缺少 {{count}} 個先前同步的供應商（不含新模型）",
     "catalog_local_removed_inline_plain": "本機缺少 {{count}} 個先前同步的供應商",
     "restore_previous_short_btn": "恢復先前目錄",
-    "vault_nudge_compact": "雲端 Vault 尚無 API 金鑰，儲存後換機可一鍵同步"
+    "vault_nudge_compact": "雲端 Vault 尚無 API 金鑰，儲存後換機可一鍵同步",
+    "vault_nudge_compact_free": "免費版可同步 {{limit}} 組雲端 API 金鑰（無需 Plus），儲存後換機一鍵匯入"
   },
   "routes": {
     "title": "路由管理",

@@ -195,15 +195,15 @@ func TestCloudOAuthAndSyncFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleCallback failed: %v", err)
 	}
-	if !sess.LoggedIn || !sess.IsPro || sess.Email != "dev@freellm.net" {
+	if !sess.LoggedIn || !sess.IsPro || !sess.AutoSync || sess.Email != "dev@freellm.net" {
 		t.Fatalf("unexpected session: %+v", sess)
 	}
 
 	// Reload from SQLite to verify persistence
 	mgr2 := NewManager(db, srv.Client())
 	mgr2.SetBaseURL(srv.URL)
-	if st := mgr2.Status(); !st.LoggedIn || !st.IsPro {
-		t.Fatalf("expected persisted session in SQLite, got %+v", st)
+	if st := mgr2.Status(); !st.LoggedIn || !st.IsPro || !st.AutoSync {
+		t.Fatalf("expected persisted Plus session with AutoSync=true in SQLite, got %+v", st)
 	}
 
 	syncResp, notMod, err := mgr2.FetchSync(context.Background())

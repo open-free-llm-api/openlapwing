@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "Direktori gratis diklaim",
     "panel_restore": "Impor ulang direktori sebelumnya",
     "panel_auto": "Sinkronisasi otomatis",
-    "panel_auto_hint": "Nonaktif secara default. Otomatis memperbarui direktori dan kunci Vault yang diimpor akun ini setiap 24 jam setelah sinkronisasi terakhir.",
+    "panel_auto_hint": "Aktif secara default untuk Plus (dapat dimatikan kapan saja). Otomatis memperbarui direktori dan kunci Vault yang Anda impor 24 jam setelah sinkronisasi terakhir (bertahap).",
     "panel_last_sync": "Impor / sinkronisasi terakhir",
     "modal_last_synced": "Terakhir disinkronkan {{date}}",
     "panel_sync_now": "Sinkronkan konfigurasi cloud yang diimpor sekarang",
@@ -1503,6 +1503,7 @@
     "panel_empty": "Tidak ada penyedia yang tersedia untuk diimpor.",
     "panel_vault_empty_title": "Belum ada API Key di FreeLLM Vault Anda",
     "panel_vault_empty_desc": "Tambahkan API Key gratis atau berbayar Anda di Dasbor FreeLLM terlebih dahulu. Kembali ke sini atau klik Segarkan untuk menyinkronkannya ke perangkat lokal.",
+    "panel_vault_empty_desc_free": "Paket gratis dapat menyinkronkan hingga {{limit}} kunci API cloud secara gratis (tanpa Plus). Simpan di FreeLLM Cloud untuk impor sekali klik.",
     "panel_vault_empty_cta": "Tambah API Key di Dasbor",
     "panel_vault_empty_refresh": "Segarkan daftar",
     "panel_manage_vault": "Kelola Vault",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "Sinkronkan API Key",
     "step_vault_ready_count": "{{count}} siap",
     "step_vault_none": "Kosong",
+    "step_vault_free_quota": "{{limit}} gratis",
     "step_skipped": "Dilewati",
     "step_progress_1_of_2": "Langkah 1 dari 2",
     "step_skip_catalog_btn": "Lewati Direktori",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "{{count}} saluran tersinkron hilang di lokal (versi lama)",
     "catalog_local_removed_inline_plain": "{{count}} saluran yang sebelumnya disinkronkan hilang di lokal",
     "restore_previous_short_btn": "Pulihkan versi lama",
-    "vault_nudge_compact": "Belum ada kunci Vault tersimpan — simpan di cloud untuk sinkronisasi 1 klik"
+    "vault_nudge_compact": "Belum ada kunci Vault tersimpan — simpan di cloud untuk sinkronisasi 1 klik",
+    "vault_nudge_compact_free": "Paket gratis menyinkronkan hingga {{limit}} kunci API cloud (tanpa Plus) — simpan untuk impor kapan saja"
   },
   "routes": {
     "title": "Rute",

@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "Diretório gratuito resgatado",
     "panel_restore": "Reimportar diretório anterior",
     "panel_auto": "Sincronização automática",
-    "panel_auto_hint": "Desativada por padrão. Atualiza automaticamente o diretório e as chaves do Vault importadas desta conta uma vez a cada 24 horas após a última sincronização.",
+    "panel_auto_hint": "Ativada por padrão para Plus (pode ser desativada a qualquer momento). Atualiza automaticamente o diretório e suas chaves do Vault importadas 24 h após a última sincronização (em horários escalonados).",
     "panel_last_sync": "Última importação / sincronização",
     "modal_last_synced": "Última sincronização {{date}}",
     "panel_sync_now": "Sincronizar configuração em nuvem importada agora",
@@ -1503,6 +1503,7 @@
     "panel_empty": "Nenhum provedor disponível para importação.",
     "panel_vault_empty_title": "Ainda não há chaves de API no seu FreeLLM Vault",
     "panel_vault_empty_desc": "Adicione suas chaves de API gratuitas ou pagas no Painel do FreeLLM primeiro. Volte aqui ou clique em Atualizar para sincronizá-las localmente.",
+    "panel_vault_empty_desc_free": "O plano gratuito sincroniza gratuitamente até {{limit}} chaves de API na nuvem (sem precisar do Plus). Salve-as no FreeLLM Cloud para importar com um clique.",
     "panel_vault_empty_cta": "Adicionar chaves de API no Painel",
     "panel_vault_empty_refresh": "Atualizar lista",
     "panel_manage_vault": "Gerenciar Vault",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "Sincronizar chaves",
     "step_vault_ready_count": "{{count}} prontas",
     "step_vault_none": "Nenhuma",
+    "step_vault_free_quota": "{{limit}} grátis",
     "step_skipped": "Ignorado",
     "step_progress_1_of_2": "Etapa 1 de 2",
     "step_skip_catalog_btn": "Pular diretório",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "{{count}} canal(is) sincronizado(s) ausente(s) localmente (versão anterior)",
     "catalog_local_removed_inline_plain": "{{count}} canal(is) sincronizado(s) anteriormente ausente(s) localmente",
     "restore_previous_short_btn": "Restaurar anterior",
-    "vault_nudge_compact": "Nenhuma chave no Vault ainda — salve na nuvem para sincronizar em 1 clique"
+    "vault_nudge_compact": "Nenhuma chave no Vault ainda — salve na nuvem para sincronizar em 1 clique",
+    "vault_nudge_compact_free": "O plano gratuito sincroniza até {{limit}} chaves de API na nuvem (sem Plus) — salve para importar quando quiser"
   },
   "routes": {
     "title": "Rotas",

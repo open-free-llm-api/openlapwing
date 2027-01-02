@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "Kostenloses Verzeichnis abgerufen",
     "panel_restore": "Vorheriges Verzeichnis neu importieren",
     "panel_auto": "Automatische Synchronisierung",
-    "panel_auto_hint": "Standardmäßig aus. Aktualisiert das Verzeichnis und die importierten Vault-Schlüssel dieses Kontos automatisch alle 24 Stunden nach dem letzten Sync.",
+    "panel_auto_hint": "Für Plus standardmäßig aktiviert (jederzeit abschaltbar). Aktualisiert das Verzeichnis und deine importierten Vault-Schlüssel 24 Std. nach dem letzten Sync automatisch (zeitversetzt).",
     "panel_last_sync": "Letzter Import / Sync",
     "modal_last_synced": "Zuletzt synchronisiert {{date}}",
     "panel_sync_now": "Importierte Cloud-Konfiguration jetzt synchronisieren",
@@ -1503,6 +1503,7 @@
     "panel_empty": "Keine Anbieter zum Importieren verfügbar.",
     "panel_vault_empty_title": "Noch keine API-Schlüssel in deinem FreeLLM Vault",
     "panel_vault_empty_desc": "Füge zuerst deine kostenlosen oder kostenpflichtigen API-Schlüssel im FreeLLM Dashboard hinzu. Kehre dann hierher zurück oder klicke auf Aktualisieren.",
+    "panel_vault_empty_desc_free": "Der kostenlose Tarif synchronisiert bis zu {{limit}} Cloud-API-Schlüssel gratis (kein Plus nötig). In der FreeLLM Cloud speichern und mit einem Klick importieren.",
     "panel_vault_empty_cta": "API-Schlüssel im Dashboard hinzufügen",
     "panel_vault_empty_refresh": "Liste aktualisieren",
     "panel_manage_vault": "Vault verwalten",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "API-Schlüssel syncen",
     "step_vault_ready_count": "{{count}} bereit",
     "step_vault_none": "Keine",
+    "step_vault_free_quota": "{{limit}} gratis",
     "step_skipped": "Übersprungen",
     "step_progress_1_of_2": "Schritt 1 von 2",
     "step_skip_catalog_btn": "Verzeichnis überspringen",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "{{count}} synchronisierte Kanäle fehlen lokal (alte Version)",
     "catalog_local_removed_inline_plain": "{{count}} zuvor synchronisierte Kanäle fehlen lokal",
     "restore_previous_short_btn": "Vorherige laden",
-    "vault_nudge_compact": "Noch keine Vault-Schlüssel gespeichert — in der Cloud sichern für 1-Klick-Sync"
+    "vault_nudge_compact": "Noch keine Vault-Schlüssel gespeichert — in der Cloud sichern für 1-Klick-Sync",
+    "vault_nudge_compact_free": "Kostenlos bis zu {{limit}} Cloud-API-Schlüssel synchronisieren (ohne Plus) — speichern & jederzeit importieren"
   },
   "routes": {
     "title": "Routen",

@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "Ücretsiz dizin alındı",
     "panel_restore": "Önceki dizini yeniden içe aktar",
     "panel_auto": "Otomatik eşitleme",
-    "panel_auto_hint": "Varsayılan olarak kapalıdır. Son eşitlemeden sonra her 24 saatte bir dizini ve bu hesabın içe aktarılan Vault anahtarlarını otomatik günceller.",
+    "panel_auto_hint": "Plus için varsayılan olarak açıktır (istediğiniz zaman kapatılabilir). Son eşitlemeden 24 saat sonra dizini ve içe aktarılan Vault anahtarlarınızı otomatik olarak günceller (kademeli).",
     "panel_last_sync": "Son içe aktarma / eşitleme",
     "modal_last_synced": "Son eşitleme {{date}}",
     "panel_sync_now": "İçe aktarılan bulut yapılandırmasını şimdi eşitle",
@@ -1503,6 +1503,7 @@
     "panel_empty": "İçe aktarılabilecek sağlayıcı yok.",
     "panel_vault_empty_title": "FreeLLM Vault'unuzda henüz API Key yok",
     "panel_vault_empty_desc": "Önce FreeLLM Kontrol Paneli üzerinden ücretsiz veya ücretli API Key değerlerinizi ekleyin. Ardından buraya dönün veya yerelde eşitlemek için Yenile'ye tıklayın.",
+    "panel_vault_empty_desc_free": "Ücretsiz plan, {{limit}} adede kadar bulut API anahtarını ücretsiz eşitler (Plus gerekmez). Tek tıkla içe aktarmak için FreeLLM Cloud’a kaydedin.",
     "panel_vault_empty_cta": "Kontrol Panelinde API Key ekle",
     "panel_vault_empty_refresh": "Listeyi yenile",
     "panel_manage_vault": "Vault'u Yönet",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "API Key Eşitle",
     "step_vault_ready_count": "{{count}} hazır",
     "step_vault_none": "Yok",
+    "step_vault_free_quota": "{{limit}} ücretsiz",
     "step_skipped": "Atlandı",
     "step_progress_1_of_2": "Adım 1 / 2",
     "step_skip_catalog_btn": "Dizini Atla",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "Önceden eşitlenen {{count}} kanal yerelde eksik (eski sürüm)",
     "catalog_local_removed_inline_plain": "Önceden eşitlenen {{count}} kanal yerelde eksik",
     "restore_previous_short_btn": "Öncekini geri yükle",
-    "vault_nudge_compact": "Bulut Vault'ta henüz anahtar yok — tek tıkla eşitleme için anahtarlarınızı kaydedin"
+    "vault_nudge_compact": "Bulut Vault'ta henüz anahtar yok — tek tıkla eşitleme için anahtarlarınızı kaydedin",
+    "vault_nudge_compact_free": "Ücretsiz plan {{limit}} bulut API anahtarı eşitler (Plus gerekmez) — istediğiniz zaman içe aktarmak için kaydedin"
   },
   "routes": {
     "title": "Rotalar",

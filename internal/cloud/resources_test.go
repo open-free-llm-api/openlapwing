@@ -965,3 +965,136 @@ func TestRefreshAccountNormalizesVaultImportedCountFromIDs(t *testing.T) {
 		t.Fatalf("expected VaultImportedCount normalized to 2 from vault_imported_ids, got %d", state.VaultImportedCount)
 	}
 }
+
+func TestAutoSyncLifecycleTransitions(t *testing.T) {
+	var isPro atomic.Bool
+	var plan atomic.Value
+	plan.Store("pro")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/oauth/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":  "tok-" + plan.Load().(string),
+				"is_pro": isPro.Load(),
+				"plan":   plan.Load().(string),
+				"user": map[string]any{
+					"id":     "u-autosync",
+					"is_pro": isPro.Load(),
+					"plan":   plan.Load().(string),
+				},
+			})
+		case "/api/v1/gateway/account":
+			_ = json.NewEncoder(w).Encode(AccountState{
+				Account: &CloudAccount{
+					ID:    "u-autosync",
+					IsPro: isPro.Load(),
+					Plan:  plan.Load().(string),
+				},
+				CatalogClaimed: true,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	loginWith := func(m *Manager, proFlag bool, planName string) Session {
+		t.Helper()
+		isPro.Store(proFlag)
+		plan.Store(planName)
+		authURL, err := m.StartLogin("8399")
+		if err != nil {
+			t.Fatalf("StartLogin failed: %v", err)
+		}
+		parts := strings.Split(authURL, "state=")
+		if len(parts) < 2 {
+			t.Fatalf("missing state in authURL: %s", authURL)
+		}
+		state := strings.Split(parts[1], "&")[0]
+		sess, err := m.HandleCallback(context.Background(), "code-"+planName, state)
+		if err != nil {
+			t.Fatalf("HandleCallback failed: %v", err)
+		}
+		return sess
+	}
+
+	// 1. Plus OAuth login defaults AutoSync to true and persists across SQLite reload.
+	dbPlus := openTestDB(t)
+	mPlus := NewManager(dbPlus, srv.Client())
+	mPlus.SetBaseURL(srv.URL)
+	sessPlus := loginWith(mPlus, true, "pro")
+	if !sessPlus.IsPro || !sessPlus.AutoSync {
+		t.Fatalf("expected Plus login to return IsPro=true, AutoSync=true; got %+v", sessPlus)
+	}
+	reloadedPlus := NewManager(dbPlus, srv.Client())
+	if !reloadedPlus.Status().IsPro || !reloadedPlus.Status().AutoSync {
+		t.Fatalf("expected Plus login AutoSync=true persisted in SQLite; got %+v", reloadedPlus.Status())
+	}
+
+	// 2. Free OAuth login keeps AutoSync=false and persists across SQLite reload.
+	dbFree := openTestDB(t)
+	mFree := NewManager(dbFree, srv.Client())
+	mFree.SetBaseURL(srv.URL)
+	sessFree := loginWith(mFree, false, "free")
+	if sessFree.IsPro || sessFree.AutoSync {
+		t.Fatalf("expected Free login to have IsPro=false, AutoSync=false; got %+v", sessFree)
+	}
+	reloadedFree := NewManager(dbFree, srv.Client())
+	if reloadedFree.Status().IsPro || reloadedFree.Status().AutoSync {
+		t.Fatalf("expected Free login AutoSync=false persisted in SQLite; got %+v", reloadedFree.Status())
+	}
+
+	// 3. Free -> Plus upgrade via RefreshAccount automatically enables AutoSync=true and persists.
+	isPro.Store(true)
+	plan.Store("plus")
+	if _, err := mFree.RefreshAccount(context.Background()); err != nil {
+		t.Fatalf("RefreshAccount upgrade failed: %v", err)
+	}
+	if !mFree.Status().IsPro || !mFree.Status().AutoSync {
+		t.Fatalf("expected Free->Plus upgrade to enable AutoSync=true; got %+v", mFree.Status())
+	}
+	reloadedUpgraded := NewManager(dbFree, srv.Client())
+	if !reloadedUpgraded.Status().IsPro || !reloadedUpgraded.Status().AutoSync {
+		t.Fatalf("expected upgraded AutoSync=true persisted in SQLite; got %+v", reloadedUpgraded.Status())
+	}
+
+	// 4a. Plus user manually disables AutoSync -> subsequent RefreshAccount (still Plus) MUST NOT re-enable it.
+	if err := mFree.SetAutoSync(false); err != nil {
+		t.Fatalf("SetAutoSync(false) failed: %v", err)
+	}
+	if _, err := mFree.RefreshAccount(context.Background()); err != nil {
+		t.Fatalf("RefreshAccount while staying Plus failed: %v", err)
+	}
+	if !mFree.Status().IsPro || mFree.Status().AutoSync {
+		t.Fatalf("expected manual AutoSync=false to be preserved across Plus RefreshAccount; got %+v", mFree.Status())
+	}
+	reloadedOptOut := NewManager(dbFree, srv.Client())
+	reloadedOptOut.SetBaseURL(srv.URL)
+	if !reloadedOptOut.Status().IsPro || reloadedOptOut.Status().AutoSync {
+		t.Fatalf("expected manual AutoSync=false persisted across reload; got %+v", reloadedOptOut.Status())
+	}
+	if _, err := reloadedOptOut.RefreshAccount(context.Background()); err != nil {
+		t.Fatalf("RefreshAccount after reload failed: %v", err)
+	}
+	if reloadedOptOut.Status().AutoSync {
+		t.Fatalf("expected manual AutoSync=false to stay false after reload + RefreshAccount; got %+v", reloadedOptOut.Status())
+	}
+
+	// 4b. Re-enable AutoSync, then downgrade/expire to Free -> RefreshAccount MUST set AutoSync=false.
+	if err := reloadedOptOut.SetAutoSync(true); err != nil {
+		t.Fatalf("SetAutoSync(true) failed: %v", err)
+	}
+	isPro.Store(false)
+	plan.Store("free")
+	if _, err := reloadedOptOut.RefreshAccount(context.Background()); err != nil {
+		t.Fatalf("RefreshAccount downgrade failed: %v", err)
+	}
+	if reloadedOptOut.Status().IsPro || reloadedOptOut.Status().AutoSync {
+		t.Fatalf("expected downgrade to Free to disable AutoSync; got %+v", reloadedOptOut.Status())
+	}
+	reloadedExpired := NewManager(dbFree, srv.Client())
+	if reloadedExpired.Status().IsPro || reloadedExpired.Status().AutoSync {
+		t.Fatalf("expected downgraded AutoSync=false persisted in SQLite; got %+v", reloadedExpired.Status())
+	}
+}

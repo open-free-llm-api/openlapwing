@@ -1463,7 +1463,7 @@
     "panel_claimed_date": "已领取免费目录",
     "panel_restore": "重新导入上次目录",
     "panel_auto": "自动同步",
-    "panel_auto_hint": "默认关闭。开启后在距上次同步满 24 小时后自动更新目录和本账号已导入的 Vault 密钥（不定点触发）。",
+    "panel_auto_hint": "Plus 账号默认开启（可随时关闭）。开启后在距上次同步满 24 小时后自动更新目录和本账号已导入的 Vault 密钥（不定点触发）。",
     "panel_last_sync": "最近导入 / 同步",
     "modal_last_synced": "上次同步 {{date}}",
     "panel_sync_now": "立即同步已导入的云端配置",
@@ -1503,6 +1503,7 @@
     "panel_empty": "暂无可导入的渠道。",
     "panel_vault_empty_title": "FreeLLM Vault 中还没有保存 API 密钥",
     "panel_vault_empty_desc": "请先前往 FreeLLM 后台 Dashboard 添加你的免费或付费 API 密钥，保存后切回本窗口会自动刷新，也可点击下方刷新列表。",
+    "panel_vault_empty_desc_free": "免费版即可免费同步最多 {{limit}} 个云端 API 密钥（无需 Plus），在 FreeLLM 云端保存后即可一键导入。",
     "panel_vault_empty_cta": "前往 Dashboard 添加密钥",
     "panel_vault_empty_refresh": "刷新列表",
     "panel_manage_vault": "管理 Vault",
@@ -1633,6 +1634,7 @@
     "step_vault_label": "同步 API 密钥",
     "step_vault_ready_count": "{{count}} 个",
     "step_vault_none": "暂无",
+    "step_vault_free_quota": "免费 {{limit}} 个",
     "step_skipped": "已跳过",
     "step_progress_1_of_2": "第 1 步 / 共 2 步",
     "step_skip_catalog_btn": "跳过目录",
@@ -1663,7 +1665,8 @@
     "catalog_local_removed_inline": "本地缺少 {{count}} 个上次同步的渠道（不含新模型）",
     "catalog_local_removed_inline_plain": "本地缺少 {{count}} 个上次同步的渠道",
     "restore_previous_short_btn": "恢复上次目录",
-    "vault_nudge_compact": "云端 Vault 暂无 API 密钥，保存后换机可一键同步"
+    "vault_nudge_compact": "云端 Vault 暂无 API 密钥，保存后换机可一键同步",
+    "vault_nudge_compact_free": "免费版可同步 {{limit}} 个云端 API 密钥（无需 Plus），保存后换机一键导入"
   },
   "routes": {
     "title": "路由管理",

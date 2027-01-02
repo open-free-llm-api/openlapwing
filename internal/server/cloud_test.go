@@ -98,7 +98,7 @@ func TestServerCloudLoginSyncLogoutAndDeepLink(t *testing.T) {
 	parsedAuth, _ := url.Parse(loginRes.AuthURL)
 	state := parsedAuth.Query().Get("state")
 
-	// Login never mutates providers, including for Plus accounts.
+	// Login never mutates providers, including for Plus accounts, while Plus defaults AutoSync=true.
 	wCb := httptest.NewRecorder()
 	reqCb := httptest.NewRequest(http.MethodGet, "/api/cloud/callback?code=c1&state="+url.QueryEscape(state), nil)
 	reqCb.RemoteAddr = "127.0.0.1:12345"
@@ -106,8 +106,11 @@ func TestServerCloudLoginSyncLogoutAndDeepLink(t *testing.T) {
 	if wCb.Code != http.StatusOK {
 		t.Fatalf("callback failed: %d %s", wCb.Code, wCb.Body.String())
 	}
-	if len(srv.GetConfig().Providers) != 1 || srv.Cloud().Status().AutoSync {
-		t.Fatal("login silently modified configuration")
+	if len(srv.GetConfig().Providers) != 1 {
+		t.Fatal("login silently modified providers configuration")
+	}
+	if !srv.Cloud().Status().AutoSync {
+		t.Fatal("expected Plus login to enable AutoSync by default")
 	}
 	wSync := httptest.NewRecorder()
 	reqSync := httptest.NewRequest("POST", "/api/cloud/sync", strings.NewReader(`{}`))
@@ -1584,5 +1587,96 @@ func TestAPICloudFunnelEventGuardsDedupeAndAsync(t *testing.T) {
 	st := srv.Cloud().Status()
 	if !st.LoggedIn || st.UserID != "u2" || st.IsPro {
 		t.Fatalf("upstream 401/500 mutated local session: %+v", st)
+	}
+}
+
+func TestServerCloudAutoSyncDefaultsAndManualOptOut(t *testing.T) {
+	var isPro atomic.Bool
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plan := "free"
+		if isPro.Load() {
+			plan = "pro"
+		}
+		switch r.URL.Path {
+		case "/api/v1/oauth/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":  "tok-" + plan,
+				"is_pro": isPro.Load(),
+				"plan":   plan,
+				"user": map[string]any{
+					"id":     "u-http-autosync",
+					"is_pro": isPro.Load(),
+					"plan":   plan,
+				},
+			})
+		case "/api/v1/gateway/account":
+			_ = json.NewEncoder(w).Encode(cloud.AccountState{
+				Account: &cloud.CloudAccount{
+					ID:    "u-http-autosync",
+					IsPro: isPro.Load(),
+					Plan:  plan,
+				},
+				CatalogClaimed: true,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mock.Close()
+
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "gateway.db")
+	mm, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mm.Close()
+
+	srv := NewServer(&config.Config{Host: "127.0.0.1", Port: "8399", DBPath: dbPath}, nil, mm, mock.Client(), nil, filepath.Join(tmpDir, "config.toml"))
+	srv.Cloud().SetBaseURL(mock.URL)
+	handler := srv.Routes()
+
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:12345"
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+
+	// Free login keeps AutoSync=false.
+	loginURL, err := srv.Cloud().StartLogin("8399")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, _ := url.Parse(loginURL)
+	if _, err := srv.Cloud().HandleCallback(context.Background(), "code-free", parsed.Query().Get("state")); err != nil {
+		t.Fatal(err)
+	}
+	if srv.Cloud().Status().AutoSync {
+		t.Fatal("expected Free login to have AutoSync=false")
+	}
+
+	// Upgrade to Plus via GET /api/cloud/account turns AutoSync on automatically.
+	isPro.Store(true)
+	if w := call(http.MethodGet, "/api/cloud/account", ""); w.Code != http.StatusOK || !srv.Cloud().Status().AutoSync {
+		t.Fatalf("expected upgrade via /api/cloud/account to enable AutoSync, code=%d status=%+v", w.Code, srv.Cloud().Status())
+	}
+
+	// Manual disable via POST /api/cloud/preferences stays off across GET /api/cloud/account.
+	if w := call(http.MethodPost, "/api/cloud/preferences", `{"auto_sync":false}`); w.Code != http.StatusOK || srv.Cloud().Status().AutoSync {
+		t.Fatalf("expected manual disable to succeed, code=%d status=%+v", w.Code, srv.Cloud().Status())
+	}
+	if w := call(http.MethodGet, "/api/cloud/account", ""); w.Code != http.StatusOK || srv.Cloud().Status().AutoSync {
+		t.Fatalf("expected /api/cloud/account to respect manual AutoSync=false for Plus user, code=%d status=%+v", w.Code, srv.Cloud().Status())
+	}
+
+	// Re-enable, then expire to Free -> AutoSync becomes false.
+	if w := call(http.MethodPost, "/api/cloud/preferences", `{"auto_sync":true}`); w.Code != http.StatusOK || !srv.Cloud().Status().AutoSync {
+		t.Fatalf("expected manual re-enable to succeed, code=%d status=%+v", w.Code, srv.Cloud().Status())
+	}
+	isPro.Store(false)
+	if w := call(http.MethodGet, "/api/cloud/account", ""); w.Code != http.StatusOK || srv.Cloud().Status().AutoSync {
+		t.Fatalf("expected expiry to disable AutoSync, code=%d status=%+v", w.Code, srv.Cloud().Status())
 	}
 }
