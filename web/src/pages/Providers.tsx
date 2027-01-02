@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { api, GatewayConfig, ModelHealth, ModelScoreEntry, ProviderConfig, ProviderHealth, QuotaSpec, LogItem, FrozenProviderStatus } from '../api'
+import { api, CloudSession, GatewayConfig, ModelHealth, ModelScoreEntry, ProviderConfig, ProviderHealth, QuotaSpec, LogItem, FrozenProviderStatus } from '../api'
+import type { OpenCloudImportOptions } from '../components/CloudImportModal'
 import {
   Plus,
   Edit2,
@@ -1038,7 +1039,8 @@ interface ProvidersPageProps {
   openEditNonce?: number
   onEditNonceConsumed?: () => void
   onNavigateTab?: (tab: string, extra?: any) => void
-  onOpenCloudImport?: (mode: 'vault' | 'catalog') => void
+  cloudSession?: CloudSession | null
+  onOpenCloudImport?: (mode: 'vault' | 'catalog', options?: OpenCloudImportOptions) => void
   cloudHintCue?: CloudHintCue | null
   onDismissCloudHint?: () => void
   cloudRefreshNonce?: number
@@ -1056,6 +1058,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   openEditNonce,
   onEditNonceConsumed,
   onNavigateTab,
+  cloudSession,
   onOpenCloudImport,
   cloudHintCue,
   onDismissCloudHint,
@@ -5757,6 +5760,8 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
               <FrozenProvidersBanner
                 frozenProviders={frozenProviders}
                 activeProviderCount={providers.filter((p) => p.enabled).length}
+                cloudSession={cloudSession}
+                onOpenCloudImport={onOpenCloudImport}
                 onUnfrozen={(next) => {
                   setFrozenProviders(next)
                   void loadConfigData(true)

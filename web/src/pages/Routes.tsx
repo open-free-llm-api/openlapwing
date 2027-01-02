@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   api,
+  CloudSession,
   GatewayConfig,
   MediaPoolStatus,
   ModelItem,
@@ -41,6 +42,7 @@ import { ConfirmModal } from '../components/ConfirmModal'
 import { CustomSelect } from '../components/CustomSelect'
 import { ModelPickerModal } from '../components/ModelPickerModal'
 import { FrozenProvidersBanner } from '../components/FrozenProvidersBanner'
+import type { OpenCloudImportOptions } from '../components/CloudImportModal'
 import { getModelCategoryInfo } from '../components/ProviderModelSelector'
 import { MODEL_SCORE_CATEGORIES, ModelCategoryChips, ModelScoreBadge, ModelScorePill, getScoreSortValue } from '../components/ModelScoreBadge'
 import { copyToClipboard } from '../utils/clipboard'
@@ -52,6 +54,8 @@ import { buildProviderDisplayMap, getProviderDisplayName as resolveProviderDispl
 interface RoutesPageProps {
   onConfigSaved?: () => Promise<void> | void
   onNotify?: (text: string, type?: 'success' | 'info' | 'error') => void
+  cloudSession?: CloudSession | null
+  onOpenCloudImport?: (mode: 'vault' | 'catalog', options?: OpenCloudImportOptions) => void
   onNavigateToPlayground?: (
     modelId: string,
     apiTab?: 'chat' | 'responses' | 'image' | 'audio' | 'video' | 'embedding' | 'decision' | 'mcp' | 'models',
@@ -74,6 +78,8 @@ const nextTargetUid = () => `rt_${Date.now()}_${targetUidSeq++}`
 export const RoutesPage: React.FC<RoutesPageProps> = ({
   onConfigSaved,
   onNotify,
+  cloudSession,
+  onOpenCloudImport,
   onNavigateToPlayground,
   onNavigateToProviders,
   refreshNonce,
@@ -805,6 +811,8 @@ export const RoutesPage: React.FC<RoutesPageProps> = ({
       <FrozenProvidersBanner
         frozenProviders={frozenProviders}
         activeProviderCount={activeProviders.length}
+        cloudSession={cloudSession}
+        onOpenCloudImport={onOpenCloudImport}
         onUnfrozen={(next) => {
           setFrozenProviders(next)
           void loadData()

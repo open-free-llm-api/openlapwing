@@ -4,7 +4,11 @@ import { Sidebar, TabType } from './components/Sidebar'
 import { DeepLinkModal } from './components/DeepLinkModal'
 import { SetupTour } from './components/SetupTour'
 import { AgentSyncNotice } from './components/AgentSyncNotice'
-import { CloudImportModal } from './components/CloudImportModal'
+import {
+  CloudImportModal,
+  type CloudImportUpgradeSurface,
+  type OpenCloudImportOptions,
+} from './components/CloudImportModal'
 import { OverviewPage } from './pages/Overview'
 import { ProvidersPage } from './pages/Providers'
 import { ModelsPage } from './pages/Models'
@@ -53,10 +57,12 @@ export const App: React.FC = () => {
     open: boolean
     mode: 'vault' | 'catalog'
     upgrade?: boolean
+    upgradeSurface?: CloudImportUpgradeSurface
   }>({
     open: false,
     mode: 'vault',
     upgrade: false,
+    upgradeSurface: undefined,
   })
   const [cloudRefreshNonce, setCloudRefreshNonce] = useState<number>(0)
   const [cloudHintNonce, setCloudHintNonce] = useState<number>(0)
@@ -93,8 +99,13 @@ export const App: React.FC = () => {
     }
   }, [])
 
-  const openCloudImport = useCallback((mode: 'vault' | 'catalog', options?: { upgrade?: boolean }) => {
-    setCloudImportModal({ open: true, mode, upgrade: Boolean(options?.upgrade) })
+  const openCloudImport = useCallback((mode: 'vault' | 'catalog', options?: OpenCloudImportOptions) => {
+    setCloudImportModal({
+      open: true,
+      mode,
+      upgrade: Boolean(options?.upgrade),
+      upgradeSurface: options?.upgradeSurface,
+    })
   }, [])
 
   const handleCloudLoginStarted = useCallback((mode: 'vault' | 'catalog') => {
@@ -656,8 +667,16 @@ export const App: React.FC = () => {
         open={cloudImportModal.open}
         mode={cloudImportModal.mode}
         initialUpgrade={Boolean(cloudImportModal.upgrade)}
+        initialUpgradeSurface={cloudImportModal.upgradeSurface}
         session={cloudSession}
-        onClose={() => setCloudImportModal((prev) => ({ ...prev, open: false, upgrade: false }))}
+        onClose={() =>
+          setCloudImportModal((prev) => ({
+            ...prev,
+            open: false,
+            upgrade: false,
+            upgradeSurface: undefined,
+          }))
+        }
         onSessionChanged={loadGlobalData}
         onLoginStarted={handleCloudLoginStarted}
         onHintSnapshotUpdated={bumpCloudHint}
@@ -716,7 +735,8 @@ export const App: React.FC = () => {
           {currentTab === 'overview' && (
             <OverviewPage
               onStatusChange={(paused) => setGatewayPaused(paused)}
-              onOpenCloudImport={(mode) => openCloudImport(mode)}
+              cloudSession={cloudSession}
+              onOpenCloudImport={(mode, options) => openCloudImport(mode, options)}
               updateInfo={updateInfo}
               onOpenAbout={() => {
                 setSettingsSection('about')
@@ -736,9 +756,10 @@ export const App: React.FC = () => {
               onEditNonceConsumed={() => setProviderOpenEditNonce(0)}
               cloudRefreshNonce={cloudRefreshNonce}
               cloudScopeKey={currentCloudScopeKey}
+              cloudSession={cloudSession}
               autoVerifyingIds={autoVerifyingIds}
               onConfigSaved={loadGlobalData}
-              onOpenCloudImport={(mode) => openCloudImport(mode)}
+              onOpenCloudImport={(mode, options) => openCloudImport(mode, options)}
               cloudHintCue={cloudHintCue}
               onDismissCloudHint={() => handleDismissCloudHint()}
               onNotify={showToast}
@@ -784,6 +805,8 @@ export const App: React.FC = () => {
             <RoutesPage
               onConfigSaved={loadGlobalData}
               refreshNonce={cloudRefreshNonce}
+              cloudSession={cloudSession}
+              onOpenCloudImport={(mode, options) => openCloudImport(mode, options)}
               onNotify={showToast}
               onNavigateToProviders={() => setCurrentTab('providers')}
               onNavigateToPlayground={(modelId, apiTab, audioSubMode) => {

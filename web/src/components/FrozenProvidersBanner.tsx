@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronUp, Clock, Loader2, Plus, RotateCcw, Snowflake, X } from 'lucide-react'
-import { api, FrozenProviderStatus } from '../api'
+import { ArrowRight, ChevronDown, ChevronUp, Clock, Loader2, Plus, RotateCcw, Snowflake, Sparkles, X } from 'lucide-react'
+import { api, CloudSession, FrozenProviderStatus } from '../api'
+import type { OpenCloudImportOptions } from './CloudImportModal'
 import { getProviderIcon } from './ProviderIcons'
 import { formatFreezeRemaining, formatResumeClock, getFreezeReasonLabel } from '../utils/freezeFormat'
 import { formatProviderLabel } from '../utils/providerDisplay'
@@ -53,6 +54,8 @@ function writeDismissedState(state: DismissedFreezeState): void {
 interface FrozenProvidersBannerProps {
   frozenProviders: FrozenProviderStatus[]
   activeProviderCount?: number
+  cloudSession?: CloudSession | null
+  onOpenCloudImport?: (mode: 'vault' | 'catalog', options?: OpenCloudImportOptions) => void
   onUnfrozen?: (nextFrozen: FrozenProviderStatus[], target: string | 'all') => void
   onAddProvider?: () => void
   onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void
@@ -62,6 +65,8 @@ interface FrozenProvidersBannerProps {
 export const FrozenProvidersBanner: React.FC<FrozenProvidersBannerProps> = ({
   frozenProviders,
   activeProviderCount,
+  cloudSession,
+  onOpenCloudImport,
   onUnfrozen,
   onAddProvider,
   onNotify,
@@ -107,6 +112,41 @@ export const FrozenProvidersBanner: React.FC<FrozenProvidersBannerProps> = ({
   const lowProviderCount =
     typeof activeProviderCount === 'number' && activeProviderCount > 0 && activeProviderCount <= 2
   const expanded = userExpanded ?? allActiveFrozen
+  const showFreePlusBackupNudge =
+    Boolean(cloudSession?.logged_in) &&
+    !Boolean(cloudSession?.is_pro) &&
+    Boolean(onOpenCloudImport)
+
+  const handleOpenPlusBackup = () => {
+    if (!onOpenCloudImport) return
+    if (cloudSession?.catalog_claimed) {
+      onOpenCloudImport('catalog', { upgrade: true, upgradeSurface: 'plus_provider' })
+    } else {
+      onOpenCloudImport('catalog')
+    }
+  }
+
+  const plusBackupNudge = showFreePlusBackupNudge ? (
+    <div
+      data-testid="frozen-plus-backup-nudge"
+      className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug ${
+        sorted.length > 1 && expanded
+          ? 'pt-0.5'
+          : `mt-1.5 pt-1.5 border-t ${allActiveFrozen ? 'border-rose-200/55' : 'border-slate-100'}`
+      }`}
+    >
+      <Sparkles className="w-3 h-3 text-label-violet-500 shrink-0" aria-hidden="true" />
+      <span className="text-label-slate-500">{t('frozen.plus_backup_hint')}</span>
+      <button
+        type="button"
+        onClick={handleOpenPlusBackup}
+        className="inline-flex items-center gap-0.5 font-medium text-label-violet-600 hover:text-label-violet-700 hover:underline transition-colors cursor-pointer"
+      >
+        <span>{t('frozen.plus_backup_cta')}</span>
+        <ArrowRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+      </button>
+    </div>
+  ) : null
 
   const soonest = sorted[0]
   const soonestClock = formatResumeClock(soonest.until_unix_ms, t)
@@ -314,6 +354,8 @@ export const FrozenProvidersBanner: React.FC<FrozenProvidersBannerProps> = ({
         </div>
       </div>
 
+      {!(sorted.length > 1 && expanded) && plusBackupNudge}
+
       {sorted.length > 1 && expanded && (
         <div
           className={`mt-2.5 pt-2.5 border-t space-y-2 ${
@@ -367,6 +409,7 @@ export const FrozenProvidersBanner: React.FC<FrozenProvidersBannerProps> = ({
           <p className="text-[11px] text-label-slate-500 leading-relaxed">
             {t('frozen.banner_tip_auto_recover')}
           </p>
+          {plusBackupNudge}
         </div>
       )}
     </div>

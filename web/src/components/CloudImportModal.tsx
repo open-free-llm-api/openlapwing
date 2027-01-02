@@ -32,6 +32,7 @@ import {
 } from '../api'
 import { Checkbox } from './Checkbox'
 import { CloudLoginFallback } from './CloudLoginFallback'
+import { CloudPlusValueCard } from './CloudPlusValueCard'
 import {
   getCloudHintActor,
   updateCloudHintFromAccount,
@@ -40,10 +41,18 @@ import {
   type CloudHintReason,
 } from '../utils/cloudHint'
 
+export type CloudImportUpgradeSurface = 'auto_sync' | 'plus_provider'
+
+export interface OpenCloudImportOptions {
+  upgrade?: boolean
+  upgradeSurface?: CloudImportUpgradeSurface
+}
+
 export interface CloudImportModalProps {
   open: boolean
   mode: 'vault' | 'catalog'
   initialUpgrade?: boolean
+  initialUpgradeSurface?: CloudImportUpgradeSurface
   session?: CloudSession | null
   onClose: () => void
   onImported: (message: string, autoVerify?: boolean) => Promise<void> | void
@@ -210,6 +219,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   open,
   mode: initialMode,
   initialUpgrade = false,
+  initialUpgradeSurface,
   session,
   onClose,
   onImported,
@@ -450,7 +460,21 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       setPendingAuthUrl('')
       if (initialUpgrade && !acc.session.is_pro && !forceRestore) {
         setActiveTab(initialMode)
+        if (initialUpgradeSurface === 'plus_provider') {
+          setUpgradeReason('plus_provider_selected')
+        }
         setShowUpgrade(true)
+        try {
+          const cData = await api.cloudPreviewResources('catalog')
+          if (reqId !== reqIdRef.current) return
+          setCatalogPreview(cData)
+        } catch (e: any) {
+          if (reqId !== reqIdRef.current) return
+          const cErr = e as CloudImportError
+          if (cErr?.code === 'pro_required') {
+            setCatalogSyncError(cErr)
+          }
+        }
         return
       }
 
@@ -634,7 +658,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     setInfo('')
     setPendingAuthUrl('')
     void loadPreview(false, false)
-  }, [open, initialMode, initialUpgrade, session?.logged_in, session?.user_id])
+  }, [open, initialMode, initialUpgrade, initialUpgradeSurface, session?.logged_in, session?.user_id])
 
   // Auto-refresh previews once when returning from the browser after opening FreeLLM Dashboard.
   useEffect(() => {
@@ -651,10 +675,18 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   const isLoggedIn = !!liveSession?.logged_in
   const isPro = !!liveSession?.is_pro
 
-  const freeSlugs = useMemo(
-    () => syncError?.free_catalog_slugs ?? preview?.free_catalog_slugs ?? account?.free_catalog_slugs,
-    [syncError?.free_catalog_slugs, preview?.free_catalog_slugs, account?.free_catalog_slugs]
+  const catalogFreeSlugs = useMemo(
+    () =>
+      catalogSyncError?.free_catalog_slugs ??
+      catalogPreview?.free_catalog_slugs ??
+      account?.free_catalog_slugs,
+    [
+      catalogSyncError?.free_catalog_slugs,
+      catalogPreview?.free_catalog_slugs,
+      account?.free_catalog_slugs,
+    ]
   )
+  const freeSlugs = catalogFreeSlugs
 
   const hasUpdateBlockedError =
     Boolean(syncError) &&
@@ -741,37 +773,67 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
 
   const freeProviderCount = useMemo(() => {
     const explicit =
-      syncError?.free_provider_count ?? preview?.free_provider_count ?? account?.free_provider_count
+      catalogSyncError?.free_provider_count ??
+      catalogPreview?.free_provider_count ??
+      account?.free_provider_count
     if (typeof explicit === 'number' && explicit > 0) return explicit
-    const list = preview?.providers || []
-    const derived = list.filter((p) => isProviderFreeEligible(p, freeSlugs)).length
+    const list = catalogPreview?.providers || []
+    const derived = list.filter((p) => isProviderFreeEligible(p, catalogFreeSlugs)).length
     if (derived > 0) return derived
-    if (freeSlugs?.length) return freeSlugs.length
+    if (catalogFreeSlugs?.length) return catalogFreeSlugs.length
     return 2
-  }, [syncError?.free_provider_count, preview, account?.free_provider_count, freeSlugs])
+  }, [catalogSyncError?.free_provider_count, catalogPreview, account?.free_provider_count, catalogFreeSlugs])
 
   const plusProviderCount = useMemo(() => {
     const explicit =
-      syncError?.plus_provider_count ?? preview?.plus_provider_count ?? account?.plus_provider_count
+      catalogSyncError?.plus_provider_count ??
+      catalogPreview?.plus_provider_count ??
+      account?.plus_provider_count
     if (typeof explicit === 'number' && explicit >= 0) return explicit
-    const list = preview?.providers || []
-    return list.filter((p) => !isProviderFreeEligible(p, freeSlugs)).length
-  }, [syncError?.plus_provider_count, preview, account?.plus_provider_count, freeSlugs])
+    const list = catalogPreview?.providers || []
+    return list.filter((p) => !isProviderFreeEligible(p, catalogFreeSlugs)).length
+  }, [
+    catalogSyncError?.plus_provider_count,
+    catalogPreview,
+    account?.plus_provider_count,
+    catalogFreeSlugs,
+  ])
 
   const totalProviderCount = useMemo(() => {
     const explicit =
-      syncError?.total_provider_count ?? preview?.total_provider_count ?? account?.total_provider_count
+      catalogSyncError?.total_provider_count ??
+      catalogPreview?.total_provider_count ??
+      account?.total_provider_count
     if (typeof explicit === 'number' && explicit > 0) return explicit
     if (freeProviderCount + plusProviderCount > 0) return freeProviderCount + plusProviderCount
-    return preview?.providers?.length ?? freeProviderCount
-  }, [syncError?.total_provider_count, preview, account?.total_provider_count, freeProviderCount, plusProviderCount])
+    return catalogPreview?.providers?.length ?? freeProviderCount
+  }, [
+    catalogSyncError?.total_provider_count,
+    catalogPreview,
+    account?.total_provider_count,
+    freeProviderCount,
+    plusProviderCount,
+  ])
 
   const totalModelCount = useMemo(() => {
     const explicit =
-      syncError?.total_model_count ?? preview?.total_model_count ?? account?.total_model_count
+      catalogSyncError?.total_model_count ??
+      catalogPreview?.total_model_count ??
+      account?.total_model_count
     if (typeof explicit === 'number' && explicit > 0) return explicit
-    return (preview?.providers || []).reduce((sum, p) => sum + (p.model_count ?? p.models?.length ?? 0), 0)
-  }, [syncError?.total_model_count, preview, account?.total_model_count])
+    return (catalogPreview?.providers || []).reduce(
+      (sum, p) => sum + (p.model_count ?? p.models?.length ?? 0),
+      0
+    )
+  }, [catalogSyncError?.total_model_count, catalogPreview, account?.total_model_count])
+
+  const cardVaultFreeLimit =
+    vaultSyncError?.vault_free_limit ??
+    vaultPreview?.vault_free_limit ??
+    catalogSyncError?.vault_free_limit ??
+    catalogPreview?.vault_free_limit ??
+    account?.vault_free_limit ??
+    5
 
   const hasCatalogChangesRaw =
     syncError?.has_catalog_changes ?? preview?.has_catalog_changes ?? account?.has_catalog_changes
@@ -941,7 +1003,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   const vaultHasLockedKeys = vaultLockedCount > 0
 
   const showUpgradeSurface: Exclude<PricingCampaignSurface, 'public_preview'> = initialUpgrade
-    ? 'auto_sync'
+    ? initialUpgradeSurface || 'auto_sync'
     : mode === 'vault'
     ? 'vault_limit'
     : upgradeReason === 'plus_provider_selected'
@@ -1382,13 +1444,37 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   ].filter((item): item is { key: string; text: string } => item !== null)
   const subtitleTooltip = subtitleItems.map((item) => item.text).join(' · ')
 
+  const renderInlineRestoreBar = (plain: boolean) => (
+    <div
+      data-testid="cloud-inline-restore-bar"
+      className="flex items-center justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/75 px-3 py-2 text-[11.5px]"
+    >
+      <div className="flex items-center gap-1.5 min-w-0 text-label-slate-600">
+        <AlertCircle className="w-3.5 h-3.5 shrink-0 text-label-slate-400" aria-hidden="true" />
+        <span className="leading-snug">
+          {plain
+            ? t('cloud.catalog_local_removed_inline_plain', { count: freeLocallyRemovedCount })
+            : t('cloud.catalog_local_removed_inline', { count: freeLocallyRemovedCount })}
+        </span>
+      </div>
+      <button
+        type="button"
+        onClick={() => void loadPreview(true)}
+        className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200/90 bg-panel hover:bg-slate-100 text-[11px] font-semibold text-label-slate-700 transition-colors cursor-pointer"
+      >
+        <RefreshCw className="w-3 h-3 text-label-slate-500" aria-hidden="true" />
+        <span>{t('cloud.restore_previous_short_btn')}</span>
+      </button>
+    </div>
+  )
+
   return (
     <ModalSurface label={title} onDismiss={() => { if (!submitting) handleDismissWithoutUpgrade() }}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-[calc(100vw-2rem)] max-w-xl rounded-2xl bg-panel border border-slate-200/90 shadow-2xl overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-150"
+        className="w-[calc(100vw-2rem)] max-w-xl rounded-2xl bg-panel border border-slate-200/90 shadow-2xl overflow-hidden flex flex-col max-h-[88vh] animate-in zoom-in-95 duration-150"
       >
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3 shrink-0">
+        <div className="px-5 py-3.5 border-b border-slate-100 flex items-center gap-3 shrink-0">
           <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${headerIconClass}`}>
             <HeaderIcon className="w-4 h-4" />
           </div>
@@ -1434,7 +1520,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
 
         {/* Left-to-Right 2-Step Guided Stepper: ① Free Directory -> ② Sync API Keys */}
         {isLoggedIn && !loading && !showUpgrade && !isRestoreMode && (
-          <div className="px-5 pt-3 pb-0 shrink-0">
+          <div className="px-5 pt-2.5 pb-0 shrink-0">
             <div
               role="tablist"
               aria-label={t('cloud.unified_sync_title')}
@@ -1532,7 +1618,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
           </div>
         )}
 
-        <div className="p-5 overflow-y-auto space-y-4">
+        <div className="px-5 py-3.5 overflow-y-auto space-y-3">
           {error && (
             <div
               role="alert"
@@ -1761,60 +1847,17 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
               </div>
             )
           ) : showUpgrade ? (
-            <div className="space-y-4">
-              <div className="rounded-xl bg-violet-50/60 border border-violet-100 p-4 space-y-2">
-                <p className="text-xs leading-relaxed text-label-slate-700">
-                  {mode === 'vault'
-                    ? t('cloud.panel_vault_plus_detail', {
-                        limit: syncError?.vault_free_limit ?? preview?.vault_free_limit ?? account?.vault_free_limit ?? 5,
-                      })
-                    : upgradeReason === 'plus_provider_selected'
-                    ? t('cloud.plus_provider_unlock_detail', {
-                        freeCount: freeProviderCount,
-                        plusCount: plusProviderCount,
-                        totalCount: totalProviderCount,
-                      })
-                    : t('cloud.panel_plus_detail', {
-                        limit: account?.vault_free_limit ?? preview?.vault_free_limit ?? 5,
-                        totalCount: totalProviderCount,
-                      })}
-                </p>
-                <p className="text-[11px] leading-relaxed text-label-slate-500">{msg('keep_local')}</p>
-              </div>
-              <div className="flex items-center justify-between gap-3 pt-1">
-                {preview && !initialUpgrade ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowUpgrade(false)
-                      setUpgradeReason('')
-                    }}
-                    className="text-xs font-medium text-label-slate-500 hover:text-label-violet-700 transition-colors cursor-pointer"
-                  >
-                    {msg('back')}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleDismissWithoutUpgrade}
-                    className="text-xs font-medium text-label-slate-500 hover:text-label-violet-700 transition-colors cursor-pointer"
-                  >
-                    {msg('later')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => openPricingForSurface(showUpgradeSurface)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
-                >
-                  <span>{msg('pricing')}</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
+            <CloudPlusValueCard
+              context={showUpgradeSurface}
+              claimedDate={claimedDate}
+              freeProviderCount={freeProviderCount}
+              totalProviderCount={totalProviderCount}
+              totalModelCount={totalModelCount}
+              vaultFreeLimit={cardVaultFreeLimit}
+            />
           ) : isCatalogZeroChanges ? (
             /* Branch 2: Free user claimed + ZERO changes -> Calm honest "Up to date" view, ZERO Plus paywall */
-            <div className="space-y-3.5">
+            <div className="space-y-3">
               <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 p-4 space-y-2">
                 <div className="flex items-center gap-2 text-label-emerald-800">
                   <CheckCircle2 className="w-4 h-4 text-label-emerald-600 shrink-0" />
@@ -1825,12 +1868,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                 </p>
               </div>
 
-              {freeLocallyRemovedCount > 0 && (
-                <div className="flex items-start gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-2.5 text-xs text-label-slate-600">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-label-slate-400" />
-                  <span>{t('cloud.catalog_local_removed_hint', { count: freeLocallyRemovedCount })}</span>
-                </div>
-              )}
+              {freeLocallyRemovedCount > 0 && renderInlineRestoreBar(true)}
 
               {plusProviderCount > 0 && (
                 <p className="text-[11px] leading-relaxed text-label-slate-400 px-0.5">
@@ -1840,90 +1878,75 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
             </div>
           ) : isCatalogFreeUpdateBlocked ? (
             /* Branch 4: Free user claimed + REAL changes on free providers -> Lead with concrete model delta FIRST */
-            <div className="space-y-4">
-              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-bold text-label-slate-800">
-                    {t('cloud.update_gate_changes_title')}
-                  </span>
-                  {effectiveVersion && (
-                    <span className="text-[11px] text-label-slate-400 font-mono">
-                      {formatCatalogDate(effectiveVersion)}
+            <div className="space-y-3">
+              {(catalogDelta.hasAnyDelta || affectedUpdateProviders.length > 0) && (
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-label-slate-800">
+                      {t('cloud.update_gate_changes_title')}
                     </span>
+                    {effectiveVersion && (
+                      <span className="text-[11px] text-label-slate-400 font-mono">
+                        {formatCatalogDate(effectiveVersion)}
+                      </span>
+                    )}
+                  </div>
+
+                  {renderDeltaBadges(true)}
+
+                  {affectedUpdateProviders.length > 0 && (
+                    <div className="max-h-[136px] overflow-y-auto space-y-1.5 pr-0.5 pt-0.5">
+                      {affectedUpdateProviders.map((p) => {
+                        const status = p.diff_status || 'new'
+                        return (
+                          <div
+                            key={p.id}
+                            className="rounded-xl border border-slate-200/70 bg-panel px-3 py-2 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-semibold text-label-slate-800 truncate">{p.name}</span>
+                                {!p.provider_deprecated && (p.model_count ?? p.models?.length ?? 0) > 0 && (
+                                  <span className="text-[10px] text-label-slate-400 shrink-0">
+                                    {p.model_count ?? p.models?.length} {msg('models')}
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`shrink-0 text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                                  p.provider_deprecated
+                                    ? 'bg-amber-50 text-label-amber-800 border border-amber-200/70'
+                                    : status === 'new'
+                                    ? 'bg-emerald-50 text-label-emerald-700 border border-emerald-200/70'
+                                    : 'bg-sky-50 text-label-sky-700 border border-sky-200/70'
+                                }`}
+                              >
+                                {p.provider_deprecated
+                                  ? t('cloud.diff_provider_deprecated_badge')
+                                  : status === 'new'
+                                  ? t('cloud.diff_new')
+                                  : t('cloud.diff_models_updated')}
+                              </span>
+                            </div>
+                            {renderModelDiffChips(p, status === 'new')}
+                          </div>
+                        )
+                      })}
+                    </div>
                   )}
                 </div>
-
-                {renderDeltaBadges(true)}
-
-                {affectedUpdateProviders.length > 0 && (
-                  <div className="max-h-[180px] overflow-y-auto space-y-1.5 pr-0.5 pt-0.5">
-                    {affectedUpdateProviders.map((p) => {
-                      const status = p.diff_status || 'new'
-                      return (
-                        <div
-                          key={p.id}
-                          className="rounded-xl border border-slate-200/70 bg-panel px-3 py-2 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="font-semibold text-label-slate-800 truncate">{p.name}</span>
-                              {!p.provider_deprecated && (p.model_count ?? p.models?.length ?? 0) > 0 && (
-                                <span className="text-[10px] text-label-slate-400 shrink-0">
-                                  {p.model_count ?? p.models?.length} {msg('models')}
-                                </span>
-                              )}
-                            </div>
-                            <span
-                              className={`shrink-0 text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                                p.provider_deprecated
-                                  ? 'bg-amber-50 text-label-amber-800 border border-amber-200/70'
-                                  : status === 'new'
-                                  ? 'bg-emerald-50 text-label-emerald-700 border border-emerald-200/70'
-                                  : 'bg-sky-50 text-label-sky-700 border border-sky-200/70'
-                              }`}
-                            >
-                              {p.provider_deprecated
-                                ? t('cloud.diff_provider_deprecated_badge')
-                                : status === 'new'
-                                ? t('cloud.diff_new')
-                                : t('cloud.diff_models_updated')}
-                            </span>
-                          </div>
-                          {renderModelDiffChips(p, status === 'new')}
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-xl border border-violet-200/70 bg-violet-50/50 p-3.5 space-y-2">
-                <div className="flex items-start gap-2">
-                  <Sparkles className="w-4 h-4 text-label-violet-600 shrink-0 mt-0.5" />
-                  <div className="space-y-1.5">
-                    <p className="text-xs leading-relaxed text-label-slate-700">
-                      {claimedDate
-                        ? t('cloud.update_gate_notice_desc_claimed', {
-                            date: claimedDate,
-                            freeCount: freeProviderCount,
-                            totalCount: totalProviderCount,
-                          })
-                        : t('cloud.update_gate_notice_desc', {
-                            freeCount: freeProviderCount,
-                            totalCount: totalProviderCount,
-                          })}
-                    </p>
-                    <p className="text-[11px] leading-relaxed text-label-slate-500">{msg('keep_local')}</p>
-                  </div>
-                </div>
-              </div>
-
-              {freeLocallyRemovedCount > 0 && (
-                <div className="flex items-start gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-2.5 text-xs text-label-slate-600">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-label-slate-400" />
-                  <span>{t('cloud.catalog_local_removed_hint', { count: freeLocallyRemovedCount })}</span>
-                </div>
               )}
+
+              <CloudPlusValueCard
+                context="catalog_update"
+                claimedDate={claimedDate}
+                freeProviderCount={freeProviderCount}
+                totalProviderCount={totalProviderCount}
+                totalModelCount={totalModelCount}
+                vaultFreeLimit={cardVaultFreeLimit}
+              />
+
+              {freeLocallyRemovedCount > 0 && renderInlineRestoreBar(false)}
             </div>
           ) : preview ? (
             <>
@@ -2027,12 +2050,17 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                     </p>
                     {plusProviderCount > 0 && (
                       <div className="rounded-xl border border-violet-200/80 bg-violet-50/55 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
-                        <p className="text-[11px] text-label-slate-600 leading-relaxed flex-1 min-w-[180px]">
-                          {t('cloud.free_claim_plus_banner', {
-                            freeCount: freeProviderCount,
-                            plusCount: plusProviderCount,
-                          })}
-                        </p>
+                        <div className="flex-1 min-w-[180px] space-y-1">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-100/90 text-label-violet-700 border border-violet-200/80 whitespace-nowrap">
+                            {t('cloud.plus_badge_one_time')}
+                          </span>
+                          <p className="text-[11px] text-label-slate-600 leading-relaxed">
+                            {t('cloud.free_claim_plus_banner', {
+                              freeCount: freeProviderCount,
+                              plusCount: plusProviderCount,
+                            })}
+                          </p>
+                        </div>
                         <button
                           type="button"
                           onClick={() => openPricingForSurface('plus_provider')}
@@ -2372,25 +2400,60 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
           ) : null}
         </div>
 
-        {/* Pinned non-interrupting Vault mental-model guidance when user has 0 saved cloud API keys */}
+        {/* Compact single-line neutral Vault guidance when user has 0 saved cloud API keys */}
         {showEmptyVaultNudgeOnCatalog && (
-          <div className="px-5 py-2.5 border-t border-violet-100 bg-violet-50/45 dark:bg-violet-500/10 flex items-start gap-2.5 shrink-0">
-            <KeyRound className="w-3.5 h-3.5 text-label-violet-600 shrink-0 mt-0.5" />
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <p className="text-[11px] font-semibold text-label-slate-800">
-                {t('cloud.vault_nudge_title')}
-              </p>
-              <p className="text-[11px] leading-snug text-label-slate-600">
-                {t('cloud.vault_nudge_desc')}
-              </p>
+          <div
+            data-testid="cloud-empty-vault-nudge"
+            className="px-5 py-2 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2.5 shrink-0"
+          >
+            <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-label-slate-500">
+              <KeyRound className="w-3 h-3 text-label-slate-400 shrink-0" aria-hidden="true" />
+              <span className="truncate" title={t('cloud.vault_nudge_desc')}>
+                {t('cloud.vault_nudge_compact')}
+              </span>
             </div>
             <button
               type="button"
               onClick={() => handleOpenDashboard('empty_vault')}
-              className="shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold text-label-violet-700 hover:underline cursor-pointer mt-0.5"
+              className="shrink-0 inline-flex items-center gap-1 text-[11px] font-medium text-label-violet-600 hover:text-label-violet-700 hover:underline cursor-pointer"
             >
               <span>{t('cloud.vault_nudge_cta')}</span>
-              <ExternalLink className="w-3 h-3" />
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {/* Sticky footer for showUpgrade value card */}
+        {isLoggedIn && !loading && showUpgrade && (
+          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2.5 flex-wrap shrink-0">
+            {preview && !initialUpgrade ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUpgrade(false)
+                  setUpgradeReason('')
+                }}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
+              >
+                {msg('back')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleDismissWithoutUpgrade}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
+              >
+                {msg('later')}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openPricingForSurface(showUpgradeSurface)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{msg('pricing')}</span>
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -2426,98 +2489,68 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
           </div>
         )}
 
-        {/* Footer for Branch 2 (Free claimed + Zero changes -> NO Plus CTA, on-demand restore link + Close / Next to Step 2) */}
+        {/* Footer for Branch 2 (Free claimed + Zero changes -> NO Plus CTA, Close / Next to Step 2) */}
         {isLoggedIn && !loading && isCatalogZeroChanges && (
-          <div
-            className={`px-5 py-3.5 border-t border-slate-100 bg-slate-50/60 flex items-center gap-3 flex-wrap shrink-0 ${
-              freeLocallyRemovedCount > 0 ? 'justify-between' : 'justify-end'
-            }`}
-          >
-            {freeLocallyRemovedCount > 0 && (
+          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex items-center justify-end gap-2.5 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-semibold text-label-slate-700 transition-colors cursor-pointer"
+            >
+              {msg('close')}
+            </button>
+            {hasVaultStep && (
               <button
                 type="button"
-                onClick={() => void loadPreview(true)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-label-slate-500 hover:text-label-violet-700 transition-colors cursor-pointer"
+                disabled={submitting}
+                onClick={() => goToStep('vault')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-45"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>{t('cloud.panel_restore_snapshot')}</span>
+                <span>
+                  {vaultReadyCount > 0
+                    ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
+                    : t('cloud.step_next_vault_plain_btn')}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-semibold text-label-slate-700 transition-colors cursor-pointer"
-              >
-                {msg('close')}
-              </button>
-              {hasVaultStep && (
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => goToStep('vault')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-45"
-                >
-                  <span>
-                    {vaultReadyCount > 0
-                      ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
-                      : t('cloud.step_next_vault_plain_btn')}
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
           </div>
         )}
 
-        {/* Footer for Branch 4 (Free claimed + Real model updates -> Upgrade Plus CTA + Not now + Next to Step 2) */}
+        {/* Footer for Branch 4 (Free claimed + Real model updates -> Single-row Not now / Next / Upgrade Plus CTA) */}
         {isLoggedIn && !loading && isCatalogFreeUpdateBlocked && (
-          <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/60 space-y-2.5 shrink-0">
-            <div className="flex items-center justify-end gap-2.5 flex-wrap">
+          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex items-center justify-end gap-2.5 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={handleDismissWithoutUpgrade}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
+            >
+              {msg('later')}
+            </button>
+            {hasVaultStep && (
               <button
                 type="button"
-                onClick={handleDismissWithoutUpgrade}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
+                disabled={submitting}
+                onClick={() => goToStep('vault')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-label-violet-700 text-xs font-semibold transition-all cursor-pointer disabled:opacity-45"
               >
-                {msg('later')}
+                <span>
+                  {vaultReadyCount > 0
+                    ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
+                    : t('cloud.step_next_vault_plain_btn')}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
-              {hasVaultStep && (
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => goToStep('vault')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-label-violet-700 text-xs font-semibold transition-all cursor-pointer disabled:opacity-45"
-                >
-                  <span>
-                    {vaultReadyCount > 0
-                      ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
-                      : t('cloud.step_next_vault_plain_btn')}
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => openPricingForSurface('catalog_update')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{t('cloud.update_gate_upgrade_btn')}</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            {freeLocallyRemovedCount > 0 && (
-              <div className="flex items-center justify-start">
-                <button
-                  type="button"
-                  onClick={() => void loadPreview(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-label-slate-500 hover:text-label-violet-700 transition-colors cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{t('cloud.panel_restore_snapshot_no_updates')}</span>
-                </button>
-              </div>
             )}
+            <button
+              type="button"
+              onClick={() => openPricingForSurface('catalog_update')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{t('cloud.update_gate_upgrade_btn')}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 

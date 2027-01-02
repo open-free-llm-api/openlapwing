@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react'
-import { api, StatsData, LogItem, GatewayConfig, ChartPoint, UpdateCheckResult } from '../api'
+import { api, StatsData, LogItem, GatewayConfig, ChartPoint, CloudSession, UpdateCheckResult } from '../api'
 import { UpdateBanner } from '../components/UpdateBanner'
 import {
   RotateCcw,
@@ -41,6 +41,7 @@ import {
 import { OverviewSetup, SetupAgentNudge } from '../components/OverviewSetup'
 import { FreeProviderQuickBar } from '../components/FreeProviderQuickBar'
 import { FrozenProvidersBanner } from '../components/FrozenProvidersBanner'
+import type { OpenCloudImportOptions } from '../components/CloudImportModal'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { getModelCategoryInfo } from '../components/ProviderModelSelector'
 import { copyToClipboard } from '../utils/clipboard'
@@ -49,7 +50,8 @@ import { formatFreezeRemaining } from '../utils/freezeFormat'
 
 interface OverviewPageProps {
   onNavigateTab?: (tab: string, extra?: any) => void
-  onOpenCloudImport?: (mode: 'vault' | 'catalog') => void
+  cloudSession?: CloudSession | null
+  onOpenCloudImport?: (mode: 'vault' | 'catalog', options?: OpenCloudImportOptions) => void
   cloudRefreshNonce?: number
   onStatusChange?: (paused: boolean) => void
   updateInfo?: UpdateCheckResult | null
@@ -98,6 +100,7 @@ const formatTimeOnly = (raw?: string) => {
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
   onNavigateTab,
+  cloudSession,
   onOpenCloudImport,
   cloudRefreshNonce,
   onStatusChange,
@@ -787,6 +790,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         <FrozenProvidersBanner
           frozenProviders={stats.frozen_providers || []}
           activeProviderCount={activeProvidersCount}
+          cloudSession={cloudSession}
+          onOpenCloudImport={onOpenCloudImport}
           onUnfrozen={(next) => {
             setStats((prev) =>
               prev
