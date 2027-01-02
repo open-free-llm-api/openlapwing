@@ -257,6 +257,8 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   const [onlyChanged, setOnlyChanged] = useState(false)
   const [showSyncedList, setShowSyncedList] = useState(false)
   const [showUpgrade, setShowUpgrade] = useState(false)
+  const [initialUpgradeDismissed, setInitialUpgradeDismissed] = useState(false)
+  const initialUpgradeDismissedRef = useRef(false)
   const [upgradeReason, setUpgradeReason] = useState<'' | 'plus_provider_selected'>('')
   const [isRestoreMode, setIsRestoreMode] = useState(false)
   const [publicPlusHintName, setPublicPlusHintName] = useState('')
@@ -414,7 +416,8 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   const loadPreview = async (
     forceRestore = false,
     preserveTab = false,
-    advanceIfCatalogBlocked = false
+    advanceIfCatalogBlocked = false,
+    skipInitialUpgrade = false
   ) => {
     const reqId = ++reqIdRef.current
     setLoading(true)
@@ -458,7 +461,13 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       }
 
       setPendingAuthUrl('')
-      if (initialUpgrade && !acc.session.is_pro && !forceRestore) {
+      if (
+        initialUpgrade &&
+        !skipInitialUpgrade &&
+        !initialUpgradeDismissedRef.current &&
+        !acc.session.is_pro &&
+        !forceRestore
+      ) {
         setActiveTab(initialMode)
         if (initialUpgradeSurface === 'plus_provider') {
           setUpgradeReason('plus_provider_selected')
@@ -531,8 +540,12 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
             onHintSnapshotUpdated?.()
           }
           if (cErr.reason === 'plus_provider_selected') {
-            setUpgradeReason('plus_provider_selected')
-            setShowUpgrade(true)
+            if (!skipInitialUpgrade && !initialUpgradeDismissedRef.current) {
+              setUpgradeReason('plus_provider_selected')
+              setShowUpgrade(true)
+            } else {
+              catalogFailedErr = cErr?.message || msg('failed')
+            }
           }
         } else {
           catalogFailedErr = cErr?.message || msg('failed')
@@ -621,6 +634,8 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     if (!open) {
       reqIdRef.current += 1
       openedDashboardRef.current = false
+      initialUpgradeDismissedRef.current = false
+      setInitialUpgradeDismissed(false)
       setPendingAuthUrl('')
       setPreviewReady(false)
       setShowUpgrade(false)
@@ -633,6 +648,8 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
       setError('')
       return
     }
+    initialUpgradeDismissedRef.current = false
+    setInitialUpgradeDismissed(false)
     if (!session?.logged_in) {
       setAccount(null)
       setVaultPreview(null)
@@ -1002,7 +1019,9 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     : 0
   const vaultHasLockedKeys = vaultLockedCount > 0
 
-  const showUpgradeSurface: Exclude<PricingCampaignSurface, 'public_preview'> = initialUpgrade
+  const effectiveInitialUpgrade = initialUpgrade && !initialUpgradeDismissed
+
+  const showUpgradeSurface: Exclude<PricingCampaignSurface, 'public_preview'> = effectiveInitialUpgrade
     ? initialUpgradeSurface || 'auto_sync'
     : mode === 'vault'
     ? 'vault_limit'
@@ -1362,19 +1381,46 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
   const isCombinedSync = !isRestoreMode && vaultReadyCount > 0 && catalogReadyCount > 0
   const totalCombinedCount = isRestoreMode ? catalogReadyCount : vaultReadyCount + catalogReadyCount
   const hasVaultStep = isLoggedIn && !isRestoreMode && vaultTotalCount > 0
+  const isCatalogUpgradeView =
+    isLoggedIn &&
+    showUpgrade &&
+    mode === 'catalog' &&
+    showUpgradeSurface !== 'vault_limit'
   const showEmptyVaultNudgeOnCatalog =
     isLoggedIn &&
     mode === 'catalog' &&
     !isRestoreMode &&
     !showUpgrade &&
+    !isCatalogZeroChanges &&
+    !isCatalogFreeUpdateBlocked &&
     vaultPreview !== null &&
     vaultTotalCount === 0
+  const nextVaultButtonLabel =
+    vaultReadyCount > 0
+      ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
+      : t('cloud.step_next_vault_plain_btn')
 
   const goToStep = (nextStep: 'catalog' | 'vault') => {
+    activeTabRef.current = nextStep
     setActiveTab(nextStep)
     setSearchQuery('')
     setOnlyChanged(false)
     setError('')
+  }
+
+  const handleNextToVault = () => {
+    if (showUpgrade) {
+      initialUpgradeDismissedRef.current = true
+      setInitialUpgradeDismissed(true)
+      setShowUpgrade(false)
+      setUpgradeReason('')
+      if (vaultPreview === null) {
+        goToStep('vault')
+        void loadPreview(false, true, false, true)
+        return
+      }
+    }
+    goToStep('vault')
   }
 
   const handleOpenDashboard = (campaign: 'empty_vault' | 'manage_vault' = 'empty_vault') => {
@@ -1573,9 +1619,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                 ) : null}
               </button>
 
-              {isCatalogFreeFirstClaim && !showUpgrade && (
-                <ArrowRight className="w-3.5 h-3.5 text-label-slate-300 shrink-0" aria-hidden="true" />
-              )}
+              <ArrowRight className="w-3.5 h-3.5 text-label-slate-400 shrink-0" aria-hidden="true" />
 
               <button
                 type="button"
@@ -2446,37 +2490,82 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
 
         {/* Sticky footer for showUpgrade value card */}
         {isLoggedIn && !loading && showUpgrade && (
-          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2.5 flex-wrap shrink-0">
-            {preview && !initialUpgrade ? (
+          isCatalogUpgradeView ? (
+            <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 shrink-0">
+              {preview && !effectiveInitialUpgrade ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUpgrade(false)
+                    setUpgradeReason('')
+                  }}
+                  className="px-1.5 py-1.5 rounded-lg text-xs font-medium text-label-slate-500 hover:text-label-slate-700 hover:bg-slate-200/50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {msg('back')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleDismissWithoutUpgrade}
+                  className="px-1.5 py-1.5 rounded-lg text-xs font-medium text-label-slate-500 hover:text-label-slate-700 hover:bg-slate-200/50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {msg('later')}
+                </button>
+              )}
+              <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 shrink-0 ml-auto">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleNextToVault}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-label-violet-700 text-xs font-semibold transition-all cursor-pointer disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  <span>{nextVaultButtonLabel}</span>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPricingForSurface(showUpgradeSurface)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{msg('pricing')}</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2.5 flex-wrap shrink-0">
+              {preview && !effectiveInitialUpgrade ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUpgrade(false)
+                    setUpgradeReason('')
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
+                >
+                  {msg('back')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleDismissWithoutUpgrade}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
+                >
+                  {msg('later')}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => {
-                  setShowUpgrade(false)
-                  setUpgradeReason('')
-                }}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
+                onClick={() => openPricingForSurface(showUpgradeSurface)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
               >
-                {msg('back')}
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{msg('pricing')}</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleDismissWithoutUpgrade}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
-              >
-                {msg('later')}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => openPricingForSurface(showUpgradeSurface)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{msg('pricing')}</span>
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
+            </div>
+          )
         )}
 
         {/* Footer for Unauthenticated Public Catalog Preview */}
@@ -2510,68 +2599,58 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
           </div>
         )}
 
-        {/* Footer for Branch 2 (Free claimed + Zero changes -> NO Plus CTA, Close / Next to Step 2) */}
+        {/* Footer for Branch 2 (Free claimed + Zero changes -> NO Plus CTA, Layout A: Close / Next to Step 2) */}
         {isLoggedIn && !loading && isCatalogZeroChanges && (
-          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex items-center justify-end gap-2.5 flex-wrap shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-semibold text-label-slate-700 transition-colors cursor-pointer"
-            >
-              {msg('close')}
-            </button>
-            {hasVaultStep && (
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => goToStep('vault')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-45"
-              >
-                <span>
-                  {vaultReadyCount > 0
-                    ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
-                    : t('cloud.step_next_vault_plain_btn')}
-                </span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Footer for Branch 4 (Free claimed + Real model updates -> Single-row Not now / Next / Upgrade Plus CTA) */}
-        {isLoggedIn && !loading && isCatalogFreeUpdateBlocked && (
-          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex items-center justify-end gap-2.5 flex-wrap shrink-0">
+          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 shrink-0">
             <button
               type="button"
               onClick={handleDismissWithoutUpgrade}
-              className="px-3.5 py-2 rounded-xl border border-slate-200 bg-panel hover:bg-slate-50 text-xs font-medium text-label-slate-600 transition-colors cursor-pointer"
+              className="px-1.5 py-1.5 rounded-lg text-xs font-medium text-label-slate-500 hover:text-label-slate-700 hover:bg-slate-200/50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {msg('close')}
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleNextToVault}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-45 whitespace-nowrap shrink-0 ml-auto"
+            >
+              <span>{nextVaultButtonLabel}</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {/* Footer for Branch 4 (Free claimed + Real model updates -> Layout A: muted Not now / Next / Upgrade Plus CTA) */}
+        {isLoggedIn && !loading && isCatalogFreeUpdateBlocked && (
+          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleDismissWithoutUpgrade}
+              className="px-1.5 py-1.5 rounded-lg text-xs font-medium text-label-slate-500 hover:text-label-slate-700 hover:bg-slate-200/50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               {msg('later')}
             </button>
-            {hasVaultStep && (
+            <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 shrink-0 ml-auto">
               <button
                 type="button"
                 disabled={submitting}
-                onClick={() => goToStep('vault')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-label-violet-700 text-xs font-semibold transition-all cursor-pointer disabled:opacity-45"
+                onClick={handleNextToVault}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-label-violet-700 text-xs font-semibold transition-all cursor-pointer disabled:opacity-45 whitespace-nowrap shrink-0"
               >
-                <span>
-                  {vaultReadyCount > 0
-                    ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
-                    : t('cloud.step_next_vault_plain_btn')}
-                </span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <span>{nextVaultButtonLabel}</span>
+                <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => openPricingForSurface('catalog_update')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{t('cloud.update_gate_upgrade_btn')}</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
+              <button
+                type="button"
+                onClick={() => openPricingForSurface('catalog_update')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('cloud.update_gate_upgrade_btn')}</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -2647,11 +2726,7 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
                       onClick={() => goToStep('vault')}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-45"
                     >
-                      <span>
-                        {vaultReadyCount > 0
-                          ? t('cloud.step_next_vault_btn', { count: vaultReadyCount })
-                          : t('cloud.step_next_vault_plain_btn')}
-                      </span>
+                      <span>{nextVaultButtonLabel}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </>
