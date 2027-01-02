@@ -469,10 +469,11 @@ func (s *Server) persistRoutes(nextRoutes []config.RouteConfig) (*config.Config,
 
 	s.mu.Lock()
 	s.cfg = updated.Clone()
-	if s.router != nil {
-		s.router.UpdateConfig(s.cfg)
-	}
+	cfgSnapshot := s.cfg.Clone()
 	s.mu.Unlock()
+	if s.router != nil {
+		s.router.UpdateConfig(cfgSnapshot)
+	}
 	return updated, nil
 }
 
@@ -762,6 +763,23 @@ func (s *Server) handleAPIProviderUnfreeze(w http.ResponseWriter, r *http.Reques
 	if !unfreezeAll && prov == "" {
 		writeJSONError(w, http.StatusBadRequest, "provider is required")
 		return
+	}
+	if !unfreezeAll {
+		cfg := s.GetConfig()
+		found := false
+		if cfg != nil {
+			for _, p := range cfg.Providers {
+				if strings.EqualFold(strings.TrimSpace(p.Name), prov) {
+					prov = p.Name
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			writeJSONError(w, http.StatusNotFound, "provider not found")
+			return
+		}
 	}
 	wasFrozen := false
 	unfrozenCount := 0

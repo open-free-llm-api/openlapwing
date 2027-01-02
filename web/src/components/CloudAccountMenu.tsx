@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Cloud, KeyRound, RefreshCw, LogOut, Settings, ChevronUp, Loader2, HelpCircle, Sparkles, ExternalLink, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api, CloudSession } from '../api'
+import { ConfirmModal } from './ConfirmModal'
 import type { CloudHintCue } from '../utils/cloudHint'
 
 interface Props {
@@ -34,6 +35,10 @@ export const CloudAccountMenu: React.FC<Props> = ({
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [logoutConfirm, setLogoutConfirm] = useState<{ open: boolean; count: number }>({
+    open: false,
+    count: 0,
+  })
   const container = useRef<HTMLDivElement>(null)
   const msg = (key: string) => t(`cloud.panel_${key}`)
 
@@ -88,12 +93,11 @@ export const CloudAccountMenu: React.FC<Props> = ({
     }
   }
 
-  const handleLogout = async () => {
-    if (busy) return
-    setOpen(false)
+  const performLogout = async () => {
     setBusy(true)
     try {
       await api.cloudLogout()
+      setLogoutConfirm({ open: false, count: 0 })
       await onChanged()
       onNotify?.(msg('signed_out'), 'info')
     } catch (e: any) {
@@ -101,6 +105,36 @@ export const CloudAccountMenu: React.FC<Props> = ({
     } finally {
       setBusy(false)
     }
+  }
+
+  useEffect(() => {
+    if (!loggedIn) {
+      setOpen(false)
+      setLogoutConfirm({ open: false, count: 0 })
+    }
+  }, [loggedIn])
+
+  const handleLogout = async () => {
+    if (busy) return
+    setOpen(false)
+    setBusy(true)
+    let count = -1
+    try {
+      const cfgRes = await api.getConfig()
+      count = (cfgRes?.config?.providers || []).filter(
+        (p) => p.source === 'freellm_vault' || p.source === 'freellm_curated'
+      ).length
+    } catch {
+      // Fail-safe: on lookup failure, still require explicit confirmation rather than skipping it.
+      count = -1
+    } finally {
+      setBusy(false)
+    }
+    if (count !== 0) {
+      setLogoutConfirm({ open: true, count: count > 0 ? count : 1 })
+      return
+    }
+    await performLogout()
   }
 
   return (
@@ -343,6 +377,25 @@ export const CloudAccountMenu: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={logoutConfirm.open}
+        onClose={() => {
+          if (!busy) setLogoutConfirm({ open: false, count: 0 })
+        }}
+        onConfirm={performLogout}
+        variant="warning"
+        loading={busy}
+        icon={
+          <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-center">
+            <LogOut className="w-4 h-4 text-label-amber-600" />
+          </div>
+        }
+        confirmIcon={<LogOut className="w-3.5 h-3.5" />}
+        title={t('cloud.logout_confirm_title')}
+        description={t('cloud.logout_confirm_desc', { count: logoutConfirm.count })}
+        confirmText={t('cloud.logout_confirm_button')}
+      />
     </div>
   )
 }

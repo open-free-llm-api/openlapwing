@@ -62,6 +62,7 @@ export const App: React.FC = () => {
   const [cloudHintNonce, setCloudHintNonce] = useState<number>(0)
   const bumpCloudHint = useCallback(() => setCloudHintNonce((n) => n + 1), [])
   const prevCloudActorRef = useRef<string>('')
+  const lastCloudScopeKeyRef = useRef<string | null>(null)
   const [autoVerifyingIds, setAutoVerifyingIds] = useState<string[]>([])
   const autoVerifyingSetRef = useRef<Set<string>>(new Set())
   const pendingCloudLoginRef = useRef<{ mode: 'vault' | 'catalog'; startedAt: number } | null>(null)
@@ -371,6 +372,27 @@ export const App: React.FC = () => {
       window.removeEventListener('focus', onFocus)
     }
   }, [loadGlobalData])
+
+  const currentCloudScopeKey = cloudSession
+    ? cloudSession.logged_in
+      ? `in:${(cloudSession.user_id || '').trim()}`
+      : 'out:'
+    : ''
+
+  useEffect(() => {
+    if (!cloudSession) return
+    const scopeKey = currentCloudScopeKey
+    if (lastCloudScopeKeyRef.current === null) {
+      lastCloudScopeKeyRef.current = scopeKey
+      return
+    }
+    if (lastCloudScopeKeyRef.current === scopeKey) return
+    lastCloudScopeKeyRef.current = scopeKey
+    setSelectedProviderId('')
+    setPlaygroundProvider('')
+    void loadGlobalData()
+    setCloudRefreshNonce((n) => n + 1)
+  }, [cloudSession, currentCloudScopeKey, loadGlobalData])
 
   // Global shortcuts: Cmd/Ctrl+, opens Settings; Cmd/Ctrl+1-7 switches tabs; Cmd/Ctrl+K focuses search.
   useEffect(() => {
@@ -713,6 +735,7 @@ export const App: React.FC = () => {
               openEditNonce={providerOpenEditNonce}
               onEditNonceConsumed={() => setProviderOpenEditNonce(0)}
               cloudRefreshNonce={cloudRefreshNonce}
+              cloudScopeKey={currentCloudScopeKey}
               autoVerifyingIds={autoVerifyingIds}
               onConfigSaved={loadGlobalData}
               onOpenCloudImport={(mode) => openCloudImport(mode)}

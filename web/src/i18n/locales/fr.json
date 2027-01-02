@@ -1426,7 +1426,7 @@
     "sync_success": "Fournisseurs cloud synchronisés depuis FreeLLM.net",
     "pro_required": "L'abonnement FreeLLM Plus est requis pour la synchronisation cloud",
     "err_sync": "Échec de la synchronisation depuis FreeLLM.net",
-    "logout_success": "Déconnecté. La configuration locale est conservée.",
+    "logout_success": "Déconnecté. Les ressources cloud sont isolées (restaurées à la reconnexion) ; la configuration manuelle locale reste intacte.",
     "err_logout": "Échec de la déconnexion",
     "deeplink_key_included": "Clé incluse ; laissez vide pour la conserver",
     "deeplink_title": "Importer un fournisseur via lien profond",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "Dernière synchronisation {{date}}",
     "panel_sync_now": "Synchroniser la configuration cloud importée maintenant",
     "panel_logout": "Se déconnecter",
-    "panel_keep_local": "La déconnexion ou l'expiration d'un abonnement ne supprime ni les paramètres ni les clés importés.",
+    "panel_keep_local": "L'expiration de l'abonnement ne supprime pas les paramètres ni les clés importés. La déconnexion isole les fournisseurs et clés synchronisés avec le cloud (restaurés lors de la reconnexion au même compte), tandis que la configuration manuelle locale reste inchangée.",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "FreeLLM Plus débloque l'ensemble des {{totalCount}} fournisseurs sélectionnés, les mises à jour continues des modèles avec désactivation automatique des modèles retirés, la synchronisation illimitée des clés du Coffre (le plan Gratuit inclut jusqu'à {{limit}} clés) et la synchronisation automatique quotidienne.",
     "plus_provider_unlock_detail": "Les comptes gratuits incluent une première synchronisation pour {{freeCount}} fournisseurs sélectionnés. Passez à FreeLLM Plus pour débloquer les {{totalCount}} fournisseurs sélectionnés (dont {{plusCount}} fournisseurs supplémentaires), les mises à jour continues des modèles, la synchronisation illimitée du Coffre et la synchronisation auto quotidienne.",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "Confirmer l'importation",
     "panel_imported": "Importé. Gérez les fournisseurs sur la page Fournisseurs.",
     "panel_synced": "Synchronisation terminée.",
-    "panel_signed_out": "Déconnecté. La configuration locale est conservée.",
+    "panel_signed_out": "Déconnecté. Les ressources cloud sont isolées (restaurées à la reconnexion) ; la configuration manuelle locale reste intacte.",
     "panel_failed": "Une erreur est survenue. Veuillez réessayer.",
     "panel_refresh": "Actualiser l'accès au compte",
     "panel_back": "Retour",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "Synchroniser et terminer ({{count}})",
     "vault_nudge_title": "Aucune clé API enregistrée dans FreeLLM Cloud",
     "vault_nudge_desc": "Une fois vos clés API gratuites créées chez les fournisseurs, enregistrez-les dans FreeLLM Vault pour les synchroniser et activer en un clic sur vos appareils.",
-    "vault_nudge_cta": "Enregistrer"
+    "vault_nudge_cta": "Enregistrer",
+    "logout_confirm_title": "Se déconnecter de FreeLLM ?",
+    "logout_confirm_desc": "La déconnexion isolera {{count}} fournisseur(s) et clés synchronisés avec le cloud pour ce compte et arrêtera leur routage (restaurés à la reconnexion). Tout Coding Agent en mode direct lié à un fournisseur cloud sera restauré à sa configuration d'origine. Les fournisseurs manuels locaux restent intacts.",
+    "logout_confirm_button": "Se déconnecter"
   },
   "routes": {
     "title": "Routes",

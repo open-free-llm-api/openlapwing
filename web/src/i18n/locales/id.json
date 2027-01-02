@@ -1426,7 +1426,7 @@
     "sync_success": "Penyedia cloud berhasil disinkronkan dari FreeLLM.net",
     "pro_required": "Langganan FreeLLM Plus diperlukan untuk sinkronisasi cloud",
     "err_sync": "Gagal menyinkronkan dari FreeLLM.net",
-    "logout_success": "Berhasil keluar. Konfigurasi lokal tetap terjaga.",
+    "logout_success": "Berhasil keluar. Sumber daya cloud telah diisolasi (dipulihkan saat masuk kembali); konfigurasi manual lokal tetap aman.",
     "err_logout": "Gagal memutuskan koneksi",
     "deeplink_key_included": "Kunci disertakan; kosongkan untuk mempertahankannya",
     "deeplink_title": "Impor Penyedia via Deep Link",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "Terakhir disinkronkan {{date}}",
     "panel_sync_now": "Sinkronkan konfigurasi cloud yang diimpor sekarang",
     "panel_logout": "Keluar",
-    "panel_keep_local": "Keluar atau langganan berakhir tidak akan menghapus pengaturan atau kunci yang sudah diimpor.",
+    "panel_keep_local": "Langganan yang berakhir tidak akan menghapus pengaturan atau kunci yang sudah diimpor. Keluar akan mengisolasi penyedia dan kunci yang disinkronkan dari cloud (dipulihkan saat masuk kembali ke akun yang sama), sementara konfigurasi manual lokal tidak tersentuh.",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "FreeLLM Plus membuka semua {{totalCount}} penyedia terkurasi, pembaruan model berkelanjutan dengan penonaktifan otomatis model pensiun, sinkronisasi kunci Vault tanpa batas (Gratis hingga {{limit}} kunci), dan sinkronisasi otomatis harian.",
     "plus_provider_unlock_detail": "Akun gratis mencakup satu sinkronisasi awal untuk {{freeCount}} penyedia terkurasi. Upgrade ke FreeLLM Plus untuk membuka semua {{totalCount}} penyedia terkurasi (termasuk {{plusCount}} penyedia tambahan), pembaruan model berkelanjutan, sinkronisasi kunci Vault tanpa batas, dan sinkronisasi otomatis harian.",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "Konfirmasi impor",
     "panel_imported": "Berhasil diimpor. Kelola penyedia di halaman Penyedia.",
     "panel_synced": "Sinkronisasi selesai.",
-    "panel_signed_out": "Berhasil keluar. Konfigurasi lokal tetap terjaga.",
+    "panel_signed_out": "Berhasil keluar. Sumber daya cloud telah diisolasi (dipulihkan saat masuk kembali); konfigurasi manual lokal tetap aman.",
     "panel_failed": "Terjadi kesalahan. Silakan coba lagi.",
     "panel_refresh": "Segarkan akses akun",
     "panel_back": "Kembali",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "Sinkronkan Direktori & Selesai ({{count}})",
     "vault_nudge_title": "Belum ada API Key yang tersimpan di FreeLLM Cloud",
     "vault_nudge_desc": "Setelah membuat API Key gratis di penyedia, Anda dapat menyimpannya di FreeLLM Cloud Vault untuk menyinkronkan & mengaktifkannya otomatis di berbagai perangkat tanpa mengetik ulang kunci.",
-    "vault_nudge_cta": "Simpan Kunci"
+    "vault_nudge_cta": "Simpan Kunci",
+    "logout_confirm_title": "Keluar dari FreeLLM?",
+    "logout_confirm_desc": "Keluar akan mengisolasi {{count}} penyedia dan kunci yang disinkronkan dari cloud untuk akun ini dan menghentikan peruteannya (dipulihkan saat masuk kembali). Coding Agent mode langsung yang terhubung ke penyedia cloud akan dipulihkan ke konfigurasi aslinya. Penyedia manual lokal tidak terpengaruh.",
+    "logout_confirm_button": "Keluar"
   },
   "routes": {
     "title": "Rute",

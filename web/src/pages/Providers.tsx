@@ -1042,6 +1042,7 @@ interface ProvidersPageProps {
   cloudHintCue?: CloudHintCue | null
   onDismissCloudHint?: () => void
   cloudRefreshNonce?: number
+  cloudScopeKey?: string
   autoVerifyingIds?: string[]
   onConfigSaved?: () => Promise<void> | void
   onNotify?: (text: string, type?: 'success' | 'info' | 'error') => void
@@ -1059,6 +1060,7 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   cloudHintCue,
   onDismissCloudHint,
   cloudRefreshNonce,
+  cloudScopeKey,
   autoVerifyingIds,
   onConfigSaved,
   onNotify,
@@ -1341,6 +1343,29 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
     }
   }, [cancelCardBatchProbe, cancelModalBatchProbe])
 
+  const lastObservedCloudScopeRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!cloudScopeKey) return
+    if (lastObservedCloudScopeRef.current === null) {
+      lastObservedCloudScopeRef.current = cloudScopeKey
+      return
+    }
+    if (lastObservedCloudScopeRef.current === cloudScopeKey) return
+    lastObservedCloudScopeRef.current = cloudScopeKey
+    cancelCardBatchProbe()
+    cancelModalBatchProbe()
+    closeInlineEdit()
+    closeAddModal()
+    setFormApiKey('')
+    setFormCredentialsJSON('')
+    setSelectedId('')
+    setCheckedProviderIds([])
+    setTestResult('')
+    setOpenMenuId(null)
+    batchBusyRef.current = false
+    void loadConfigData(false)
+  }, [cloudScopeKey, cancelCardBatchProbe, cancelModalBatchProbe, closeInlineEdit, closeAddModal])
+
   interface ModelPill {
     name: string
     status: 'idle' | 'testing' | 'success' | 'error' | 'skipped'
@@ -1566,7 +1591,13 @@ export const ProvidersPage: React.FC<ProvidersPageProps> = ({
   }, [selectedId, cancelCardBatchProbe, closeInlineEdit, resetCardDirty])
 
   useEffect(() => {
-    if (rawConfig && selectedId && (!rawConfig.providers || !rawConfig.providers.some((item) => item.name === selectedId))) {
+    if (!rawConfig) return
+    const validNames = new Set((rawConfig.providers || []).map((item) => item.name))
+    setCheckedProviderIds((prev) => {
+      const next = prev.filter((id) => validNames.has(id))
+      return next.length === prev.length ? prev : next
+    })
+    if (selectedId && !validNames.has(selectedId)) {
       setSelectedId('')
       setTestResult('')
       return

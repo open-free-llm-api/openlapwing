@@ -1426,7 +1426,7 @@
     "sync_success": "Pilvipalveluntarjoajat synkronoitu FreeLLM.netistä",
     "pro_required": "Pilvisynkronointi edellyttää FreeLLM Plus -tilausta",
     "err_sync": "Synkronointi FreeLLM.netistä epäonnistui",
-    "logout_success": "Kirjauduttu ulos. Paikalliset asetukset säilytetään.",
+    "logout_success": "Kirjauduttu ulos. Pilviresurssit on eristetty (palautuvat uudelleenkirjautumisessa); paikalliset manuaaliset asetukset säilyvät.",
     "err_logout": "Yhteyden katkaiseminen epäonnistui",
     "deeplink_key_included": "Avain sisältyy; jätä tyhjäksi säilyttääksesi sen",
     "deeplink_title": "Tuo palveluntarjoaja syvälinkistä",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "Viimeksi synkronoitu {{date}}",
     "panel_sync_now": "Synkronoi tuodut pilviasetukset nyt",
     "panel_logout": "Kirjaudu ulos",
-    "panel_keep_local": "Uloskirjautuminen tai jäsenyyden päättyminen ei poista tuotuja asetuksia tai avaimia.",
+    "panel_keep_local": "Jäsenyyden päättyminen ei poista tuotuja asetuksia tai avaimia. Uloskirjautuminen eristää pilvestä synkronoidut palveluntarjoajat ja avaimet (palautuvat kirjautuessa takaisin samalle tilille), eivätkä paikalliset manuaaliset asetukset muutu.",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "FreeLLM Plus avaa kaikki {{totalCount}} kuratoitua palveluntarjoajaa, jatkuvat mallipäivitykset poistuvien mallien automaattisella käytöstäpoistolla, rajattoman Vault-avainten synkronoinnin (ilmaistilissä enintään {{limit}} avainta) sekä päivittäisen automaattisynkronoinnin.",
     "plus_provider_unlock_detail": "Ilmaistiliin sisältyy yksi ensisynkronointi {{freeCount}} kuratoidulle palveluntarjoajalle. Päivitä FreeLLM Plussaan avataksesi kaikki {{totalCount}} kuratoitua tarjoajaa (mukaan lukien {{plusCount}} lisätarjoajaa), jatkuvat mallipäivitykset, rajattoman Vault-synkronoinnin ja päivittäisen automaattisynkronoinnin.",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "Vahvista tuonti",
     "panel_imported": "Tuotu. Hallitse palveluntarjoajia Palveluntarjoajat-sivulla.",
     "panel_synced": "Synkronointi valmis.",
-    "panel_signed_out": "Kirjauduttu ulos. Paikalliset asetukset säilytetään.",
+    "panel_signed_out": "Kirjauduttu ulos. Pilviresurssit on eristetty (palautuvat uudelleenkirjautumisessa); paikalliset manuaaliset asetukset säilyvät.",
     "panel_failed": "Jotain meni pieleen. Yritä uudelleen.",
     "panel_refresh": "Päivitä tilin käyttöoikeus",
     "panel_back": "Takaisin",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "Synkronoi hakemisto ja valmis ({{count}})",
     "vault_nudge_title": "FreeLLM Cloudiin ei ole vielä tallennettu API-avaimia",
     "vault_nudge_desc": "Kun olet luonut ilmaisia API-avaimia palveluntarjoajilla, voit tallentaa ne FreeLLM Cloud Vaultiin synkronoidaksesi ja ottaaksesi ne käyttöön eri laitteilla ilman avainten uudelleensyöttöä.",
-    "vault_nudge_cta": "Tallenna avaimet"
+    "vault_nudge_cta": "Tallenna avaimet",
+    "logout_confirm_title": "Kirjaudutaanko ulos FreeLLM:stä?",
+    "logout_confirm_desc": "Uloskirjautuminen eristää tämän tilin {{count}} pilvestä synkronoitua palveluntarjoajaa ja avainta ja pysäyttää niiden reitityksen (palautuvat uudelleenkirjautumisessa). Mahdolliset pilvipalveluntarjoajaan suorassa tilassa sidotut Coding Agentit palautetaan alkuperäisiin asetuksiinsa. Paikalliset manuaaliset palveluntarjoajat pysyvät ennallaan.",
+    "logout_confirm_button": "Kirjaudu ulos"
   },
   "routes": {
     "title": "Reitit",

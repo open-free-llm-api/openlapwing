@@ -111,23 +111,53 @@ func clearSessionFromDB(db *sql.DB) error {
 	return err
 }
 
-// The public directory version belongs to local configuration, not the login session.
-func initCatalogState(db *sql.DB) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS cloud_catalog_state (id INTEGER PRIMARY KEY CHECK(id=1), version TEXT NOT NULL)`)
+// LoadActiveSessionUID performs a lightweight read of the logged-in user_id
+// from cloud_session without instantiating a full cloud.Manager.
+func LoadActiveSessionUID(db *sql.DB) string {
+	if db == nil {
+		return ""
+	}
+	sess := loadSessionFromDB(db)
+	if !sess.LoggedIn {
+		return ""
+	}
+	return sess.UserID
+}
+
+// Per-account catalog version state keeps each account's last synced catalog date strictly isolated.
+func initAccountCatalogState(db *sql.DB) error {
+	if db == nil {
+		return nil
+	}
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS cloud_account_catalog_state (
+		user_id TEXT PRIMARY KEY,
+		version TEXT NOT NULL DEFAULT '',
+		updated_at INTEGER NOT NULL
+	)`)
 	return err
 }
-func loadCatalogVersion(db *sql.DB) string {
-	if db == nil || initCatalogState(db) != nil {
+
+func loadCatalogVersionForUser(db *sql.DB, uid string) string {
+	if db == nil || uid == "" {
+		return ""
+	}
+	if err := initAccountCatalogState(db); err != nil {
 		return ""
 	}
 	var version string
-	_ = db.QueryRow(`SELECT version FROM cloud_catalog_state WHERE id=1`).Scan(&version)
+	_ = db.QueryRow(`SELECT version FROM cloud_account_catalog_state WHERE user_id = ?`, uid).Scan(&version)
 	return version
 }
-func saveCatalogVersion(db *sql.DB, version string) error {
-	if err := initCatalogState(db); err != nil {
+
+func saveCatalogVersionForUser(db *sql.DB, uid, version string) error {
+	if db == nil || uid == "" {
+		return nil
+	}
+	if err := initAccountCatalogState(db); err != nil {
 		return err
 	}
-	_, err := db.Exec(`INSERT INTO cloud_catalog_state(id,version) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version`, version)
+	_, err := db.Exec(`INSERT INTO cloud_account_catalog_state(user_id, version, updated_at) VALUES(?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET version = excluded.version, updated_at = excluded.updated_at`,
+		uid, version, time.Now().Unix())
 	return err
 }

@@ -1426,7 +1426,7 @@
     "sync_success": "Cloud-Anbieter von FreeLLM.net synchronisiert",
     "pro_required": "Für Cloud-Sync ist ein FreeLLM Plus-Abo erforderlich",
     "err_sync": "Synchronisierung mit FreeLLM.net fehlgeschlagen",
-    "logout_success": "Abgemeldet. Lokale Konfiguration bleibt erhalten.",
+    "logout_success": "Abgemeldet. Cloud-Ressourcen sind isoliert (werden bei erneuter Anmeldung wiederhergestellt); lokale manuelle Konfigurationen bleiben erhalten.",
     "err_logout": "Trennen fehlgeschlagen",
     "deeplink_key_included": "Schlüssel enthalten; leer lassen, um ihn zu behalten",
     "deeplink_title": "Anbieter per Deep-Link importieren",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "Zuletzt synchronisiert {{date}}",
     "panel_sync_now": "Importierte Cloud-Konfiguration jetzt synchronisieren",
     "panel_logout": "Abmelden",
-    "panel_keep_local": "Durch Abmelden oder ein abgelaufenes Abo werden importierte Einstellungen oder Schlüssel nicht gelöscht.",
+    "panel_keep_local": "Ein abgelaufenes Abo löscht keine importierten Einstellungen oder Schlüssel. Beim Abmelden werden Cloud-synchronisierte Anbieter und Schlüssel sicher isoliert (und bei erneuter Anmeldung mit demselben Konto wiederhergestellt), während lokale manuelle Konfigurationen unberührt bleiben.",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "FreeLLM Plus schaltet alle {{totalCount}} kuratierten Anbieter, laufende Modell-Updates mit automatischer Deaktivierung eingestellter Modelle, unbegrenzten Vault-Schlüssel-Sync (Free enthält bis zu {{limit}} Schlüssel) und täglichen automatischen Sync frei.",
     "plus_provider_unlock_detail": "Kostenlose Konten enthalten eine Erstsynchronisierung für {{freeCount}} kuratierte Anbieter. Upgrade auf FreeLLM Plus für alle {{totalCount}} kuratierten Anbieter (inkl. {{plusCount}} zusätzlicher Anbieter), laufende Modell-Updates, unbegrenzten Vault-Sync und täglichen Auto-Sync.",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "Import bestätigen",
     "panel_imported": "Importiert. Verwalte die Anbieter auf der Seite „Anbieter“.",
     "panel_synced": "Synchronisierung abgeschlossen.",
-    "panel_signed_out": "Abgemeldet. Lokale Konfiguration bleibt erhalten.",
+    "panel_signed_out": "Abgemeldet. Cloud-Ressourcen sind isoliert (werden bei erneuter Anmeldung wiederhergestellt); lokale manuelle Konfigurationen bleiben erhalten.",
     "panel_failed": "Etwas ist schiefgelaufen. Bitte erneut versuchen.",
     "panel_refresh": "Kontozugriff aktualisieren",
     "panel_back": "Zurück",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "Verzeichnis syncen & fertig ({{count}})",
     "vault_nudge_title": "Noch keine API-Schlüssel in FreeLLM Cloud gespeichert",
     "vault_nudge_desc": "Nachdem du kostenlose API-Schlüssel bei Anbietern erstellt hast, kannst du sie im FreeLLM Cloud Vault speichern, um sie geräteübergreifend ohne erneute Eingabe zu syncen und automatisch zu aktivieren.",
-    "vault_nudge_cta": "Schlüssel speichern"
+    "vault_nudge_cta": "Schlüssel speichern",
+    "logout_confirm_title": "Von FreeLLM abmelden?",
+    "logout_confirm_desc": "Beim Abmelden werden {{count}} Cloud-synchronisierte Anbieter und Schlüssel dieses Kontos sicher isoliert und nicht mehr geroutet (Wiederherstellung bei erneuter Anmeldung). Jeder Coding Agent im Direktmodus mit einem Cloud-Anbieter wird auf seine ursprüngliche Konfiguration zurückgesetzt. Lokale manuelle Anbieter bleiben unberührt.",
+    "logout_confirm_button": "Abmelden"
   },
   "routes": {
     "title": "Routen",

@@ -1426,7 +1426,7 @@
     "sync_success": "已从 FreeLLM.net 同步云端渠道",
     "pro_required": "云端同步与精选渠道池需开通 FreeLLM Plus 会员",
     "err_sync": "从 FreeLLM.net 同步失败",
-    "logout_success": "已退出，保留本地配置。",
+    "logout_success": "已退出登录。云端资源已安全隔离（重新登录原账号可恢复），本地手动配置保持不变。",
     "err_logout": "退出登录失败",
     "deeplink_key_included": "链接已包含密钥，留空即可使用",
     "deeplink_title": "确认通过深度链接导入渠道",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "上次同步 {{date}}",
     "panel_sync_now": "立即同步已导入的云端配置",
     "panel_logout": "退出登录",
-    "panel_keep_local": "退出或会员到期不会删除已导入的配置和密钥。",
+    "panel_keep_local": "会员到期不会删除已导入的配置和密钥；退出登录后云端渠道和密钥将被安全隔离（重新登录原账号可恢复），本地手动配置不受影响。",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "FreeLLM Plus 解锁全部 {{totalCount}} 家精选免费渠道、持续模型更新与已下线模型自动禁用、无限 Vault 密钥同步（免费版最多 {{limit}} 个）与每日自动同步。",
     "plus_provider_unlock_detail": "免费账号包含 {{freeCount}} 家精选渠道的首次免费同步。升级 FreeLLM Plus 可解锁全部 {{totalCount}} 家免费渠道（含其余 {{plusCount}} 家）、持续模型更新、无限 Vault 密钥同步与每日自动同步。",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "确认导入",
     "panel_imported": "已导入，可在渠道页管理。",
     "panel_synced": "同步完成。",
-    "panel_signed_out": "已退出，保留本地配置。",
+    "panel_signed_out": "已退出登录。云端资源已安全隔离（重新登录原账号可恢复），本地手动配置保持不变。",
     "panel_failed": "操作失败，请重试。",
     "panel_refresh": "刷新账号权益",
     "panel_back": "返回",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "同步目录并完成 ({{count}})",
     "vault_nudge_title": "暂未在 FreeLLM 云端保存 API 密钥",
     "vault_nudge_desc": "注册各提供商的免费 API Key 后，可存入 FreeLLM 云端；以后换机或重装可直接一键同步并启用，无需反复手填。",
-    "vault_nudge_cta": "去保存密钥"
+    "vault_nudge_cta": "去保存密钥",
+    "logout_confirm_title": "确认退出 FreeLLM 账号？",
+    "logout_confirm_desc": "退出后，当前账号同步的 {{count}} 个云端渠道与密钥将被安全隔离并停止路由（重新登录原账号即可恢复）。若存在直连到云端渠道的 Coding Agent，将自动恢复其原始配置；本地手动渠道不受影响。",
+    "logout_confirm_button": "确认退出"
   },
   "routes": {
     "title": "路由管理",

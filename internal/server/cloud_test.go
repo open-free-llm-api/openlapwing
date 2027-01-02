@@ -117,7 +117,7 @@ func TestServerCloudLoginSyncLogoutAndDeepLink(t *testing.T) {
 		t.Fatalf("explicit sync failed: %d %s", wSync.Code, wSync.Body.String())
 	}
 
-	// Logout retains all imported providers.
+	// Logout immediately isolates cloud-synced providers while preserving local manual providers.
 	wOut := httptest.NewRecorder()
 	reqOut := httptest.NewRequest(http.MethodPost, "/api/cloud/logout", nil)
 	reqOut.RemoteAddr = "127.0.0.1:12345"
@@ -126,8 +126,8 @@ func TestServerCloudLoginSyncLogoutAndDeepLink(t *testing.T) {
 		t.Fatalf("logout failed: %d %s", wOut.Code, wOut.Body.String())
 	}
 	afterOut := srv.GetConfig()
-	if len(afterOut.Providers) != 2 || afterOut.Providers[0].Name != "my-manual" {
-		t.Fatalf("expected all providers to remain, got %+v", afterOut.Providers)
+	if len(afterOut.Providers) != 1 || afterOut.Providers[0].Name != "my-manual" {
+		t.Fatalf("expected only manual provider to remain after logout, got %+v", afterOut.Providers)
 	}
 
 	if err := srv.EnqueueDeepLink("lapwing://v1/import?name=DeepSeek&provider_type=openai_chat&base_url=https://api.deepseek.com/v1&models=deepseek-chat"); err != nil {
@@ -140,8 +140,8 @@ func TestServerCloudLoginSyncLogoutAndDeepLink(t *testing.T) {
 	if wConfirm.Code != http.StatusOK {
 		t.Fatalf("deeplink confirm failed: %d %s", wConfirm.Code, wConfirm.Body.String())
 	}
-	if len(srv.GetConfig().Providers) != 3 {
-		t.Fatalf("expected DeepSeek imported via deep link, got %+v", srv.GetConfig().Providers)
+	if len(srv.GetConfig().Providers) != 2 {
+		t.Fatalf("expected DeepSeek imported via deep link alongside manual provider, got %+v", srv.GetConfig().Providers)
 	}
 }
 
@@ -228,16 +228,29 @@ func TestFreeAccountResourceImportAndExpiryPreserveLocalConfig(t *testing.T) {
 		}
 	}))
 	defer mock.Close()
-	srv := NewServer(&config.Config{Host: "127.0.0.1", Port: "8399"}, nil, nil, mock.Client(), nil, filepath.Join(t.TempDir(), "config.toml"))
-	srv.Cloud().SetBaseURL(mock.URL)
-	loginURL, err := srv.Cloud().StartLogin("8399")
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "gateway.db")
+	mm, err := metrics.InitMetrics(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, _ := url.Parse(loginURL)
-	if _, err := srv.Cloud().HandleCallback(context.Background(), "code", parsed.Query().Get("state")); err != nil {
-		t.Fatal(err)
+	defer mm.Close()
+	srv := NewServer(&config.Config{Host: "127.0.0.1", Port: "8399", DBPath: dbPath}, nil, mm, mock.Client(), nil, filepath.Join(tmpDir, "config.toml"))
+	srv.Cloud().SetBaseURL(mock.URL)
+	login := func() {
+		loginURL, err := srv.Cloud().StartLogin("8399")
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, _ := url.Parse(loginURL)
+		if _, err := srv.Cloud().HandleCallback(context.Background(), "code", parsed.Query().Get("state")); err != nil {
+			t.Fatal(err)
+		}
+		if err := srv.reconcileAccountScope("test_login"); err != nil {
+			t.Fatal(err)
+		}
 	}
+	login()
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:12345"
@@ -274,8 +287,13 @@ func TestFreeAccountResourceImportAndExpiryPreserveLocalConfig(t *testing.T) {
 	if w := call("POST", "/api/cloud/logout", `{}`); w.Code != 200 {
 		t.Fatal("logout failed")
 	}
+	if len(srv.GetConfig().Providers) != 0 {
+		t.Fatalf("expected cloud provider isolated immediately on logout, got %+v", srv.GetConfig().Providers)
+	}
+	// Re-login as the same account restores the curated provider AND the user-entered local key.
+	login()
 	if len(srv.GetConfig().Providers) != 1 || srv.GetConfig().Providers[0].APIKey != "private-test-key" {
-		t.Fatal("logout removed local key")
+		t.Fatalf("expected re-login to restore cloud provider and user-entered key, got %+v", srv.GetConfig().Providers)
 	}
 }
 
@@ -287,13 +305,14 @@ func TestCloudCallbackAccessDeniedNilCloudAndVaultBatching(t *testing.T) {
 		id := "id-" + string(rune('a'+i/26)) + string(rune('a'+i%26))
 		summaries = append(summaries, cloud.ResourceSummary{ID: id, Name: "vault-" + id, BaseURL: "https://api.example/v1"})
 		provs = append(provs, config.ProviderConfig{
-			Name:    "vault-" + id,
-			Type:    "openai_chat",
-			Source:  config.SourceFreeLLMVault,
-			CloudID: "u1:vault:" + id,
-			BaseURL: "https://api.example/v1",
-			APIKey:  "k",
-			Models:  []string{"m1"},
+			Name:          "vault-" + id,
+			Type:          "openai_chat",
+			Source:        config.SourceFreeLLMVault,
+			CloudID:       "u1:vault:" + id,
+			CloudOwnerUID: "u1",
+			BaseURL:       "https://api.example/v1",
+			APIKey:        "k",
+			Models:        []string{"m1"},
 		})
 	}
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -333,6 +352,7 @@ func TestCloudCallbackAccessDeniedNilCloudAndVaultBatching(t *testing.T) {
 
 	srv := NewServer(&config.Config{Host: "127.0.0.1", Port: "8399", Providers: provs}, nil, nil, mock.Client(), nil, filepath.Join(t.TempDir(), "config.toml"))
 	srv.Cloud().SetBaseURL(mock.URL)
+	srv.activeScopeUID = "u1"
 	handler := srv.Routes()
 
 	// Denied OAuth callback clears pending state instead of reporting invalid state.
@@ -874,6 +894,9 @@ func TestCloudPublicCatalogFreeTierPlusGatesRestoreAndRouterDeprecation(t *testi
 	if _, err := srv.Cloud().HandleCallback(context.Background(), "code1", parsed.Query().Get("state")); err != nil {
 		t.Fatal(err)
 	}
+	if err := srv.reconcileAccountScope("test_login"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Verify free-user authenticated GET /api/cloud/resources?kind=catalog also omits base_url/slug/models on free_eligible: false items.
 	wFreePreview := call(http.MethodGet, "/api/cloud/resources?kind=catalog", "")
@@ -960,7 +983,7 @@ func TestCloudPublicCatalogFreeTierPlusGatesRestoreAndRouterDeprecation(t *testi
 			withUserKeys.ActiveProviders = append(withUserKeys.ActiveProviders, withUserKeys.Providers[i].Name)
 		}
 	}
-	if err := srv.applyCloudConfigChange(withUserKeys); err != nil {
+	if err := srv.applyCloudConfigChange(withUserKeys, srv.effectiveCloudScopeUID()); err != nil {
 		t.Fatal(err)
 	}
 	// Before deprecation, router resolves deprecated-shared-model to BOTH LocalManual and NVIDIA NIM.

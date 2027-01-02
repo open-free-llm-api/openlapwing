@@ -33,14 +33,15 @@ type pendingPKCE struct {
 }
 
 type Manager struct {
-	mu             sync.Mutex
-	baseURL        string
-	httpClient     *http.Client
-	db             *sql.DB
-	session        Session
-	authEpoch      uint64
-	catalogVersion string
-	pendingAuth    map[string]pendingPKCE
+	mu               sync.Mutex
+	baseURL          string
+	httpClient       *http.Client
+	db               *sql.DB
+	session          Session
+	authEpoch        uint64
+	catalogVersion   string
+	pendingAuth      map[string]pendingPKCE
+	onSessionCleared func(prevUID string)
 }
 
 func NewManager(db *sql.DB, httpClient *http.Client) *Manager {
@@ -59,12 +60,32 @@ func NewManager(db *sql.DB, httpClient *http.Client) *Manager {
 	}
 	if db != nil {
 		m.session = loadSessionFromDB(db)
-		m.catalogVersion = loadCatalogVersion(db)
-		if m.catalogVersion == "" {
-			m.catalogVersion = m.session.CatalogVersion
+		if m.session.LoggedIn && strings.TrimSpace(m.session.UserID) != "" {
+			m.catalogVersion = loadCatalogVersionForUser(db, m.session.UserID)
+			if m.catalogVersion == "" {
+				m.catalogVersion = m.session.CatalogVersion
+			}
+		} else {
+			m.catalogVersion = ""
 		}
 	}
 	return m
+}
+
+// SetOnSessionCleared registers a hook invoked (without holding m.mu) whenever
+// an active session is cleared due to an upstream HTTP 401 revocation.
+func (m *Manager) SetOnSessionCleared(fn func(prevUID string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onSessionCleared = fn
+}
+
+// AuthSnapshot returns the current session user_id, token, epoch, logged-in flag, and pro flag
+// so callers can pin credentials across network calls and prevent cross-account misattribution.
+func (m *Manager) AuthSnapshot() (userID, token string, epoch uint64, loggedIn bool, isPro bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.session.UserID, m.session.Token, m.authEpoch, m.session.LoggedIn, m.session.IsPro
 }
 
 func (m *Manager) SetBaseURL(baseURL string) {
@@ -82,9 +103,13 @@ func (m *Manager) AttachDB(db *sql.DB) {
 	m.db = db
 	if db != nil {
 		m.session = loadSessionFromDB(db)
-		m.catalogVersion = loadCatalogVersion(db)
-		if m.catalogVersion == "" {
-			m.catalogVersion = m.session.CatalogVersion
+		if m.session.LoggedIn && strings.TrimSpace(m.session.UserID) != "" {
+			m.catalogVersion = loadCatalogVersionForUser(db, m.session.UserID)
+			if m.catalogVersion == "" {
+				m.catalogVersion = m.session.CatalogVersion
+			}
+		} else {
+			m.catalogVersion = ""
 		}
 	}
 }
@@ -327,8 +352,11 @@ func (m *Manager) HandleCallback(ctx context.Context, code, state string) (Sessi
 	}
 	m.authEpoch++
 	m.session = sess
+	m.catalogVersion = ""
 	if m.db != nil {
-		_ = saveSessionToDB(m.db, sess)
+		m.catalogVersion = loadCatalogVersionForUser(m.db, sess.UserID)
+		m.session.CatalogVersion = m.catalogVersion
+		_ = saveSessionToDB(m.db, m.session)
 	}
 	m.mu.Unlock()
 
@@ -337,7 +365,8 @@ func (m *Manager) HandleCallback(ctx context.Context, code, state string) (Sessi
 	return safe, nil
 }
 
-// FetchSync fetches cloud providers from FreeLLM.net using the stored session token.
+// FetchSync is deprecated and kept only for legacy unit-test compatibility.
+// Production sync uses RefreshAccount + PreviewResources + ImportResources with explicit per-account isolation.
 // Returns (nil, true, nil) when ETag returns 304 Not Modified.
 func (m *Manager) FetchSync(ctx context.Context) (*SyncResponse, bool, error) {
 	m.mu.Lock()
@@ -447,13 +476,19 @@ func (m *Manager) FetchSync(ctx context.Context) (*SyncResponse, bool, error) {
 
 func (m *Manager) clearLocalSessionOnly() {
 	m.mu.Lock()
+	prevUID := m.session.UserID
 	m.authEpoch++
 	m.session = Session{}
+	m.catalogVersion = ""
 	m.pendingAuth = make(map[string]pendingPKCE)
+	cb := m.onSessionCleared
 	if m.db != nil {
 		_ = clearSessionFromDB(m.db)
 	}
 	m.mu.Unlock()
+	if cb != nil {
+		cb(prevUID)
+	}
 }
 
 func (m *Manager) clearLocalSessionIfMatch(reqToken string, reqEpoch uint64) {
@@ -462,13 +497,19 @@ func (m *Manager) clearLocalSessionIfMatch(reqToken string, reqEpoch uint64) {
 		m.mu.Unlock()
 		return
 	}
+	prevUID := m.session.UserID
 	m.authEpoch++
 	m.session = Session{}
+	m.catalogVersion = ""
 	m.pendingAuth = make(map[string]pendingPKCE)
+	cb := m.onSessionCleared
 	if m.db != nil {
 		_ = clearSessionFromDB(m.db)
 	}
 	m.mu.Unlock()
+	if cb != nil {
+		cb(prevUID)
+	}
 }
 
 func (m *Manager) revokeToken(ctx context.Context, baseURL, tok string) {
@@ -488,17 +529,29 @@ func (m *Manager) revokeToken(ctx context.Context, baseURL, tok string) {
 	}
 }
 
-func (m *Manager) Logout(ctx context.Context) {
+// LogoutLocal immediately clears local session state, increments authEpoch, clears catalogVersion,
+// and returns (baseURL, token) so callers can revoke the remote token AFTER releasing outer write locks.
+func (m *Manager) LogoutLocal() (baseURL, token string) {
 	m.mu.Lock()
 	tok := m.session.Token
-	baseURL := m.baseURL
+	base := m.baseURL
 	m.authEpoch++
 	m.session = Session{}
+	m.catalogVersion = ""
 	m.pendingAuth = make(map[string]pendingPKCE)
 	if m.db != nil {
 		_ = clearSessionFromDB(m.db)
 	}
 	m.mu.Unlock()
+	return base, tok
+}
 
+// RevokeToken notifies the cloud backend to invalidate a previously captured device token.
+func (m *Manager) RevokeToken(ctx context.Context, baseURL, tok string) {
+	m.revokeToken(ctx, baseURL, tok)
+}
+
+func (m *Manager) Logout(ctx context.Context) {
+	baseURL, tok := m.LogoutLocal()
 	m.revokeToken(ctx, baseURL, tok)
 }

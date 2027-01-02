@@ -63,7 +63,7 @@ func (s *freezeStore) loadAll(now time.Time) []persistedFreezeRow {
 		if err := rows.Scan(&key, &untilMs, &reason, &level, &hitsJSON); err != nil {
 			continue
 		}
-		key = strings.ToLower(strings.TrimSpace(key))
+		key = strings.TrimSpace(key)
 		if key == "" {
 			continue
 		}
@@ -108,7 +108,7 @@ func (s *freezeStore) save(row persistedFreezeRow, now time.Time) {
 	if s == nil || s.db == nil || strings.TrimSpace(row.ProviderKey) == "" {
 		return
 	}
-	key := strings.ToLower(strings.TrimSpace(row.ProviderKey))
+	key := strings.TrimSpace(row.ProviderKey)
 	var untilMs int64
 	if row.Until.After(now) {
 		untilMs = row.Until.UnixMilli()
@@ -142,7 +142,7 @@ func (s *freezeStore) delete(providerKey string) {
 	if s == nil || s.db == nil || strings.TrimSpace(providerKey) == "" {
 		return
 	}
-	key := strings.ToLower(strings.TrimSpace(providerKey))
+	key := strings.TrimSpace(providerKey)
 	if _, err := s.db.Exec(`DELETE FROM provider_freezes WHERE provider_key = ?`, key); err != nil {
 		log.Printf("[Router] delete provider_freeze(%s) failed: %v", key, err)
 	}

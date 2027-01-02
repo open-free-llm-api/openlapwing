@@ -110,7 +110,11 @@ func (s *Server) handleAPIBackupExport(w http.ResponseWriter, r *http.Request) {
 
 	providerCount := 0
 	if curCfg != nil {
-		providerCount = len(curCfg.Providers)
+		for _, p := range curCfg.Providers {
+			if !p.IsCloudManaged() {
+				providerCount++
+			}
+		}
 	}
 	filename := fmt.Sprintf("lapwing-backup-%s.lapwing-backup", time.Now().Format("20060102-150405"))
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -145,8 +149,13 @@ func (s *Server) handleAPIBackupPreview(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	ignoredCloudLower := make(map[string]bool)
 	providers := make([]backupPreviewProvider, 0, len(payload.Providers))
 	for _, p := range payload.Providers {
+		if p.IsCloudManaged() {
+			ignoredCloudLower[strings.ToLower(strings.TrimSpace(p.Name))] = true
+			continue
+		}
 		hasSecret := strings.TrimSpace(p.APIKey) != "" || strings.TrimSpace(p.CredentialsJSON) != ""
 		providers = append(providers, backupPreviewProvider{
 			Name:        p.Name,
@@ -157,9 +166,11 @@ func (s *Server) handleAPIBackupPreview(w http.ResponseWriter, r *http.Request) 
 		})
 	}
 
-	activeProviders := payload.ActiveProviders
-	if activeProviders == nil {
-		activeProviders = []string{}
+	activeProviders := make([]string, 0, len(payload.ActiveProviders))
+	for _, name := range payload.ActiveProviders {
+		if !ignoredCloudLower[strings.ToLower(strings.TrimSpace(name))] {
+			activeProviders = append(activeProviders, name)
+		}
 	}
 
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -167,7 +178,7 @@ func (s *Server) handleAPIBackupPreview(w http.ResponseWriter, r *http.Request) 
 		"encrypted":        env.Encrypted,
 		"include_secrets":  env.IncludeSecrets,
 		"created_at":       env.CreatedAt,
-		"provider_count":   len(payload.Providers),
+		"provider_count":   len(providers),
 		"mcp_server_count": len(payload.MCPServers),
 		"default_model":    payload.DefaultModel,
 		"active_providers": activeProviders,
@@ -216,8 +227,9 @@ func (s *Server) handleAPIBackupImport(w http.ResponseWriter, r *http.Request) {
 		_ = config.CreateConfigSnapshotBackup(curCfg.DBPath, curCfg)
 	}
 	dbUpdated := false
+	scopeUID := s.getActiveScopeUID()
 	if s.metrics != nil && s.metrics.DB() != nil {
-		if err := config.SaveSecretsAndProvidersToDB(s.metrics.DB(), newCfg.DBPath, newCfg, true); err != nil {
+		if err := config.SaveSecretsAndProvidersForScope(s.metrics.DB(), newCfg.DBPath, newCfg, scopeUID, true); err != nil {
 			s.configWriteMu.Unlock()
 			writeJSONError(w, http.StatusInternalServerError, "Failed to save credentials to SQLite: "+err.Error())
 			return
@@ -226,7 +238,7 @@ func (s *Server) handleAPIBackupImport(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := config.SaveConfig(s.getConfigPath(), newCfg); err != nil {
 		if dbUpdated && curCfg != nil && s.metrics != nil && s.metrics.DB() != nil {
-			_ = config.SaveSecretsAndProvidersToDB(s.metrics.DB(), curCfg.DBPath, curCfg, false)
+			_ = config.SaveSecretsAndProvidersForScope(s.metrics.DB(), curCfg.DBPath, curCfg, scopeUID, false)
 		}
 		s.configWriteMu.Unlock()
 		writeJSONError(w, http.StatusInternalServerError, "Failed to save device config: "+err.Error())
@@ -240,13 +252,13 @@ func (s *Server) handleAPIBackupImport(w http.ResponseWriter, r *http.Request) {
 	if proxyChanged {
 		s.applyHotTransport(newCfg.ProxyURL)
 	}
-	if s.router != nil {
-		s.router.UpdateConfig(s.cfg)
-	}
 	listenPort := s.listenPort
 	listenAllowLAN := s.listenAllowLAN
 	cfgSnapshot := s.cfg.Clone()
 	s.mu.Unlock()
+	if s.router != nil {
+		s.router.UpdateConfig(cfgSnapshot)
+	}
 
 	// Restore MCP Library entries while holding configWriteMu so concurrent writes cannot interleave.
 	isReplaceMode := strings.EqualFold(strings.TrimSpace(req.Mode), "replace")

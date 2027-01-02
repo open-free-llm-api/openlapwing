@@ -45,6 +45,7 @@ type Router struct {
 
 func NewRouter(cfg *config.Config, client *http.Client, m *metrics.Manager, adapters map[string]adapter.UpstreamAdapter) *Router {
 	ps := newPoolState()
+	ps.syncScope(cfg)
 	if m != nil && m.DB() != nil {
 		ps.attachFreezeDB(m.DB())
 	}
@@ -57,6 +58,21 @@ func NewRouter(cfg *config.Config, client *http.Client, m *metrics.Manager, adap
 		affinityMap: make(map[string]AffinityRecord),
 		routeRR:     make(map[string]uint64),
 	}
+}
+
+// ClearAffinity drops all cached session-to-provider affinity records and round-robin counters.
+// Must be called whenever the active cloud account scope changes.
+func (r *Router) ClearAffinity() {
+	if r == nil {
+		return
+	}
+	r.affinityMu.Lock()
+	r.affinityMap = make(map[string]AffinityRecord)
+	r.affinityMu.Unlock()
+
+	r.routeRRMu.Lock()
+	r.routeRR = make(map[string]uint64)
+	r.routeRRMu.Unlock()
 }
 
 func providerCredsChanged(prev, next config.ProviderConfig) bool {
@@ -75,25 +91,37 @@ func (r *Router) UpdateConfig(cfg *config.Config) {
 	if r.pool != nil {
 		r.pool.clearProviderCooldowns()
 		if prevCfg != nil {
-			nextByLower := make(map[string]config.ProviderConfig)
-			activeNext := make(map[string]bool)
+			nextByFreezeKey := make(map[string]config.ProviderConfig)
+			activeNextByFreezeKey := make(map[string]bool)
 			if cfg != nil {
-				for _, p := range cfg.Providers {
-					nextByLower[strings.ToLower(strings.TrimSpace(p.Name))] = p
-				}
+				activeNamesLower := make(map[string]bool)
 				for _, name := range effectiveActiveNames(cfg) {
-					activeNext[strings.ToLower(strings.TrimSpace(name))] = true
+					activeNamesLower[strings.ToLower(strings.TrimSpace(name))] = true
+				}
+				for _, p := range cfg.Providers {
+					fk := providerFreezeKey(p)
+					nextByFreezeKey[fk] = p
+					if activeNamesLower[strings.ToLower(strings.TrimSpace(p.Name))] {
+						activeNextByFreezeKey[fk] = true
+					}
 				}
 			}
 			for _, oldP := range prevCfg.Providers {
-				key := strings.ToLower(strings.TrimSpace(oldP.Name))
-				newP, exists := nextByLower[key]
-				if !exists || !activeNext[key] || providerCredsChanged(oldP, newP) {
+				oldFK := providerFreezeKey(oldP)
+				newP, exists := nextByFreezeKey[oldFK]
+				if !exists {
+					// Provider left the active scope (e.g. account switch / logout):
+					// clear in-memory cooldowns and freeze cache without deleting another account's persisted freeze row.
+					r.pool.clearMemoryForProvider(oldP.Name)
+					continue
+				}
+				if !activeNextByFreezeKey[oldFK] || providerCredsChanged(oldP, newP) {
 					r.pool.clearCooldownsForProvider(oldP.Name)
 					r.pool.unfreezeProvider(oldP.Name)
 				}
 			}
 		}
+		r.pool.syncScope(cfg)
 	}
 }
 

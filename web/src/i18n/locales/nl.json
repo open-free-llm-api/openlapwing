@@ -1426,7 +1426,7 @@
     "sync_success": "Cloudproviders gesynchroniseerd vanaf FreeLLM.net",
     "pro_required": "Een FreeLLM Plus-abonnement is vereist voor cloudsynchronisatie",
     "err_sync": "Synchroniseren vanaf FreeLLM.net mislukt",
-    "logout_success": "Uitgelogd. Lokale configuratie blijft behouden.",
+    "logout_success": "Uitgelogd. Cloudresources zijn geïsoleerd (hersteld bij opnieuw inloggen); lokale handmatige configuraties blijven behouden.",
     "err_logout": "Loskoppelen mislukt",
     "deeplink_key_included": "Sleutel inbegrepen; laat leeg om deze te behouden",
     "deeplink_title": "Provider importeren via deeplink",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "Laatst gesynchroniseerd {{date}}",
     "panel_sync_now": "Geïmporteerde cloudconfiguratie nu synchroniseren",
     "panel_logout": "Uitloggen",
-    "panel_keep_local": "Uitloggen of een verlopen lidmaatschap verwijdert geen geïmporteerde instellingen of sleutels.",
+    "panel_keep_local": "Een verlopen lidmaatschap verwijdert geen geïmporteerde instellingen of sleutels. Uitloggen isoleert cloud-gesynchroniseerde providers en sleutels (hersteld bij opnieuw inloggen op hetzelfde account), terwijl lokale handmatige configuraties onaangetast blijven.",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "FreeLLM Plus ontgrendelt alle {{totalCount}} samengestelde providers, doorlopende modelupdates waarbij uitgefaseerde modellen automatisch worden uitgeschakeld, onbeperkte Vault-sleutelsynchronisatie (Gratis omvat tot {{limit}} sleutels) en dagelijkse automatische synchronisatie.",
     "plus_provider_unlock_detail": "Gratis accounts bevatten één eerste synchronisatie voor {{freeCount}} samengestelde providers. Upgrade naar FreeLLM Plus om alle {{totalCount}} samengestelde providers (inclusief {{plusCount}} extra providers), doorlopende modelupdates, onbeperkte Vault-synchronisatie en dagelijkse automatische synchronisatie te ontgrendelen.",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "Import bevestigen",
     "panel_imported": "Geïmporteerd. Beheer providers op de pagina Providers.",
     "panel_synced": "Synchronisatie voltooid.",
-    "panel_signed_out": "Uitgelogd. Lokale configuratie blijft behouden.",
+    "panel_signed_out": "Uitgelogd. Cloudresources zijn geïsoleerd (hersteld bij opnieuw inloggen); lokale handmatige configuraties blijven behouden.",
     "panel_failed": "Er is iets misgegaan. Probeer het opnieuw.",
     "panel_refresh": "Accounttoegang vernieuwen",
     "panel_back": "Terug",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "Catalogus synchroniseren & voltooien ({{count}})",
     "vault_nudge_title": "Nog geen API-sleutels opgeslagen in FreeLLM Cloud",
     "vault_nudge_desc": "Nadat je gratis API-sleutels hebt aangemaakt bij providers, kun je ze opslaan in FreeLLM Cloud Vault om ze over apparaten te synchroniseren en automatisch in te schakelen zonder ze opnieuw in te voeren.",
-    "vault_nudge_cta": "Sleutels opslaan"
+    "vault_nudge_cta": "Sleutels opslaan",
+    "logout_confirm_title": "Uitloggen bij FreeLLM?",
+    "logout_confirm_desc": "Bij uitloggen worden {{count}} cloud-gesynchroniseerde provider(s) en sleutels van dit account veilig geïsoleerd en niet meer gerouteerd (hersteld bij opnieuw inloggen). Elke Coding Agent in directe modus die aan een cloudprovider is gekoppeld, wordt teruggezet naar de oorspronkelijke configuratie. Lokale handmatige providers blijven onaangetast.",
+    "logout_confirm_button": "Uitloggen"
   },
   "routes": {
     "title": "Routes",

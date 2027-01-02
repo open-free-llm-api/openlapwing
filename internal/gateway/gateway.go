@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/open-free-llm-api/lapwing/internal/adapter"
+	"github.com/open-free-llm-api/lapwing/internal/cloud"
 	"github.com/open-free-llm-api/lapwing/internal/config"
 	"github.com/open-free-llm-api/lapwing/internal/metrics"
 	"github.com/open-free-llm-api/lapwing/internal/router"
@@ -85,14 +86,20 @@ func SetupWithOptions(configPath string, opts Options) (*Gateway, error) {
 		return nil, fmt.Errorf("init SQLite metrics: %w", err)
 	}
 
-	if err := config.SyncStoreOnBoot(metricsMgr.DB(), cfg.DBPath, resolvedConfigPath, cfg); err != nil {
+	activeUID := cloud.LoadActiveSessionUID(metricsMgr.DB())
+	if err := config.MigrateCloudIsolationSchema(metricsMgr.DB(), activeUID); err != nil {
+		metricsMgr.Close()
+		closeLog()
+		return nil, fmt.Errorf("migrate cloud isolation schema: %w", err)
+	}
+	if err := config.SyncStoreOnBootForScope(metricsMgr.DB(), cfg.DBPath, resolvedConfigPath, cfg, activeUID); err != nil {
 		metricsMgr.Close()
 		closeLog()
 		return nil, fmt.Errorf("sync SQLite credential store: %w", err)
 	}
 	if cfg.SanitizeActiveProviders() {
 		log.Printf("[Gateway] deactivated providers missing credentials; active providers=%v", cfg.ActiveProviders)
-		if err := config.SaveSecretsAndProvidersToDB(metricsMgr.DB(), cfg.DBPath, cfg, false); err != nil {
+		if err := config.SaveSecretsAndProvidersForScope(metricsMgr.DB(), cfg.DBPath, cfg, activeUID, false); err != nil {
 			log.Printf("[Gateway] failed to persist sanitized active_providers: %v", err)
 		}
 	}
@@ -109,6 +116,7 @@ func SetupWithOptions(configPath string, opts Options) (*Gateway, error) {
 	smartRouter := router.NewRouter(cfg, httpClient, metricsMgr, adapters)
 	srv := server.NewServer(cfg, smartRouter, nil, httpClient, adapters, resolvedConfigPath)
 	srv.AttachMetrics(metricsMgr)
+	srv.SetActiveScopeUID(activeUID)
 	srv.SetAppMode(opts.AppMode)
 	if opts.UpgradedFrom != "" {
 		srv.SetUpgradedFrom(opts.UpgradedFrom)

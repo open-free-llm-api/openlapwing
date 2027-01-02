@@ -352,11 +352,24 @@ func (m *Manager) ReportFunnelEvent(ctx context.Context, eventType, triggerSurfa
 	if m == nil {
 		return nil
 	}
+	_, tok, epoch, loggedIn, isPro := m.AuthSnapshot()
+	if !loggedIn || tok == "" || isPro {
+		return nil
+	}
+	return m.ReportFunnelEventWithAuth(ctx, tok, epoch, eventType, triggerSurface)
+}
+
+// ReportFunnelEventWithAuth sends a funnel event only if the active session token and authEpoch
+// still match the snapshot captured when the event was triggered, preventing cross-account misattribution.
+func (m *Manager) ReportFunnelEventWithAuth(ctx context.Context, reqToken string, reqEpoch uint64, eventType, triggerSurface string) error {
+	if m == nil || reqToken == "" {
+		return nil
+	}
 	m.mu.Lock()
-	sess, base, client := m.session, m.baseURL, m.httpClient
+	sess, epoch, base, client := m.session, m.authEpoch, m.baseURL, m.httpClient
 	m.mu.Unlock()
 
-	if !sess.LoggedIn || sess.Token == "" || sess.IsPro {
+	if !sess.LoggedIn || sess.Token != reqToken || epoch != reqEpoch || sess.IsPro {
 		return nil
 	}
 	if client == nil {
@@ -381,7 +394,7 @@ func (m *Manager) ReportFunnelEvent(ctx context.Context, eventType, triggerSurfa
 	if err != nil {
 		return fmt.Errorf("invalid cloud endpoint")
 	}
-	req.Header.Set("Authorization", "Bearer "+sess.Token)
+	req.Header.Set("Authorization", "Bearer "+reqToken)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := client.Do(req)
@@ -421,11 +434,27 @@ func (m *Manager) MarkImported(version string, claimed bool) {
 	if !m.session.LoggedIn {
 		return
 	}
+	m.markImportedLocked(version, claimed)
+}
+
+// MarkImportedIfMatch persists catalog version / claimed state only if the active session
+// still matches (expectedUID, expectedEpoch), preventing cross-account metadata pollution.
+func (m *Manager) MarkImportedIfMatch(expectedUID string, expectedEpoch uint64, version string, claimed bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.session.LoggedIn || m.session.UserID != expectedUID || m.authEpoch != expectedEpoch {
+		return false
+	}
+	m.markImportedLocked(version, claimed)
+	return true
+}
+
+func (m *Manager) markImportedLocked(version string, claimed bool) {
 	if version != "" {
 		m.session.CatalogVersion = version
 		m.catalogVersion = version
 		if m.db != nil {
-			_ = saveCatalogVersion(m.db, version)
+			_ = saveCatalogVersionForUser(m.db, m.session.UserID, version)
 		}
 	}
 	if claimed {
@@ -437,18 +466,53 @@ func (m *Manager) MarkImported(version string, claimed bool) {
 	}
 }
 
+// MatchVaultOwner reports whether p is a FreeLLM Vault provider owned by uid.
+func MatchVaultOwner(p config.ProviderConfig, uid string) bool {
+	cleanUID := strings.TrimSpace(uid)
+	if cleanUID == "" || p.EffectiveSource() != config.SourceFreeLLMVault {
+		return false
+	}
+	if owner := p.EffectiveCloudOwnerUID(); owner != cleanUID {
+		return false
+	}
+	return true
+}
+
+// ExtractVaultRemoteID returns the upstream Vault key ID for a provider owned by uid,
+// normalizing both "<uid>:<id>" and "<uid>:vault:<id>" CloudID formats.
+func ExtractVaultRemoteID(p config.ProviderConfig, uid string) (string, bool) {
+	if !MatchVaultOwner(p, uid) {
+		return "", false
+	}
+	cleanUID := strings.TrimSpace(uid)
+	cid := strings.TrimSpace(p.CloudID)
+	vaultPrefix := cleanUID + ":vault:"
+	if strings.HasPrefix(cid, vaultPrefix) {
+		id := strings.TrimSpace(strings.TrimPrefix(cid, vaultPrefix))
+		return id, id != ""
+	}
+	plainPrefix := cleanUID + ":"
+	if strings.HasPrefix(cid, plainPrefix) {
+		id := strings.TrimSpace(strings.TrimPrefix(cid, plainPrefix))
+		return id, id != ""
+	}
+	return "", false
+}
+
 // AnnotateResourcePreview diffs cloud preview entries against local providers without mutating config.
 func AnnotateResourcePreview(preview *ResourcePreview, curCfg *config.Config, uid, localCatalogVersion string) {
 	if preview == nil {
 		return
 	}
-	if preview.Kind == "catalog" && localCatalogVersion != "" {
+	cleanUID := strings.TrimSpace(uid)
+	if preview.Kind == "catalog" && cleanUID != "" && localCatalogVersion != "" {
 		preview.LocalCatalogVersion = localCatalogVersion
 	}
-	if curCfg == nil {
+	if curCfg == nil || cleanUID == "" {
 		for i := range preview.Providers {
 			preview.Providers[i].DiffStatus = "new"
 		}
+		preview.LocalOnlyCount = 0
 		return
 	}
 
@@ -462,7 +526,10 @@ func AnnotateResourcePreview(preview *ResourcePreview, curCfg *config.Config, ui
 		if p.EffectiveSource() != expectedSource {
 			continue
 		}
-		if expectedSource == config.SourceFreeLLMVault && uid != "" && !strings.HasPrefix(p.CloudID, uid+":") {
+		if p.EffectiveCloudOwnerUID() != cleanUID {
+			continue
+		}
+		if expectedSource == config.SourceFreeLLMVault && !MatchVaultOwner(p, cleanUID) {
 			continue
 		}
 		localEntries = append(localEntries, p)
@@ -477,7 +544,7 @@ func AnnotateResourcePreview(preview *ResourcePreview, curCfg *config.Config, ui
 		for i, p := range localEntries {
 			cid := strings.TrimSpace(p.CloudID)
 			if expectedSource == config.SourceFreeLLMVault {
-				if cid == uid+":"+sid || cid == uid+":vault:"+sid || strings.TrimPrefix(cid, uid+":") == sid {
+				if remoteID, ok := ExtractVaultRemoteID(p, cleanUID); ok && (remoteID == sid || cid == cleanUID+":"+sid || cid == cleanUID+":vault:"+sid) {
 					return i
 				}
 			} else {

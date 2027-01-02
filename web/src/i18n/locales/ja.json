@@ -1426,7 +1426,7 @@
     "sync_success": "FreeLLM.net からクラウドプロバイダーを同期しました",
     "pro_required": "クラウド同期には FreeLLM Plus サブスクリプションが必要です",
     "err_sync": "FreeLLM.net からの同期に失敗しました",
-    "logout_success": "サインアウトしました。ローカル設定は保持されています。",
+    "logout_success": "サインアウトしました。クラウドリソースは安全に分離され（再ログインで復元可能）、ローカルの手動設定は保持されます。",
     "err_logout": "切断に失敗しました",
     "deeplink_key_included": "キーが含まれています（保持する場合は空欄のままにしてください）",
     "deeplink_title": "ディープリンク経由でプロバイダーをインポート",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "最終同期 {{date}}",
     "panel_sync_now": "インポート済みクラウド設定を今すぐ同期",
     "panel_logout": "サインアウト",
-    "panel_keep_local": "サインアウトやメンバーシップ期限切れでも、インポート済みの設定やキーは削除されません。",
+    "panel_keep_local": "メンバーシップ期限切れでもインポート済みの設定やキーは削除されません。サインアウトするとクラウド同期のプロバイダーとキーは安全に分離され（元のアカウントで再ログインすると復元）、ローカルの手動設定は影響を受けません。",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "FreeLLM Plus では、全 {{totalCount}} 件の厳選プロバイダー、廃止モデルの自動無効化を含む継続的なモデル更新、無制限の Vault キー同期（無料枠は最大 {{limit}} 件）、毎日の自動同期が解放されます。",
     "plus_provider_unlock_detail": "無料アカウントでは {{freeCount}} 件の厳選プロバイダーの初回同期を 1 回利用できます。FreeLLM Plus にアップグレードすると、全 {{totalCount}} 件の厳選プロバイダー（さらに {{plusCount}} 件追加）、継続的なモデル更新、無制限の Vault キー同期、毎日の自動同期が解放されます。",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "インポートを確定",
     "panel_imported": "インポートしました。プロバイダー画面で管理できます。",
     "panel_synced": "同期が完了しました。",
-    "panel_signed_out": "サインアウトしました。ローカル設定は保持されています。",
+    "panel_signed_out": "サインアウトしました。クラウドリソースは安全に分離され（再ログインで復元可能）、ローカルの手動設定は保持されます。",
     "panel_failed": "エラーが発生しました。もう一度お試しください。",
     "panel_refresh": "アカウント権限を更新",
     "panel_back": "戻る",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "ディレクトリを同期して完了 ({{count}})",
     "vault_nudge_title": "FreeLLM クラウドに保存された API キーはまだありません",
     "vault_nudge_desc": "各プロバイダーで取得した無料 API キーを FreeLLM クラウドに保存しておくと、別の端末でも再入力なしで一括同期してすぐ有効化できます。",
-    "vault_nudge_cta": "キーを保存"
+    "vault_nudge_cta": "キーを保存",
+    "logout_confirm_title": "FreeLLM からサインアウトしますか？",
+    "logout_confirm_desc": "サインアウトすると、このアカウントで同期された {{count}} 件のクラウドプロバイダーとキーが安全に分離され、ルーティングが停止します（同じアカウントで再ログインすると復元）。クラウドプロバイダーに直接接続中の Coding Agent は元の設定へ自動復元され、ローカルの手動プロバイダーは影響を受けません。",
+    "logout_confirm_button": "サインアウト"
   },
   "routes": {
     "title": "ルート",

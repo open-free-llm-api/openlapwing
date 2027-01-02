@@ -55,8 +55,8 @@ func TestAccountRefreshPersistsPreferencesAndExpiry(t *testing.T) {
 	}
 	m.Logout(context.Background())
 	fresh := NewManager(db, srv.Client())
-	if fresh.Status().CatalogVersion != "local-v2" || fresh.Status().LoggedIn {
-		t.Fatal("logout erased directory date")
+	if fresh.Status().CatalogVersion != "" || fresh.Status().LoggedIn {
+		t.Fatalf("expected logout to isolate catalog version, got %+v", fresh.Status())
 	}
 
 }
@@ -149,10 +149,10 @@ func TestUpsertExplicitlyDisabledProviderStaysInactive(t *testing.T) {
 func TestUpsertPreservesLocalModelsAndPreviewDiffAndShrinkageGuard(t *testing.T) {
 	cfg := &config.Config{
 		Providers: []config.ProviderConfig{
-			{Name: "Groq", Source: config.SourceFreeLLMCurated, CloudID: "curated:groq", Type: "openai_chat", BaseURL: "https://api.groq.com/v1", Models: []string{"local-fetched-1", "local-fetched-2"}},
-			{Name: "CustomOR", Source: config.SourceFreeLLMCurated, CloudID: "curated:openrouter", Type: "openai_chat", BaseURL: "https://my-proxy.example/v1", Models: []string{"m-local"}},
-			{Name: "RemovedUpstream", Source: config.SourceFreeLLMCurated, CloudID: "curated:old", Type: "openai_chat", BaseURL: "https://old.example/v1", Models: []string{"m-old"}},
-			{Name: "Nvidia", Source: config.SourceFreeLLMCurated, CloudID: "curated:nvidia", Type: "openai_chat", BaseURL: "https://nvidia.example/v1"},
+			{Name: "Groq", Source: config.SourceFreeLLMCurated, CloudID: "curated:groq", CloudOwnerUID: "u1", Type: "openai_chat", BaseURL: "https://api.groq.com/v1", Models: []string{"local-fetched-1", "local-fetched-2"}},
+			{Name: "CustomOR", Source: config.SourceFreeLLMCurated, CloudID: "curated:openrouter", CloudOwnerUID: "u1", Type: "openai_chat", BaseURL: "https://my-proxy.example/v1", Models: []string{"m-local"}},
+			{Name: "RemovedUpstream", Source: config.SourceFreeLLMCurated, CloudID: "curated:old", CloudOwnerUID: "u1", Type: "openai_chat", BaseURL: "https://old.example/v1", Models: []string{"m-old"}},
+			{Name: "Nvidia", Source: config.SourceFreeLLMCurated, CloudID: "curated:nvidia", CloudOwnerUID: "u1", Type: "openai_chat", BaseURL: "https://nvidia.example/v1"},
 		},
 	}
 
@@ -252,9 +252,10 @@ func TestUpsertModelLevelMergeDeprecationRecoveryAndManualIsolation(t *testing.T
 				Name:    "Groq",
 				Label:   "Groq Old",
 				Type:    "openai_chat",
-				Source:  config.SourceFreeLLMCurated,
-				CloudID: "curated:groq",
-				BaseURL: "https://api.groq.com/v1",
+				Source:        config.SourceFreeLLMCurated,
+				CloudID:       "curated:groq",
+				CloudOwnerUID: "u1",
+				BaseURL:       "https://api.groq.com/v1",
 				APIKey:  "gsk-user-owned",
 				Models:  []string{"user-custom-model", "Llama-3.1-8B-Instant", "reactivated-model", "user-disabled-model"},
 				ModelStatus: map[string]config.ModelHealth{
@@ -269,9 +270,10 @@ func TestUpsertModelLevelMergeDeprecationRecoveryAndManualIsolation(t *testing.T
 				Name:    "RetiredCloud",
 				Label:   "Retired Cloud",
 				Type:    "openai_chat",
-				Source:  config.SourceFreeLLMCurated,
-				CloudID: "curated:retired",
-				BaseURL: "https://retired.example/v1",
+				Source:        config.SourceFreeLLMCurated,
+				CloudID:       "curated:retired",
+				CloudOwnerUID: "u1",
+				BaseURL:       "https://retired.example/v1",
 				APIKey:  "sk-keep-user-key",
 				Models:  []string{"old-retired-model"},
 			},
@@ -412,7 +414,7 @@ func TestUpsertDeprecatedProviderWithNilActiveProvidersAndEmptyActiveSlice(t *te
 		ActiveProviders: nil,
 		Providers: []config.ProviderConfig{
 			{Name: "Manual", Source: config.SourceManual, Type: "openai_chat", BaseURL: "https://manual.example/v1"},
-			{Name: "DeadCloud", Source: config.SourceFreeLLMCurated, CloudID: "curated:dead", Type: "openai_chat", BaseURL: "https://dead.example/v1", APIKey: "keep-me"},
+			{Name: "DeadCloud", Source: config.SourceFreeLLMCurated, CloudID: "curated:dead", CloudOwnerUID: "u1", Type: "openai_chat", BaseURL: "https://dead.example/v1", APIKey: "keep-me"},
 		},
 	}
 	nextNil, resNil := UpsertImportedProviders(cfgNil, []CloudProvider{
@@ -429,7 +431,7 @@ func TestUpsertDeprecatedProviderWithNilActiveProvidersAndEmptyActiveSlice(t *te
 	cfgOnly := &config.Config{
 		ActiveProviders: []string{"DeadCloud"},
 		Providers: []config.ProviderConfig{
-			{Name: "DeadCloud", Source: config.SourceFreeLLMCurated, CloudID: "curated:dead", Type: "openai_chat", BaseURL: "https://dead.example/v1", APIKey: "keep-me"},
+			{Name: "DeadCloud", Source: config.SourceFreeLLMCurated, CloudID: "curated:dead", CloudOwnerUID: "u1", Type: "openai_chat", BaseURL: "https://dead.example/v1", APIKey: "keep-me"},
 		},
 	}
 	nextOnly, resOnly := UpsertImportedProviders(cfgOnly, []CloudProvider{

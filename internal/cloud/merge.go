@@ -118,10 +118,8 @@ func deactivateProvider(cfg *config.Config, targetName string) bool {
 	return removed
 }
 
-// MergeCloudProviders merges cloud-synced providers into curCfg losslessly:
-// - Never modifies or deletes SourceManual providers.
-// - Resolves name collisions with manual providers by appending " (FreeLLM)".
-// - Matches existing cloud providers by CloudID and preserves local ModelStatus and active toggle preference.
+// MergeCloudProviders is deprecated and kept only for legacy unit-test compatibility.
+// Production cloud imports use UpsertImportedProviders with explicit owner_uid scoping.
 func MergeCloudProviders(curCfg *config.Config, cloudProviders []CloudProvider) (*config.Config, SyncResult) {
 	next := curCfg.Clone()
 	if next == nil {
@@ -388,7 +386,7 @@ func UpsertImportedProviders(cur *config.Config, incoming []CloudProvider, uid s
 
 		idx := -1
 		for i, p := range next.Providers {
-			if strings.TrimSpace(p.CloudID) == id && p.EffectiveSource() == source {
+			if strings.TrimSpace(p.CloudID) == id && p.EffectiveSource() == source && p.EffectiveCloudOwnerUID() == uid {
 				idx = i
 				break
 			}
@@ -410,6 +408,7 @@ func UpsertImportedProviders(cur *config.Config, incoming []CloudProvider, uid s
 
 		if idx >= 0 {
 			p := &next.Providers[idx]
+			p.CloudOwnerUID = uid
 			// A locally edited cloud provider must not be overwritten or receive refreshed credentials.
 			localURL := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 			cloudURL := strings.TrimRight(strings.TrimSpace(cp.BaseURL), "/")
@@ -549,17 +548,18 @@ func UpsertImportedProviders(cur *config.Config, incoming []CloudProvider, uid s
 		}
 
 		newProv := config.ProviderConfig{
-			Name:        name,
-			Label:       cleanCloudLabel(name, cp.DisplayName),
-			Type:        resolveGatewayType(cp),
-			Source:      source,
-			CloudID:     id,
-			AuthType:    "api_key",
-			BaseURL:     strings.TrimSpace(cp.BaseURL),
-			APIKey:      cp.APIKey,
-			Models:      activeModels,
-			QuotaSpec:   qSpec,
-			ModelQuotas: quotas,
+			Name:          name,
+			Label:         cleanCloudLabel(name, cp.DisplayName),
+			Type:          resolveGatewayType(cp),
+			Source:        source,
+			CloudID:       id,
+			CloudOwnerUID: uid,
+			AuthType:      "api_key",
+			BaseURL:       strings.TrimSpace(cp.BaseURL),
+			APIKey:        cp.APIKey,
+			Models:        activeModels,
+			QuotaSpec:     qSpec,
+			ModelQuotas:   quotas,
 		}
 		next.Providers = append(next.Providers, newProv)
 		// Providers without required credentials (e.g. keyless curated directory

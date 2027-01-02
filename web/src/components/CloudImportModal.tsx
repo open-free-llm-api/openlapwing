@@ -611,10 +611,27 @@ export const CloudImportModal: React.FC<CloudImportModalProps> = ({
     }
     if (!session?.logged_in) {
       setAccount(null)
+      setVaultPreview(null)
+      setCatalogPreview(null)
+      setVaultSelected([])
+      setCatalogSelected([])
+      setVaultSyncError(null)
+      setCatalogSyncError(null)
+      setError('')
+      setInfo('')
       setPendingAuthUrl('')
       void loadPublicCatalogPreview()
       return
     }
+    setAccount(null)
+    setVaultPreview(null)
+    setCatalogPreview(null)
+    setVaultSelected([])
+    setCatalogSelected([])
+    setVaultSyncError(null)
+    setCatalogSyncError(null)
+    setError('')
+    setInfo('')
     setPendingAuthUrl('')
     void loadPreview(false, false)
   }, [open, initialMode, initialUpgrade, session?.logged_in, session?.user_id])

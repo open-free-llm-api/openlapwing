@@ -1426,7 +1426,7 @@
     "sync_success": "FreeLLM.net bulut sağlayıcıları eşitlendi",
     "pro_required": "Bulut eşitleme için FreeLLM Plus aboneliği gereklidir",
     "err_sync": "FreeLLM.net üzerinden eşitleme başarısız oldu",
-    "logout_success": "Oturum kapatıldı. Yerel yapılandırma korundu.",
+    "logout_success": "Oturum kapatıldı. Bulut kaynakları izole edildi (tekrar giriş yaptığınızda geri yüklenir); yerel manuel ayarlar korundu.",
     "err_logout": "Bağlantı kesilemedi",
     "deeplink_key_included": "Anahtar dahil edildi; korumak için boş bırakın",
     "deeplink_title": "Derin Bağlantıyla Sağlayıcı İçe Aktar",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "Son eşitleme {{date}}",
     "panel_sync_now": "İçe aktarılan bulut yapılandırmasını şimdi eşitle",
     "panel_logout": "Çıkış yap",
-    "panel_keep_local": "Çıkış yapmak veya üyeliğin sona ermesi içe aktarılan ayarları veya anahtarları silmez.",
+    "panel_keep_local": "Üyeliğin sona ermesi içe aktarılan ayarları veya anahtarları silmez. Çıkış yapmak bulutla senkronize edilen sağlayıcıları ve anahtarları izole eder (aynı hesaba tekrar giriş yaptığınızda geri yüklenir); yerel manuel ayarlar etkilenmez.",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "FreeLLM Plus; {{totalCount}} seçkin sağlayıcının tamamını, kullanımdan kaldırılmış modellerin otomatik devre dışı bırakılmasıyla sürekli model güncellemelerini, sınırsız Vault anahtarı eşitlemeyi (Ücretsiz plan en fazla {{limit}} anahtar içerir) ve günlük otomatik eşitlemeyi açar.",
     "plus_provider_unlock_detail": "Ücretsiz hesaplar {{freeCount}} seçkin sağlayıcı için bir ilk eşitleme içerir. Tüm {{totalCount}} seçkin sağlayıcıyı ({{plusCount}} ek sağlayıcı dahil), sürekli model güncellemelerini, sınırsız Vault anahtarı eşitlemeyi ve günlük otomatik eşitlemeyi açmak için FreeLLM Plus'a yükseltin.",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "İçe aktarmayı onayla",
     "panel_imported": "İçe aktarıldı. Sağlayıcıları Sağlayıcılar sayfasından yönetebilirsiniz.",
     "panel_synced": "Eşitleme tamamlandı.",
-    "panel_signed_out": "Çıkış yapıldı. Yerel yapılandırma korundu.",
+    "panel_signed_out": "Oturum kapatıldı. Bulut kaynakları izole edildi (tekrar giriş yaptığınızda geri yüklenir); yerel manuel ayarlar korundu.",
     "panel_failed": "Bir hata oluştu. Lütfen yeniden deneyin.",
     "panel_refresh": "Hesap erişimini yenile",
     "panel_back": "Geri",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "Dizini Eşitle ve Bitir ({{count}})",
     "vault_nudge_title": "FreeLLM Bulut'ta henüz kayıtlı API Key yok",
     "vault_nudge_desc": "Sağlayıcılarda ücretsiz API Key oluşturduktan sonra anahtarları tekrar girmeden cihazlar arasında eşitlemek ve otomatik etkinleştirmek için FreeLLM Bulut Vault'a kaydedebilirsiniz.",
-    "vault_nudge_cta": "Anahtarları Kaydet"
+    "vault_nudge_cta": "Anahtarları Kaydet",
+    "logout_confirm_title": "FreeLLM oturumu kapatılsın mı?",
+    "logout_confirm_desc": "Çıkış yaptığınızda bu hesaba ait {{count}} bulut sağlayıcısı ve anahtarı güvenli biçimde izole edilir ve yönlendirme durdurulur (tekrar girişte geri yüklenir). Bir bulut sağlayıcısına doğrudan bağlı Coding Agent varsa orijinal yapılandırmasına geri yüklenir. Yerel manuel sağlayıcılar etkilenmez.",
+    "logout_confirm_button": "Çıkış yap"
   },
   "routes": {
     "title": "Rotalar",

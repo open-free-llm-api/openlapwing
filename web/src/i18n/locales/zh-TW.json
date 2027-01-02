@@ -1426,7 +1426,7 @@
     "sync_success": "已從 FreeLLM.net 同步雲端供應商",
     "pro_required": "雲端同步需訂閱 FreeLLM Plus",
     "err_sync": "從 FreeLLM.net 同步失敗",
-    "logout_success": "已登出，本機設定已保留。",
+    "logout_success": "已登出。雲端資源已安全隔離（重新登入原帳號可恢復），本機手動設定保持不變。",
     "err_logout": "中斷連線失敗",
     "deeplink_key_included": "連結已內含金鑰，留空即可直接沿用",
     "deeplink_title": "透過深度連結匯入供應商",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "上次同步 {{date}}",
     "panel_sync_now": "立即同步已匯入的雲端設定",
     "panel_logout": "登出",
-    "panel_keep_local": "登出或會員到期不會刪除任何已匯入的設定或金鑰。",
+    "panel_keep_local": "會員到期不會刪除已匯入的設定和金鑰；登出後雲端渠道和金鑰將被安全隔離（重新登入原帳號可恢復），本機手動設定不受影響。",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "FreeLLM Plus 解鎖全部 {{totalCount}} 家精選供應商、持續模型更新與已下架模型自動停用、無限 Vault 金鑰同步（免費版上限為 {{limit}} 組）以及每日自動同步。",
     "plus_provider_unlock_detail": "免費帳號包含 {{freeCount}} 家精選供應商的一次初始同步。升級至 FreeLLM Plus 即可解鎖全部 {{totalCount}} 家精選供應商（含額外 {{plusCount}} 家供應商）、持續模型更新、無限 Vault 金鑰同步與每日自動同步。",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "確認匯入",
     "panel_imported": "匯入完成。請前往「供應商」頁面進行管理。",
     "panel_synced": "同步完成。",
-    "panel_signed_out": "已登出，本機設定已保留。",
+    "panel_signed_out": "已登出。雲端資源已安全隔離（重新登入原帳號可恢復），本機手動設定保持不變。",
     "panel_failed": "發生錯誤，請重試。",
     "panel_refresh": "重新整理帳號權限",
     "panel_back": "返回",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "同步目錄並完成（{{count}}）",
     "vault_nudge_title": "尚未在 FreeLLM 雲端儲存 API 金鑰",
     "vault_nudge_desc": "向各供應商取得免費 API 金鑰後，可存進 FreeLLM Cloud Vault，日後跨裝置同步即自動啟用，免去重複輸入。",
-    "vault_nudge_cta": "儲存金鑰"
+    "vault_nudge_cta": "儲存金鑰",
+    "logout_confirm_title": "確認登出 FreeLLM 帳號？",
+    "logout_confirm_desc": "登出後，目前帳號同步的 {{count}} 個雲端渠道與金鑰將被安全隔離並停止路由（重新登入原帳號即可恢復）。若存在直連雲端渠道的 Coding Agent，將自動還原其原始設定；本機手動渠道不受影響。",
+    "logout_confirm_button": "確認登出"
   },
   "routes": {
     "title": "路由管理",

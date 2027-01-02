@@ -1426,7 +1426,7 @@
     "sync_success": "Synced cloud providers from FreeLLM.net",
     "pro_required": "FreeLLM Plus subscription is required for cloud sync",
     "err_sync": "Failed to sync from FreeLLM.net",
-    "logout_success": "Signed out. Local configuration is preserved.",
+    "logout_success": "Signed out. Cloud resources are isolated (sign back in to restore); local manual configs remain intact.",
     "err_logout": "Failed to disconnect",
     "deeplink_key_included": "Key included; leave blank to keep it",
     "deeplink_title": "Import Provider via Deep Link",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "Last synced {{date}}",
     "panel_sync_now": "Sync imported cloud configuration now",
     "panel_logout": "Sign out",
-    "panel_keep_local": "Signing out or an expired membership does not delete imported settings or keys.",
+    "panel_keep_local": "An expired membership will not delete imported settings or keys. Signing out isolates cloud-synced providers and keys (restored when you sign back in), while local manual configs remain untouched.",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "FreeLLM Plus unlocks all {{totalCount}} curated providers, ongoing model updates with retired-model auto-disable, unlimited Vault key sync (Free includes up to {{limit}} keys), and daily automatic syncing.",
     "plus_provider_unlock_detail": "Free accounts include one initial sync for {{freeCount}} curated providers. Upgrade to FreeLLM Plus to unlock all {{totalCount}} curated providers (including {{plusCount}} additional providers), ongoing model updates, unlimited Vault key sync, and daily auto-sync.",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "Confirm import",
     "panel_imported": "Imported. Manage providers in the Providers page.",
     "panel_synced": "Sync complete.",
-    "panel_signed_out": "Signed out. Local configuration is preserved.",
+    "panel_signed_out": "Signed out. Cloud resources are isolated (sign back in to restore); local manual configs remain intact.",
     "panel_failed": "Something went wrong. Please retry.",
     "panel_refresh": "Refresh account access",
     "panel_back": "Back",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "Sync Directory & Finish ({{count}})",
     "vault_nudge_title": "No API keys saved in FreeLLM Cloud yet",
     "vault_nudge_desc": "After creating free API keys with providers, you can save them in FreeLLM Cloud Vault to sync & auto-enable across devices without re-entering keys.",
-    "vault_nudge_cta": "Save Keys"
+    "vault_nudge_cta": "Save Keys",
+    "logout_confirm_title": "Sign out of FreeLLM?",
+    "logout_confirm_desc": "Signing out isolates {{count}} cloud-synced provider(s) and keys for this account and stops routing them (sign back in to restore). Any Coding Agent in direct mode bound to a cloud provider will be restored to its original config. Local manual providers remain untouched.",
+    "logout_confirm_button": "Sign out"
   },
   "routes": {
     "title": "Routes",

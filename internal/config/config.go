@@ -174,10 +174,11 @@ func (c *Config) Clone() *Config {
 }
 
 const (
-	SourceManual         = "manual"
-	SourceImported       = "imported"
-	SourceFreeLLMVault   = "freellm_vault"
-	SourceFreeLLMCurated = "freellm_curated"
+	SourceManual            = "manual"
+	SourceImported          = "imported"
+	SourceFreeLLMVault      = "freellm_vault"
+	SourceFreeLLMCurated    = "freellm_curated"
+	LegacyUnclaimedOwnerUID = "__legacy_unclaimed__"
 )
 
 type QuotaSpec struct {
@@ -199,6 +200,7 @@ type ProviderConfig struct {
 	Type            string                 `json:"type" toml:"type"`
 	Source          string                 `json:"source,omitempty" toml:"source,omitempty"`
 	CloudID         string                 `json:"cloud_id,omitempty" toml:"cloud_id,omitempty"`
+	CloudOwnerUID   string                 `json:"cloud_owner_uid,omitempty" toml:"cloud_owner_uid,omitempty"`
 	AuthType        string                 `json:"auth_type,omitempty" toml:"auth_type,omitempty"`
 	BaseURL         string                 `json:"base_url,omitempty" toml:"base_url,omitempty"`
 	ProjectID       string                 `json:"project_id,omitempty" toml:"project_id,omitempty"`
@@ -228,6 +230,41 @@ func (p ProviderConfig) EffectiveSource() string {
 func (p ProviderConfig) IsCloudManaged() bool {
 	s := p.EffectiveSource()
 	return s == SourceFreeLLMVault || s == SourceFreeLLMCurated
+}
+
+// EffectiveCloudOwnerUID returns the owning user_id for cloud-managed providers.
+// Purely local providers always return "".
+func (p ProviderConfig) EffectiveCloudOwnerUID() string {
+	if !p.IsCloudManaged() {
+		return ""
+	}
+	if uid := strings.TrimSpace(p.CloudOwnerUID); uid != "" {
+		return uid
+	}
+	if p.EffectiveSource() == SourceFreeLLMVault {
+		return ExtractLegacyVaultOwnerUID(p.CloudID)
+	}
+	return ""
+}
+
+// ExtractLegacyVaultOwnerUID extracts the leading <uid>: segment from a vault CloudID.
+// Generic prefixes like "vault:", "curated:", or "flm:" are ignored so they are never mistaken for a user ID.
+func ExtractLegacyVaultOwnerUID(cloudID string) string {
+	cid := strings.TrimSpace(cloudID)
+	idx := strings.IndexByte(cid, ':')
+	if idx <= 0 || idx >= len(cid)-1 {
+		return ""
+	}
+	prefix := strings.TrimSpace(cid[:idx])
+	if prefix == "" {
+		return ""
+	}
+	switch strings.ToLower(prefix) {
+	case "vault", "curated", "flm":
+		return ""
+	default:
+		return prefix
+	}
 }
 
 func (p ProviderConfig) EffectiveAuthType() string {

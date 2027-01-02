@@ -67,6 +67,7 @@ func FullVersion() string {
 
 type Server struct {
 	cfg                    *config.Config
+	activeScopeUID         string // strictly reflects the cloud owner_uid currently projected in cfg
 	configPath             string
 	listenPort             string
 	listenAllowLAN         bool
@@ -157,6 +158,17 @@ func (s *Server) SetClipboardWriter(fn func(text string) error) {
 	s.clipboardWriter = fn
 }
 
+// SetActiveScopeUID explicitly aligns the server's tracked projected cloud scope
+// with the config loaded during boot (e.g. gateway.SetupWithOptions).
+func (s *Server) SetActiveScopeUID(uid string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.activeScopeUID = config.NormalizeScopeUID(uid)
+	s.mu.Unlock()
+}
+
 func (s *Server) AttachMetrics(m *metrics.Manager) {
 	s.mu.Lock()
 	s.metrics = m
@@ -166,6 +178,13 @@ func (s *Server) AttachMetrics(m *metrics.Manager) {
 	s.mu.Unlock()
 	if c != nil && m != nil {
 		c.AttachDB(m.DB())
+		c.SetOnSessionCleared(s.onCloudSessionCleared)
+		if m.DB() != nil {
+			scope := config.NormalizeScopeUID(cloud.LoadActiveSessionUID(m.DB()))
+			s.mu.Lock()
+			s.activeScopeUID = scope
+			s.mu.Unlock()
+		}
 	}
 	if tc != nil && m != nil {
 		tc.AttachDB(m.DB())
@@ -199,12 +218,14 @@ func NewServer(cfg *config.Config, r *router.Router, m *metrics.Manager, client 
 	}
 	// Run initial SQLite SSOT migration when callers (such as unit tests) invoke NewServer directly,
 	// preserving any explicit non-empty cfg.APIKey in memory.
+	initialScopeUID := ""
 	if m != nil && m.DB() != nil && cfg != nil {
 		explicitKey := cfg.APIKey
 		if cfg.DBPath == "" {
 			cfg.DBPath = m.DBPath()
 		}
-		_ = config.SyncStoreOnBoot(m.DB(), cfg.DBPath, strings.TrimSpace(configPath), cfg)
+		initialScopeUID = config.NormalizeScopeUID(cloud.LoadActiveSessionUID(m.DB()))
+		_ = config.SyncStoreOnBootForScope(m.DB(), cfg.DBPath, strings.TrimSpace(configPath), cfg, initialScopeUID)
 		if explicitKey != "" {
 			cfg.APIKey = explicitKey
 		}
@@ -220,6 +241,7 @@ func NewServer(cfg *config.Config, r *router.Router, m *metrics.Manager, client 
 	}()
 	srv := &Server{
 		cfg:            cfg,
+		activeScopeUID: initialScopeUID,
 		configPath:     strings.TrimSpace(configPath),
 		listenPort:     port,
 		listenAllowLAN: allowLAN,
@@ -236,6 +258,9 @@ func NewServer(cfg *config.Config, r *router.Router, m *metrics.Manager, client 
 		funnelNow:      time.Now,
 	}
 	srv.telemetry = srv.newTelemetryClient()
+	if dbPtr != nil {
+		dbPtr.SetOnSessionCleared(srv.onCloudSessionCleared)
+	}
 	if m != nil && cfg != nil {
 		if days := cfg.EffectiveLogRetentionDays(); days > 0 {
 			go func(d int) {
@@ -1902,6 +1927,46 @@ func (s *Server) handleAPILogsClear(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "Request logs cleared"})
 }
 
+func (s *Server) revokeDirectAgentsForProviders(revokedNames []string) {
+	if s == nil || len(revokedNames) == 0 {
+		return
+	}
+	revokedSet := make(map[string]bool, len(revokedNames))
+	for _, name := range revokedNames {
+		if low := strings.ToLower(strings.TrimSpace(name)); low != "" {
+			revokedSet[low] = true
+		}
+	}
+	if len(revokedSet) == 0 {
+		return
+	}
+	s.mu.RLock()
+	port := s.listenPort
+	s.mu.RUnlock()
+	if port == "" {
+		port = config.DefaultPort
+	}
+	gwURL := fmt.Sprintf("http://127.0.0.1:%s", port)
+	agents, err := agent.ListAgents(gwURL)
+	if err != nil {
+		log.Printf("[Cloud] failed to enumerate coding agents for credential revocation: %v", err)
+		return
+	}
+	for _, ag := range agents {
+		if ag.ActiveMode != "direct_provider" {
+			continue
+		}
+		if !revokedSet[strings.ToLower(strings.TrimSpace(ag.ActiveProvider))] {
+			continue
+		}
+		if err := agent.RestoreAgent(ag.ID); err != nil {
+			log.Printf("[Cloud] failed to revoke direct-mode credentials for agent %s: %v", ag.ID, err)
+			continue
+		}
+		log.Printf("[Cloud] revoked direct-mode credentials for agent %s after account scope change", ag.ID)
+	}
+}
+
 func (s *Server) handleAPIGatewayReload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method != http.MethodPost {
@@ -1916,15 +1981,16 @@ func (s *Server) handleAPIGatewayReload(w http.ResponseWriter, r *http.Request) 
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "Failed to reload config: " + err.Error()})
 		return
 	}
+	scopeUID := s.getActiveScopeUID()
 	if s.metrics != nil && s.metrics.DB() != nil {
-		if err := config.LoadSecretsAndProvidersFromDB(s.metrics.DB(), newCfg); err != nil {
+		if err := config.LoadSecretsAndProvidersForScope(s.metrics.DB(), newCfg, scopeUID); err != nil {
 			s.configWriteMu.Unlock()
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "Failed to load provider credentials from SQLite: " + err.Error()})
 			return
 		}
 		if newCfg.SanitizeActiveProviders() {
-			_ = config.SaveSecretsAndProvidersToDB(s.metrics.DB(), newCfg.DBPath, newCfg, false)
+			_ = config.SaveSecretsAndProvidersForScope(s.metrics.DB(), newCfg.DBPath, newCfg, scopeUID, false)
 		}
 	} else {
 		newCfg.SanitizeActiveProviders()
@@ -1938,11 +2004,13 @@ func (s *Server) handleAPIGatewayReload(w http.ResponseWriter, r *http.Request) 
 	if oldProxy != newCfg.ProxyURL {
 		s.applyHotTransport(newCfg.ProxyURL)
 	}
-	s.router.UpdateConfig(newCfg)
 	cfgSnapshot := s.cfg.Clone()
 	listenPort := s.listenPort
 	listenAllowLAN := s.listenAllowLAN
 	s.mu.Unlock()
+	if s.router != nil {
+		s.router.UpdateConfig(cfgSnapshot)
+	}
 	s.configWriteMu.Unlock()
 	s.syncConfiguredAgents(cfgSnapshot)
 	newListenLAN := newCfg.AllowLAN || newCfg.Host == "0.0.0.0"
@@ -2557,10 +2625,13 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		scopeUID := s.getActiveScopeUID()
 		var healthResetProviders []string
 		for i := range newCfg.Providers {
+			matchedExisting := false
 			for _, oldP := range curCfg.Providers {
 				if strings.EqualFold(strings.TrimSpace(oldP.Name), strings.TrimSpace(newCfg.Providers[i].Name)) {
+					matchedExisting = true
 					if isMaskedSecret(newCfg.Providers[i].APIKey) || newCfg.Providers[i].APIKey == "" {
 						newCfg.Providers[i].APIKey = oldP.APIKey
 					}
@@ -2571,12 +2642,10 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 					if newCfg.Providers[i].ModelStatus == nil && oldP.ModelStatus != nil {
 						newCfg.Providers[i].ModelStatus = oldP.ModelStatus
 					}
-					if newCfg.Providers[i].Source == "" {
-						newCfg.Providers[i].Source = oldP.Source
-					}
-					if newCfg.Providers[i].CloudID == "" {
-						newCfg.Providers[i].CloudID = oldP.CloudID
-					}
+					// Ownership metadata is immutable via POST /api/config.
+					newCfg.Providers[i].Source = oldP.Source
+					newCfg.Providers[i].CloudID = oldP.CloudID
+					newCfg.Providers[i].CloudOwnerUID = oldP.CloudOwnerUID
 					if newCfg.Providers[i].QuotaSpec == nil && oldP.QuotaSpec != nil {
 						newCfg.Providers[i].QuotaSpec = oldP.QuotaSpec
 					}
@@ -2597,6 +2666,12 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 					}
 					break
 				}
+			}
+			if !matchedExisting {
+				// Prevent clients from forging cloud-managed sources or cross-account ownership.
+				newCfg.Providers[i].Source = config.SourceManual
+				newCfg.Providers[i].CloudID = ""
+				newCfg.Providers[i].CloudOwnerUID = ""
 			}
 			// Enforce a single credential mechanism per provider (either APIKey or CredentialsJSON).
 			if newCfg.Providers[i].EffectiveAuthType() == "credentials_json" {
@@ -2622,7 +2697,7 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 
 		dbUpdated := false
 		if s.metrics != nil && s.metrics.DB() != nil {
-			if err := config.SaveSecretsAndProvidersToDB(s.metrics.DB(), newCfg.DBPath, &newCfg, true); err != nil {
+			if err := config.SaveSecretsAndProvidersForScope(s.metrics.DB(), newCfg.DBPath, &newCfg, scopeUID, true); err != nil {
 				s.configWriteMu.Unlock()
 				writeJSONError(w, http.StatusInternalServerError, "Failed to save credentials to SQLite: "+err.Error())
 				return
@@ -2631,7 +2706,7 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := config.SaveConfig(s.getConfigPath(), &newCfg); err != nil {
 			if dbUpdated && s.metrics != nil && s.metrics.DB() != nil {
-				_ = config.SaveSecretsAndProvidersToDB(s.metrics.DB(), curCfg.DBPath, curCfg, false)
+				_ = config.SaveSecretsAndProvidersForScope(s.metrics.DB(), curCfg.DBPath, curCfg, scopeUID, false)
 			}
 			s.configWriteMu.Unlock()
 			writeJSONError(w, http.StatusInternalServerError, "Failed to save device config: "+err.Error())
@@ -2650,11 +2725,13 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 				s.metrics.ClearProviderHealth(pn)
 			}
 		}
-		s.router.UpdateConfig(s.cfg)
 		listenPort := s.listenPort
 		listenAllowLAN := s.listenAllowLAN
 		cfgSnapshot := s.cfg.Clone()
 		s.mu.Unlock()
+		if s.router != nil {
+			s.router.UpdateConfig(cfgSnapshot)
+		}
 		s.configWriteMu.Unlock()
 
 		if s.metrics != nil {
@@ -3263,22 +3340,19 @@ func (s *Server) recordProviderModelProbe(providerName, modelName string, availa
 	}
 
 	if s.metrics != nil && s.metrics.DB() != nil {
-		if err := config.SaveSecretsAndProvidersToDB(s.metrics.DB(), nextCfg.DBPath, nextCfg, false); err != nil {
+		if err := config.SaveSecretsAndProvidersForScope(s.metrics.DB(), nextCfg.DBPath, nextCfg, s.getActiveScopeUID(), false); err != nil {
 			log.Printf("[Server] failed to persist probe status for %s/%s: %v", providerName, modelName, err)
 		}
 	}
 
 	s.mu.Lock()
 	s.cfg = nextCfg.Clone()
-	if s.router != nil {
-		s.router.UpdateConfig(s.cfg)
-	}
 	shouldSyncAgents := providerDisabled || (availabilityChanged && allowAutoDisable)
-	var cfgSnapshot *config.Config
-	if shouldSyncAgents {
-		cfgSnapshot = s.cfg.Clone()
-	}
+	cfgSnapshot := s.cfg.Clone()
 	s.mu.Unlock()
+	if s.router != nil {
+		s.router.UpdateConfig(cfgSnapshot)
+	}
 	s.configWriteMu.Unlock()
 
 	// Keep Overview/metrics provider health synchronized with manual probes
@@ -3326,17 +3400,17 @@ func (s *Server) disableProviderIfNoAvailableModels(providerName string) bool {
 		return false
 	}
 	if s.metrics != nil && s.metrics.DB() != nil {
-		if err := config.SaveSecretsAndProvidersToDB(s.metrics.DB(), nextCfg.DBPath, nextCfg, false); err != nil {
+		if err := config.SaveSecretsAndProvidersForScope(s.metrics.DB(), nextCfg.DBPath, nextCfg, s.getActiveScopeUID(), false); err != nil {
 			log.Printf("[Server] failed to persist auto-disabled provider %s: %v", providerName, err)
 		}
 	}
 	s.mu.Lock()
 	s.cfg = nextCfg.Clone()
-	if s.router != nil {
-		s.router.UpdateConfig(s.cfg)
-	}
 	cfgSnapshot := s.cfg.Clone()
 	s.mu.Unlock()
+	if s.router != nil {
+		s.router.UpdateConfig(cfgSnapshot)
+	}
 	s.configWriteMu.Unlock()
 
 	s.syncConfiguredAgents(cfgSnapshot)
@@ -3427,7 +3501,7 @@ func (s *Server) replaceProviderModels(providerName string, fetched []string, fe
 		return 0, nil
 	}
 	if s.metrics != nil && s.metrics.DB() != nil {
-		if err := config.SaveSecretsAndProvidersToDB(s.metrics.DB(), nextCfg.DBPath, nextCfg, false); err != nil {
+		if err := config.SaveSecretsAndProvidersForScope(s.metrics.DB(), nextCfg.DBPath, nextCfg, s.getActiveScopeUID(), false); err != nil {
 			log.Printf("[Server] failed to persist refreshed models for %s: %v", providerName, err)
 			s.configWriteMu.Unlock()
 			return 0, nil
@@ -3435,10 +3509,11 @@ func (s *Server) replaceProviderModels(providerName string, fetched []string, fe
 	}
 	s.mu.Lock()
 	s.cfg = nextCfg.Clone()
-	if s.router != nil {
-		s.router.UpdateConfig(s.cfg)
-	}
+	cfgSnapshot := s.cfg.Clone()
 	s.mu.Unlock()
+	if s.router != nil {
+		s.router.UpdateConfig(cfgSnapshot)
+	}
 	updated := nextCfg.Providers[targetIdx]
 	s.configWriteMu.Unlock()
 
@@ -4051,7 +4126,7 @@ func (s *Server) handleAPIProviderModelsStatus(w http.ResponseWriter, r *http.Re
 
 	// Persist to SQLite outside s.mu so disk writes do not block proxy traffic.
 	if s.metrics != nil && s.metrics.DB() != nil {
-		if err := config.SaveSecretsAndProvidersToDB(s.metrics.DB(), nextCfg.DBPath, nextCfg, false); err != nil {
+		if err := config.SaveSecretsAndProvidersForScope(s.metrics.DB(), nextCfg.DBPath, nextCfg, s.getActiveScopeUID(), false); err != nil {
 			s.configWriteMu.Unlock()
 			writeJSONError(w, http.StatusInternalServerError, "Failed to save model status to SQLite: "+err.Error())
 			return
@@ -4062,9 +4137,11 @@ func (s *Server) handleAPIProviderModelsStatus(w http.ResponseWriter, r *http.Re
 
 	s.mu.Lock()
 	s.cfg = nextCfg.Clone()
-	s.router.UpdateConfig(s.cfg)
 	cfgSnapshot := s.cfg.Clone()
 	s.mu.Unlock()
+	if s.router != nil {
+		s.router.UpdateConfig(cfgSnapshot)
+	}
 	s.configWriteMu.Unlock()
 
 	if s.metrics != nil {

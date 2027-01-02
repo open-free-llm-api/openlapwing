@@ -784,3 +784,58 @@ func TestCustomRouteSameProviderStopsAfterFreezeAndDedupsNames(t *testing.T) {
 		t.Fatalf("expected deduplicated providers [p1], got %+v", ferr.Providers)
 	}
 }
+
+func TestScopedFreezeKeyIsolatesAccounts(t *testing.T) {
+	dbPath := t.TempDir() + "/freeze_scope.db"
+	mm, err := metrics.InitMetrics(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mm.Close()
+
+	cfgA := &config.Config{
+		ActiveProviders: []string{"openrouter"},
+		Providers: []config.ProviderConfig{{
+			Name: "openrouter", Type: "openai_chat", Source: config.SourceFreeLLMVault,
+			CloudID: "UserA:vault:or", CloudOwnerUID: "UserA", BaseURL: "https://or.example/v1", APIKey: "sk-a", Models: []string{"m1"},
+		}},
+	}
+	r := NewRouter(cfgA, nil, mm, adapter.NewRegistry())
+	r.pool.noteProviderRateLimit(cfgA.Providers[0], errors.New("HTTP 429"), false)
+	if out := r.pool.noteProviderRateLimit(cfgA.Providers[0], errors.New("HTTP 429"), false); !out.Froze {
+		t.Fatalf("expected UserA openrouter frozen on 2nd 429, got %+v", out)
+	}
+	if r.FrozenRemainingMs("openrouter") <= 0 {
+		t.Fatal("expected UserA openrouter to report positive freeze remainder")
+	}
+
+	// Switch to account B with a same-named provider (and case-variant UID "usera"): must NOT inherit A's freeze.
+	cfgB := &config.Config{
+		ActiveProviders: []string{"openrouter"},
+		Providers: []config.ProviderConfig{{
+			Name: "openrouter", Type: "openai_chat", Source: config.SourceFreeLLMVault,
+			CloudID: "usera:vault:or", CloudOwnerUID: "usera", BaseURL: "https://or.example/v1", APIKey: "sk-b", Models: []string{"m1"},
+		}},
+	}
+	r.UpdateConfig(cfgB)
+	if rem := r.FrozenRemainingMs("openrouter"); rem != 0 {
+		t.Fatalf("expected usera openrouter unaffected by UserA freeze (case-sensitive UID), got %dms", rem)
+	}
+	if fps := r.FrozenProviders(); len(fps) != 0 {
+		t.Fatalf("expected no frozen providers under usera, got %+v", fps)
+	}
+
+	// H-04: UnfreezeProvider with another account's raw freeze key or UnfreezeAllProviders MUST NOT delete UserA's persisted freeze.
+	if r.UnfreezeProvider("cloud:UserA:openrouter") {
+		t.Fatal("SECURITY BREACH: UnfreezeProvider allowed cross-account raw freeze key")
+	}
+	if lifted := r.UnfreezeAllProviders(); lifted != 0 {
+		t.Fatalf("expected 0 freezes lifted under usera, got %d", lifted)
+	}
+
+	// Switch back to UserA: UserA's persisted freeze must still be intact.
+	r.UpdateConfig(cfgA)
+	if r.FrozenRemainingMs("openrouter") <= 0 {
+		t.Fatal("expected UserA openrouter freeze restored when switching back to UserA")
+	}
+}

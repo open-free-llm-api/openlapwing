@@ -277,10 +277,10 @@ func ExportEncryptedBackupWithExtras(cfg *Config, mcpServers []model.MCPServer, 
 
 	cloned := cfg.Clone()
 	exportedProviders := make([]ProviderConfig, 0, len(cloned.Providers))
-	excludedCurated := make(map[string]bool)
+	excludedCloudLower := make(map[string]bool)
 	for _, p := range cloned.Providers {
-		if p.EffectiveSource() == SourceFreeLLMCurated {
-			excludedCurated[p.Name] = true
+		if p.IsCloudManaged() {
+			excludedCloudLower[strings.ToLower(strings.TrimSpace(p.Name))] = true
 			continue
 		}
 		exportedProviders = append(exportedProviders, p)
@@ -289,7 +289,7 @@ func ExportEncryptedBackupWithExtras(cfg *Config, mcpServers []model.MCPServer, 
 	if cloned.ActiveProviders != nil {
 		exportedActive = make([]string, 0, len(cloned.ActiveProviders))
 		for _, name := range cloned.ActiveProviders {
-			if !excludedCurated[name] {
+			if !excludedCloudLower[strings.ToLower(strings.TrimSpace(name))] {
 				exportedActive = append(exportedActive, name)
 			}
 		}
@@ -569,6 +569,32 @@ func MergeImportedConfig(current *Config, imported *BackupPayload, mode string, 
 		}
 	}
 
+	// Never allow backup files to inject cloud-managed providers (vault or curated)
+	// across accounts or devices.
+	ignoredCloudNames := make(map[string]bool)
+	filteredImportProviders := make([]ProviderConfig, 0, len(imported.Providers))
+	for _, impP := range imported.Providers {
+		if impP.IsCloudManaged() {
+			ignoredCloudNames[strings.ToLower(strings.TrimSpace(impP.Name))] = true
+			continue
+		}
+		cp := cloneProvider(impP)
+		cp.Source = SourceManual
+		if strings.EqualFold(strings.TrimSpace(impP.Source), SourceImported) {
+			cp.Source = SourceImported
+		}
+		cp.CloudID = ""
+		cp.CloudOwnerUID = ""
+		filteredImportProviders = append(filteredImportProviders, cp)
+	}
+	filteredImportActive := make([]string, 0, len(imported.ActiveProviders))
+	for _, a := range imported.ActiveProviders {
+		if ignoredCloudNames[strings.ToLower(strings.TrimSpace(a))] {
+			continue
+		}
+		filteredImportActive = append(filteredImportActive, a)
+	}
+
 	switch normMode {
 	case "merge":
 		indexByName := make(map[string]int, len(base.Providers))
@@ -579,11 +605,15 @@ func MergeImportedConfig(current *Config, imported *BackupPayload, mode string, 
 			}
 		}
 
-		for _, impP := range imported.Providers {
+		for _, impP := range filteredImportProviders {
 			merged := cloneProvider(impP)
 			key := strings.ToLower(strings.TrimSpace(merged.Name))
 			if idx, ok := indexByName[key]; ok {
 				oldP := base.Providers[idx]
+				// Never let a backup overwrite or hijack an existing cloud-managed provider.
+				if oldP.IsCloudManaged() {
+					continue
+				}
 				// Preserve existing local credentials ONLY when provider type and endpoint match
 				// (prevents a shared redacted backup from redirecting local keys to an attacker's base_url).
 				if strings.TrimSpace(merged.APIKey) == "" && strings.TrimSpace(merged.CredentialsJSON) == "" &&
@@ -606,8 +636,8 @@ func MergeImportedConfig(current *Config, imported *BackupPayload, mode string, 
 			}
 		}
 
-		seenActive := make(map[string]bool, len(base.ActiveProviders)+len(imported.ActiveProviders))
-		mergedActive := make([]string, 0, len(base.ActiveProviders)+len(imported.ActiveProviders))
+		seenActive := make(map[string]bool, len(base.ActiveProviders)+len(filteredImportActive))
+		mergedActive := make([]string, 0, len(base.ActiveProviders)+len(filteredImportActive))
 		for _, a := range base.ActiveProviders {
 			key := strings.ToLower(strings.TrimSpace(a))
 			if key == "" || seenActive[key] {
@@ -616,7 +646,7 @@ func MergeImportedConfig(current *Config, imported *BackupPayload, mode string, 
 			seenActive[key] = true
 			mergedActive = append(mergedActive, a)
 		}
-		for _, a := range imported.ActiveProviders {
+		for _, a := range filteredImportActive {
 			key := strings.ToLower(strings.TrimSpace(a))
 			if key == "" || seenActive[key] {
 				continue
@@ -658,8 +688,71 @@ func MergeImportedConfig(current *Config, imported *BackupPayload, mode string, 
 		}
 
 	case "replace":
-		base.Providers = cloneProviders(imported.Providers)
-		base.ActiveProviders = cloneStrings(imported.ActiveProviders)
+		// Replace only local (non-cloud-managed) providers in the active scope;
+		// keep existing current-account cloud providers untouched.
+		keptCloud := make([]ProviderConfig, 0)
+		keptCloudLower := make(map[string]bool)
+		for _, p := range base.Providers {
+			if p.IsCloudManaged() {
+				keptCloud = append(keptCloud, cloneProvider(p))
+				keptCloudLower[strings.ToLower(strings.TrimSpace(p.Name))] = true
+			}
+		}
+		keptCloudActive := make([]string, 0)
+		for _, a := range base.ActiveProviders {
+			if keptCloudLower[strings.ToLower(strings.TrimSpace(a))] {
+				keptCloudActive = append(keptCloudActive, a)
+			}
+		}
+		usedNamesLower := make(map[string]bool, len(filteredImportProviders)+len(keptCloud))
+		localNamesLower := make(map[string]bool, len(filteredImportProviders))
+		nextProviders := make([]ProviderConfig, 0, len(filteredImportProviders)+len(keptCloud))
+		for _, p := range filteredImportProviders {
+			low := strings.ToLower(strings.TrimSpace(p.Name))
+			nextProviders = append(nextProviders, p)
+			usedNamesLower[low] = true
+			localNamesLower[low] = true
+		}
+		// Pre-populate all existing cloud names before resolving collisions so
+		// "<Name> (FreeLLM)" never collides or cascades across kept cloud rows.
+		for _, cp := range keptCloud {
+			usedNamesLower[strings.ToLower(strings.TrimSpace(cp.Name))] = true
+		}
+		renamedCloud := make(map[string]string)
+		for _, cp := range keptCloud {
+			origLower := strings.ToLower(strings.TrimSpace(cp.Name))
+			if localNamesLower[origLower] {
+				newName := pickCloudCollisionName(cp.Name, usedNamesLower)
+				renamedCloud[origLower] = newName
+				cp.Name = newName
+				usedNamesLower[strings.ToLower(strings.TrimSpace(newName))] = true
+			}
+			nextProviders = append(nextProviders, cp)
+		}
+		nextActive := make([]string, 0, len(filteredImportActive)+len(keptCloudActive))
+		seenNextActive := make(map[string]bool)
+		for _, a := range filteredImportActive {
+			low := strings.ToLower(strings.TrimSpace(a))
+			if low == "" || seenNextActive[low] {
+				continue
+			}
+			seenNextActive[low] = true
+			nextActive = append(nextActive, a)
+		}
+		for _, a := range keptCloudActive {
+			name := a
+			if mapped, ok := renamedCloud[strings.ToLower(strings.TrimSpace(a))]; ok {
+				name = mapped
+			}
+			low := strings.ToLower(strings.TrimSpace(name))
+			if low == "" || seenNextActive[low] {
+				continue
+			}
+			seenNextActive[low] = true
+			nextActive = append(nextActive, name)
+		}
+		base.Providers = nextProviders
+		base.ActiveProviders = nextActive
 		base.DefaultModel = imported.DefaultModel
 		base.FallbackModel = imported.FallbackModel
 		base.AffinityPolicy = imported.AffinityPolicy

@@ -72,17 +72,20 @@ type reliabilityBucket struct {
 }
 
 type poolState struct {
-	mu               sync.Mutex
-	cooldowns        map[string]cooldownEntry
-	reliability      map[string]reliabilityBucket
-	inFlight         map[string]int
-	rpmWindow        map[string][]time.Time
-	dailyCounts      map[string]dailyBucket
-	toolRejections   map[string][]time.Time
-	toolBenchedUntil map[string]time.Time
-	rateLimit429s    map[string][]time.Time
-	frozenUntil      map[string]freezeEntry
-	store            *freezeStore
+	mu                 sync.Mutex
+	cooldowns          map[string]cooldownEntry
+	reliability        map[string]reliabilityBucket
+	inFlight           map[string]int
+	rpmWindow          map[string][]time.Time
+	dailyCounts        map[string]dailyBucket
+	toolRejections     map[string][]time.Time
+	toolBenchedUntil   map[string]time.Time
+	rateLimit429s      map[string][]time.Time
+	frozenUntil        map[string]freezeEntry
+	providerFreezeKeys map[string]string // lower(displayName) -> scoped freeze key
+	freezeKeyToName    map[string]string // scoped freeze key -> lower(displayName)
+	scopeBound         bool
+	store              *freezeStore
 }
 
 type dailyBucket struct {
@@ -92,16 +95,153 @@ type dailyBucket struct {
 
 func newPoolState() *poolState {
 	return &poolState{
-		cooldowns:        make(map[string]cooldownEntry),
-		reliability:      make(map[string]reliabilityBucket),
-		inFlight:         make(map[string]int),
-		rpmWindow:        make(map[string][]time.Time),
-		dailyCounts:      make(map[string]dailyBucket),
-		toolRejections:   make(map[string][]time.Time),
-		toolBenchedUntil: make(map[string]time.Time),
-		rateLimit429s:    make(map[string][]time.Time),
-		frozenUntil:      make(map[string]freezeEntry),
+		cooldowns:          make(map[string]cooldownEntry),
+		reliability:        make(map[string]reliabilityBucket),
+		inFlight:           make(map[string]int),
+		rpmWindow:          make(map[string][]time.Time),
+		dailyCounts:        make(map[string]dailyBucket),
+		toolRejections:     make(map[string][]time.Time),
+		toolBenchedUntil:   make(map[string]time.Time),
+		rateLimit429s:      make(map[string][]time.Time),
+		frozenUntil:        make(map[string]freezeEntry),
+		providerFreezeKeys: make(map[string]string),
+		freezeKeyToName:    make(map[string]string),
 	}
+}
+
+func providerFreezeKey(p config.ProviderConfig) string {
+	base := strings.ToLower(strings.TrimSpace(p.Name))
+	if base == "" {
+		return ""
+	}
+	if p.IsCloudManaged() {
+		if uid := strings.TrimSpace(p.EffectiveCloudOwnerUID()); uid != "" {
+			return "cloud:" + uid + ":" + base
+		}
+	}
+	return base
+}
+
+func (ps *poolState) resolveFreezeKeyLocked(providerName string) (string, bool) {
+	lower := strings.ToLower(strings.TrimSpace(providerName))
+	if lower == "" {
+		return "", false
+	}
+	if mapped, ok := ps.providerFreezeKeys[lower]; ok && mapped != "" {
+		return mapped, true
+	}
+	if ps.scopeBound {
+		return "", false
+	}
+	return lower, true
+}
+
+func (ps *poolState) syncScope(cfg *config.Config) {
+	if ps == nil {
+		return
+	}
+	now := time.Now()
+	nextNameToKey := make(map[string]string)
+	nextKeyToName := make(map[string]string)
+	if cfg != nil {
+		for _, p := range cfg.Providers {
+			lower := strings.ToLower(strings.TrimSpace(p.Name))
+			if lower == "" {
+				continue
+			}
+			fKey := providerFreezeKey(p)
+			nextNameToKey[lower] = fKey
+			nextKeyToName[fKey] = lower
+		}
+	}
+
+	ps.mu.Lock()
+	store := ps.store
+	ps.providerFreezeKeys = nextNameToKey
+	ps.freezeKeyToName = nextKeyToName
+	ps.scopeBound = true
+	// Clear in-memory freeze/rate-limit state that does not belong to the active scope
+	// without deleting persisted rows belonging to other cloud accounts.
+	for fk := range ps.frozenUntil {
+		if _, ok := nextKeyToName[fk]; !ok {
+			delete(ps.frozenUntil, fk)
+		}
+	}
+	for fk := range ps.rateLimit429s {
+		if _, ok := nextKeyToName[fk]; !ok {
+			delete(ps.rateLimit429s, fk)
+		}
+	}
+	ps.mu.Unlock()
+
+	if store != nil {
+		rows := store.loadAll(now)
+		ps.mu.Lock()
+		for _, row := range rows {
+			if _, ok := ps.freezeKeyToName[row.ProviderKey]; !ok {
+				continue
+			}
+			if len(row.HitTimes) > 0 {
+				ps.rateLimit429s[row.ProviderKey] = row.HitTimes
+			}
+			if row.Until.After(now) {
+				ps.frozenUntil[row.ProviderKey] = freezeEntry{
+					Until:  row.Until,
+					Reason: row.Reason,
+					Level:  row.Level,
+				}
+			}
+		}
+		ps.mu.Unlock()
+	}
+}
+
+func (ps *poolState) clearMemoryForProvider(providerName string) {
+	if ps == nil {
+		return
+	}
+	lower := strings.ToLower(strings.TrimSpace(providerName))
+	if lower == "" {
+		return
+	}
+	prefix := lower + "::"
+	ps.mu.Lock()
+	fk, hasFK := ps.resolveFreezeKeyLocked(providerName)
+	for ck := range ps.cooldowns {
+		if strings.HasPrefix(ck, prefix) {
+			delete(ps.cooldowns, ck)
+		}
+	}
+	for rk := range ps.reliability {
+		if strings.HasPrefix(rk, prefix) {
+			delete(ps.reliability, rk)
+		}
+	}
+	for tk := range ps.toolRejections {
+		if strings.HasPrefix(tk, prefix) {
+			delete(ps.toolRejections, tk)
+		}
+	}
+	for bk := range ps.toolBenchedUntil {
+		if strings.HasPrefix(bk, prefix) {
+			delete(ps.toolBenchedUntil, bk)
+		}
+	}
+	for qk := range ps.rpmWindow {
+		if strings.HasPrefix(qk, prefix) {
+			delete(ps.rpmWindow, qk)
+		}
+	}
+	for dk := range ps.dailyCounts {
+		if strings.HasPrefix(dk, prefix) {
+			delete(ps.dailyCounts, dk)
+		}
+	}
+	if hasFK {
+		delete(ps.frozenUntil, fk)
+		delete(ps.rateLimit429s, fk)
+	}
+	ps.mu.Unlock()
 }
 
 func (ps *poolState) attachFreezeDB(db *sql.DB) {
@@ -117,6 +257,11 @@ func (ps *poolState) attachFreezeDB(db *sql.DB) {
 	ps.mu.Lock()
 	ps.store = store
 	for _, row := range rows {
+		if ps.scopeBound {
+			if _, ok := ps.freezeKeyToName[row.ProviderKey]; !ok {
+				continue
+			}
+		}
 		if len(row.HitTimes) > 0 {
 			ps.rateLimit429s[row.ProviderKey] = row.HitTimes
 		}
@@ -288,22 +433,23 @@ func (ps *poolState) markSuccessAt(providerName, modelName string, now time.Time
 	}
 	mKey := poolMemberKey(providerName, modelName)
 	pKey := providerCooldownKey(providerName)
-	provKey := strings.ToLower(strings.TrimSpace(providerName))
 	ps.mu.Lock()
 	delete(ps.cooldowns, mKey)
 	delete(ps.cooldowns, pKey)
-	// Any success on the provider proves quota is flowing again: reset the
-	// 24h 429 freeze ladder and lift an active freeze.
-	_, hadHits := ps.rateLimit429s[provKey]
-	_, hadFreeze := ps.frozenUntil[provKey]
-	delete(ps.rateLimit429s, provKey)
-	delete(ps.frozenUntil, provKey)
+	provKey, hasKey := ps.resolveFreezeKeyLocked(providerName)
+	var hadHits, hadFreeze bool
+	if hasKey {
+		_, hadHits = ps.rateLimit429s[provKey]
+		_, hadFreeze = ps.frozenUntil[provKey]
+		delete(ps.rateLimit429s, provKey)
+		delete(ps.frozenUntil, provKey)
+	}
 	store := ps.store
 	b := decayBucket(ps.reliability[mKey], now)
 	b.Successes += 1.0
 	ps.reliability[mKey] = b
 	ps.mu.Unlock()
-	if (hadHits || hadFreeze) && store != nil {
+	if hasKey && (hadHits || hadFreeze) && store != nil {
 		store.delete(provKey)
 	}
 }
@@ -689,7 +835,6 @@ func (ps *poolState) noteProviderRateLimitAt(prov config.ProviderConfig, err err
 		return rateLimitOutcome{}
 	}
 
-	key := strings.ToLower(strings.TrimSpace(prov.Name))
 	retryAfter := extractRetryAfter(err)
 	isPayment := isPaymentOrAccountQuotaError(err)
 	isDaily := !isPayment && isDailyQuotaExhaustedError(err)
@@ -724,6 +869,15 @@ func (ps *poolState) noteProviderRateLimitAt(prov config.ProviderConfig, err err
 	)
 
 	ps.mu.Lock()
+	key := providerFreezeKey(prov)
+	if key == strings.ToLower(strings.TrimSpace(prov.Name)) {
+		var ok bool
+		key, ok = ps.resolveFreezeKeyLocked(prov.Name)
+		if !ok {
+			ps.mu.Unlock()
+			return rateLimitOutcome{}
+		}
+	}
 	store = ps.store
 	existing, hasExisting := ps.frozenUntil[key]
 	if hasExisting && existing.Until.After(now) {
@@ -843,9 +997,12 @@ func (ps *poolState) frozenRemaining(providerName string, now time.Time) time.Du
 	if ps == nil || strings.TrimSpace(providerName) == "" {
 		return 0
 	}
-	key := strings.ToLower(strings.TrimSpace(providerName))
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
+	key, ok := ps.resolveFreezeKeyLocked(providerName)
+	if !ok {
+		return 0
+	}
 	ent, ok := ps.frozenUntil[key]
 	if !ok {
 		return 0
@@ -868,9 +1025,14 @@ func (ps *poolState) unfreezeProviderAt(providerName string, now time.Time) bool
 	if ps == nil || strings.TrimSpace(providerName) == "" {
 		return false
 	}
-	key := strings.ToLower(strings.TrimSpace(providerName))
-	prefix := key + "::"
+	lower := strings.ToLower(strings.TrimSpace(providerName))
+	prefix := lower + "::"
 	ps.mu.Lock()
+	key, ok := ps.resolveFreezeKeyLocked(providerName)
+	if !ok {
+		ps.mu.Unlock()
+		return false
+	}
 	ent, ok := ps.frozenUntil[key]
 	wasFrozen := ok && ent.Until.After(now)
 	delete(ps.frozenUntil, key)
@@ -897,25 +1059,48 @@ func (ps *poolState) unfreezeAllProviders() int {
 	now := time.Now()
 	ps.mu.Lock()
 	lifted := 0
+	var deletedKeys []string
+	scopeBound := ps.scopeBound
 	for key, ent := range ps.frozenUntil {
+		displayLower := key
+		if scopeBound {
+			mapped, ok := ps.freezeKeyToName[key]
+			if !ok {
+				continue
+			}
+			displayLower = mapped
+		}
 		if ent.Until.After(now) {
 			lifted++
 		}
-		prefix := key + "::"
+		prefix := displayLower + "::"
 		for ck := range ps.cooldowns {
 			if strings.HasPrefix(ck, prefix) {
 				delete(ps.cooldowns, ck)
 			}
 		}
 		delete(ps.frozenUntil, key)
+		deletedKeys = append(deletedKeys, key)
 	}
 	for key := range ps.rateLimit429s {
+		if scopeBound {
+			if _, ok := ps.freezeKeyToName[key]; !ok {
+				continue
+			}
+		}
 		delete(ps.rateLimit429s, key)
+		deletedKeys = append(deletedKeys, key)
 	}
 	store := ps.store
 	ps.mu.Unlock()
 	if store != nil {
-		store.deleteAll()
+		if scopeBound {
+			for _, k := range deletedKeys {
+				store.delete(k)
+			}
+		} else {
+			store.deleteAll()
+		}
 	}
 	return lifted
 }
@@ -942,12 +1127,20 @@ func (ps *poolState) frozenProviders(now time.Time) []frozenProviderInfo {
 			delete(ps.frozenUntil, key)
 			continue
 		}
+		displayLower := key
+		if ps.scopeBound {
+			mapped, ok := ps.freezeKeyToName[key]
+			if !ok {
+				continue
+			}
+			displayLower = mapped
+		}
 		reason := ent.Reason
 		if reason == "" {
 			reason = FreezeReasonRateLimit
 		}
 		out = append(out, frozenProviderInfo{
-			Name:      key,
+			Name:      displayLower,
 			Remaining: ent.Until.Sub(now),
 			Until:     ent.Until,
 			Reason:    reason,
@@ -1101,12 +1294,13 @@ func (ps *poolState) cooldownRemaining(providerName, modelName string, now time.
 	}
 	// A frozen provider reports its freeze remainder as cooldown so affinity,
 	// route health splits, and pool preview all treat it as unavailable.
-	provKey := strings.ToLower(strings.TrimSpace(providerName))
-	if ent, ok := ps.frozenUntil[provKey]; ok {
-		if !ent.Until.After(now) {
-			delete(ps.frozenUntil, provKey)
-		} else if rem := ent.Until.Sub(now); rem > maxRem {
-			maxRem = rem
+	if provKey, ok := ps.resolveFreezeKeyLocked(providerName); ok {
+		if ent, ok := ps.frozenUntil[provKey]; ok {
+			if !ent.Until.After(now) {
+				delete(ps.frozenUntil, provKey)
+			} else if rem := ent.Until.Sub(now); rem > maxRem {
+				maxRem = rem
+			}
 		}
 	}
 	return maxRem

@@ -1426,7 +1426,7 @@
     "sync_success": "Provedores em nuvem sincronizados do FreeLLM.net",
     "pro_required": "A assinatura FreeLLM Plus é necessária para sincronização em nuvem",
     "err_sync": "Falha ao sincronizar do FreeLLM.net",
-    "logout_success": "Sessão encerrada. A configuração local foi preservada.",
+    "logout_success": "Sessão encerrada. Os recursos na nuvem foram isolados (restaurados ao entrar novamente); as configurações manuais locais permanecem intactas.",
     "err_logout": "Falha ao desconectar",
     "deeplink_key_included": "Chave incluída; deixe em branco para mantê-la",
     "deeplink_title": "Importar Provedor via Deep Link",
@@ -1468,7 +1468,7 @@
     "modal_last_synced": "Última sincronização {{date}}",
     "panel_sync_now": "Sincronizar configuração em nuvem importada agora",
     "panel_logout": "Sair",
-    "panel_keep_local": "Sair da conta ou ter a assinatura expirada não apaga configurações nem chaves importadas.",
+    "panel_keep_local": "A expiração da assinatura não exclui configurações nem chaves importadas. Sair da conta isola provedores e chaves sincronizados na nuvem (restaurados ao entrar novamente na mesma conta), mantendo as configurações manuais locais intactas.",
     "panel_plus": "FreeLLM Plus",
     "panel_plus_detail": "O FreeLLM Plus desbloqueia todos os {{totalCount}} provedores selecionados, atualizações contínuas de modelos com desativação automática de modelos descontinuados, sincronização ilimitada de chaves do Vault (o plano Gratuito inclui até {{limit}} chaves) e sincronização automática diária.",
     "plus_provider_unlock_detail": "Contas gratuitas incluem uma sincronização inicial para {{freeCount}} provedores selecionados. Faça upgrade para o FreeLLM Plus para desbloquear todos os {{totalCount}} provedores selecionados (incluindo {{plusCount}} provedores adicionais), atualizações contínuas de modelos, sincronização ilimitada do Vault e sincronização automática diária.",
@@ -1511,7 +1511,7 @@
     "panel_confirm": "Confirmar importação",
     "panel_imported": "Importado. Gerencie os provedores na página Provedores.",
     "panel_synced": "Sincronização concluída.",
-    "panel_signed_out": "Sessão encerrada. A configuração local foi preservada.",
+    "panel_signed_out": "Sessão encerrada. Os recursos na nuvem foram isolados (restaurados ao entrar novamente); as configurações manuais locais permanecem intactas.",
     "panel_failed": "Algo deu errado. Tente novamente.",
     "panel_refresh": "Atualizar acesso da conta",
     "panel_back": "Voltar",
@@ -1642,7 +1642,10 @@
     "step_finish_catalog_only_btn": "Sincronizar e concluir ({{count}})",
     "vault_nudge_title": "Nenhuma chave de API salva no FreeLLM Cloud",
     "vault_nudge_desc": "Depois de criar chaves gratuitas nos provedores, salve-as no FreeLLM Vault para sincronizar e ativar em um clique em outros dispositivos sem redigitar.",
-    "vault_nudge_cta": "Salvar chaves"
+    "vault_nudge_cta": "Salvar chaves",
+    "logout_confirm_title": "Sair da conta FreeLLM?",
+    "logout_confirm_desc": "Ao sair, {{count}} provedor(es) e chaves sincronizados na nuvem desta conta serão isolados com segurança e deixarão de rotear (restaurados ao entrar novamente). Qualquer Coding Agent em modo direto ligado a um provedor da nuvem será restaurado à configuração original. Os provedores manuais locais não serão afetados.",
+    "logout_confirm_button": "Sair"
   },
   "routes": {
     "title": "Rotas",

@@ -83,9 +83,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [cloudBusy, setCloudBusy] = useState(false)
   const [cloudLiveSession, setCloudLiveSession] = useState<CloudSession | null>(cloudSession || null)
   const [cloudPendingAuthUrl, setCloudPendingAuthUrl] = useState('')
+  const [logoutConfirmState, setLogoutConfirmState] = useState<{ open: boolean; count: number }>({
+    open: false,
+    count: 0,
+  })
+  const prevCloudIdentityRef = useRef<string>('')
 
   useEffect(() => {
     setCloudLiveSession(cloudSession || null)
+    const identity = cloudSession?.logged_in ? `in:${(cloudSession.user_id || '').trim()}` : 'out:'
+    if (prevCloudIdentityRef.current && prevCloudIdentityRef.current !== identity) {
+      setCloudAccount(null)
+      setLogoutConfirmState({ open: false, count: 0 })
+    } else if (!cloudSession?.logged_in) {
+      setCloudAccount(null)
+      setLogoutConfirmState({ open: false, count: 0 })
+    }
+    prevCloudIdentityRef.current = identity
     if (cloudSession?.logged_in) {
       setCloudPendingAuthUrl('')
     }
@@ -1180,6 +1194,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         type="button"
                         disabled={cloudBusy}
                         onClick={async () => {
+                          if (cloudBusy) return
+                          setCloudBusy(true)
+                          let count = -1
+                          try {
+                            const cfgRes = await api.getConfig()
+                            count = (cfgRes?.config?.providers || []).filter(
+                              (p) => p.source === 'freellm_vault' || p.source === 'freellm_curated'
+                            ).length
+                          } catch {
+                            // Fail-safe: require explicit confirmation if provider count lookup fails.
+                            count = -1
+                          } finally {
+                            setCloudBusy(false)
+                          }
+                          if (count !== 0) {
+                            setLogoutConfirmState({ open: true, count: count > 0 ? count : 1 })
+                            return
+                          }
                           setCloudBusy(true)
                           try {
                             await api.cloudLogout()
@@ -2315,6 +2347,39 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         title={t('settings.confirm_clear_logs_title')}
         description={t('settings.confirm_clear_logs')}
         confirmText={cleaningLogs ? t('common.cleaning') : t('settings.btn_clear_logs')}
+      />
+
+      <ConfirmModal
+        isOpen={logoutConfirmState.open}
+        onClose={() => {
+          if (!cloudBusy) setLogoutConfirmState({ open: false, count: 0 })
+        }}
+        onConfirm={async () => {
+          setCloudBusy(true)
+          try {
+            await api.cloudLogout()
+            setCloudLiveSession(null)
+            setCloudAccount(null)
+            setLogoutConfirmState({ open: false, count: 0 })
+            await onCloudChanged?.()
+            onNotify?.(t('cloud.panel_signed_out'), 'info')
+          } catch (e: any) {
+            onNotify?.(e?.message || t('cloud.panel_failed'), 'error')
+          } finally {
+            setCloudBusy(false)
+          }
+        }}
+        variant="warning"
+        loading={cloudBusy}
+        icon={
+          <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-center">
+            <LogOut className="w-4 h-4 text-label-amber-600" />
+          </div>
+        }
+        confirmIcon={<LogOut className="w-3.5 h-3.5" />}
+        title={t('cloud.logout_confirm_title')}
+        description={t('cloud.logout_confirm_desc', { count: logoutConfirmState.count })}
+        confirmText={t('cloud.logout_confirm_button')}
       />
 
       <ConfirmModal

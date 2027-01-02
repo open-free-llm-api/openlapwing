@@ -60,11 +60,156 @@ func (s *Server) EnqueueDeepLink(rawURL string) error {
 	return nil
 }
 
-func (s *Server) applyCloudConfigChange(nextCfg *config.Config) error {
+func (s *Server) getActiveScopeUID() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.activeScopeUID
+}
+
+func (s *Server) effectiveCloudScopeUID() string {
+	if s == nil || s.cloud == nil {
+		return ""
+	}
+	st := s.cloud.Status()
+	if !st.LoggedIn {
+		return ""
+	}
+	return config.NormalizeScopeUID(st.UserID)
+}
+
+func (s *Server) onCloudSessionCleared(prevUID string) {
+	if s == nil {
+		return
+	}
+	if err := s.reconcileAccountScope("session_revoked"); err != nil {
+		log.Printf("[Cloud] failed to reconcile account scope after session revocation (prev=%q): %v", prevUID, err)
+	}
+}
+
+func (s *Server) reconcileAccountScope(reason string) error {
+	s.configWriteMu.Lock()
+	defer s.configWriteMu.Unlock()
+	return s.reconcileAccountScopeLocked(reason)
+}
+
+// reconcileAccountScopeLocked switches the active in-memory config, router, health cache,
+// direct-mode agent credentials, and gateway-mode agent model lists to the current cloud scope.
+// Caller must hold s.configWriteMu.
+func (s *Server) reconcileAccountScopeLocked(reason string) error {
+	prevCfg := s.GetConfig()
+	targetUID := s.effectiveCloudScopeUID()
+
+	nextCfg, err := config.LoadConfig(s.getConfigPath())
+	if err != nil {
+		// Fall back to cloning the non-provider device fields if config file is unavailable (e.g. pure in-memory tests).
+		if prevCfg != nil {
+			nextCfg = prevCfg.Clone()
+			nextCfg.Providers = nil
+			nextCfg.ActiveProviders = nil
+		} else {
+			return fmt.Errorf("load config for account scope reconcile: %w", err)
+		}
+	}
+	if prevCfg != nil {
+		if nextCfg.DBPath == "" {
+			nextCfg.DBPath = prevCfg.DBPath
+		}
+		if nextCfg.APIKey == "" && prevCfg.APIKey != "" {
+			nextCfg.APIKey = prevCfg.APIKey
+		}
+	}
+
+	if s.metrics != nil && s.metrics.DB() != nil {
+		if err := config.LoadSecretsAndProvidersForScope(s.metrics.DB(), nextCfg, targetUID); err != nil {
+			return fmt.Errorf("load providers for scope %q: %w", targetUID, err)
+		}
+		if nextCfg.SanitizeActiveProviders() {
+			_ = config.SaveSecretsAndProvidersForScope(s.metrics.DB(), nextCfg.DBPath, nextCfg, targetUID, false)
+		}
+	} else {
+		// No DB attached (minimal unit test): drop cloud providers belonging to other scopes.
+		if prevCfg != nil {
+			kept := make([]config.ProviderConfig, 0, len(prevCfg.Providers))
+			keptNames := make(map[string]bool)
+			for _, p := range prevCfg.Providers {
+				if !p.IsCloudManaged() || (targetUID != "" && p.EffectiveCloudOwnerUID() == targetUID) {
+					kept = append(kept, p)
+					keptNames[p.Name] = true
+				}
+			}
+			nextCfg.Providers = kept
+			if prevCfg.ActiveProviders != nil {
+				active := make([]string, 0, len(prevCfg.ActiveProviders))
+				for _, a := range prevCfg.ActiveProviders {
+					if keptNames[a] {
+						active = append(active, a)
+					}
+				}
+				nextCfg.ActiveProviders = active
+			}
+		}
+		nextCfg.SanitizeActiveProviders()
+	}
+
+	// Identify every cloud provider leaving the active view (or changing owner under the same name).
+	nextByLower := make(map[string]config.ProviderConfig, len(nextCfg.Providers))
+	for _, p := range nextCfg.Providers {
+		nextByLower[strings.ToLower(strings.TrimSpace(p.Name))] = p
+	}
+	var revokedCloudNames []string
+	var healthResetNames []string
+	if prevCfg != nil {
+		for _, oldP := range prevCfg.Providers {
+			if !oldP.IsCloudManaged() {
+				continue
+			}
+			newP, stillPresent := nextByLower[strings.ToLower(strings.TrimSpace(oldP.Name))]
+			sameOwner := stillPresent && newP.IsCloudManaged() &&
+				newP.EffectiveCloudOwnerUID() == oldP.EffectiveCloudOwnerUID() &&
+				newP.EffectiveSource() == oldP.EffectiveSource()
+			if !sameOwner {
+				revokedCloudNames = append(revokedCloudNames, oldP.Name)
+				healthResetNames = append(healthResetNames, oldP.Name)
+			}
+		}
+	}
+
+	// Revoke plaintext keys written by Direct Mode coding agents before publishing the new scope.
+	if len(revokedCloudNames) > 0 {
+		s.revokeDirectAgentsForProviders(revokedCloudNames)
+	}
+
+	s.mu.Lock()
+	s.cfg = nextCfg.Clone()
+	s.activeScopeUID = targetUID
+	if s.metrics != nil {
+		for _, name := range healthResetNames {
+			s.metrics.ClearProviderHealth(name)
+		}
+	}
+	cfgSnapshot := s.cfg.Clone()
+	s.mu.Unlock()
+
+	if s.router != nil {
+		s.router.ClearAffinity()
+		s.router.UpdateConfig(cfgSnapshot)
+	}
+
+	s.syncConfiguredAgentsWithPrev(prevCfg, cfgSnapshot)
+	log.Printf("[Cloud] reconciled account scope (reason=%s scope_present=%t providers=%d revoked_cloud=%d)",
+		reason, targetUID != "", len(cfgSnapshot.Providers), len(revokedCloudNames))
+	return nil
+}
+
+func (s *Server) applyCloudConfigChange(nextCfg *config.Config, scopeUID string) error {
 	// Never persist or route providers missing required credentials as active.
 	nextCfg.SanitizeActiveProviders()
+	cleanScope := config.NormalizeScopeUID(scopeUID)
 	if s.metrics != nil && s.metrics.DB() != nil {
-		if err := config.SaveSecretsAndProvidersToDB(s.metrics.DB(), nextCfg.DBPath, nextCfg, true); err != nil {
+		if err := config.SaveSecretsAndProvidersForScope(s.metrics.DB(), nextCfg.DBPath, nextCfg, cleanScope, true); err != nil {
 			return err
 		}
 	}
@@ -74,11 +219,13 @@ func (s *Server) applyCloudConfigChange(nextCfg *config.Config) error {
 
 	s.mu.Lock()
 	s.cfg = nextCfg.Clone()
-	if s.router != nil {
-		s.router.UpdateConfig(s.cfg)
-	}
+	s.activeScopeUID = cleanScope
 	cfgSnapshot := s.cfg.Clone()
 	s.mu.Unlock()
+
+	if s.router != nil {
+		s.router.UpdateConfig(cfgSnapshot)
+	}
 
 	s.syncConfiguredAgents(cfgSnapshot)
 	return nil
@@ -91,11 +238,23 @@ func (s *Server) performCloudSync(ctx context.Context) (cloud.SyncResult, error)
 	s.cloudSyncMu.Lock()
 	defer s.cloudSyncMu.Unlock()
 
+	// Pin (uid, authEpoch) BEFORE the first upstream call so concurrent account switches
+	// cannot write account A's Plus catalog into account B's partition or overwrite B's catalog version.
+	rawPinnedUID, _, pinnedEpoch, loggedIn, _ := s.cloud.AuthSnapshot()
+	pinnedUID := config.NormalizeScopeUID(rawPinnedUID)
+	if !loggedIn || pinnedUID == "" {
+		return cloud.SyncResult{}, cloud.ErrNotLoggedIn
+	}
+
 	state, err := s.cloud.RefreshAccount(ctx)
 	if err != nil {
 		return cloud.SyncResult{}, err
 	}
-	if !s.cloud.Status().IsPro {
+	curUID, _, curEpoch, curLoggedIn, curIsPro := s.cloud.AuthSnapshot()
+	if !curLoggedIn || config.NormalizeScopeUID(curUID) != pinnedUID || curEpoch != pinnedEpoch {
+		return cloud.SyncResult{}, cloud.ErrSessionRevoked
+	}
+	if !curIsPro {
 		return cloud.SyncResult{}, proRequiredErrorFromAccountState(state)
 	}
 	// Update the public directory and only Vault entries previously selected by this account.
@@ -103,16 +262,18 @@ func (s *Server) performCloudSync(ctx context.Context) (cloud.SyncResult, error)
 	if err != nil {
 		return cloud.SyncResult{}, err
 	}
-	if err := cloud.ValidateCatalogSyncShrinkage(s.GetConfig(), catalog.Providers); err != nil {
+	curCfgForSync := s.GetConfig()
+	if s.getActiveScopeUID() != pinnedUID {
+		return cloud.SyncResult{}, cloud.ErrSessionRevoked
+	}
+	if err := cloud.ValidateCatalogSyncShrinkage(curCfgForSync, catalog.Providers); err != nil {
 		log.Printf("[Cloud] %v", err)
 		return cloud.SyncResult{}, err
 	}
-	uid := s.cloud.Status().UserID
 	var ids []string
-	for _, p := range s.GetConfig().Providers {
-		prefix := uid + ":vault:"
-		if p.EffectiveSource() == config.SourceFreeLLMVault && strings.HasPrefix(p.CloudID, prefix) {
-			ids = append(ids, strings.TrimPrefix(p.CloudID, prefix))
+	for _, p := range curCfgForSync.Providers {
+		if remoteID, ok := cloud.ExtractVaultRemoteID(p, pinnedUID); ok {
+			ids = append(ids, remoteID)
 		}
 	}
 	if len(ids) > 0 {
@@ -146,14 +307,17 @@ func (s *Server) performCloudSync(ctx context.Context) (cloud.SyncResult, error)
 
 	s.configWriteMu.Lock()
 	defer s.configWriteMu.Unlock()
-	if curUID := s.cloud.Status().UserID; curUID == "" || curUID != uid {
+	curUID, _, curEpoch, curLoggedIn, _ = s.cloud.AuthSnapshot()
+	if !curLoggedIn || config.NormalizeScopeUID(curUID) != pinnedUID || curEpoch != pinnedEpoch || s.getActiveScopeUID() != pinnedUID {
 		return cloud.SyncResult{}, cloud.ErrSessionRevoked
 	}
-	next, result := cloud.UpsertImportedProviders(s.GetConfig(), catalog.Providers, uid)
-	if err := s.applyCloudConfigChange(next); err != nil {
+	next, result := cloud.UpsertImportedProviders(s.GetConfig(), catalog.Providers, pinnedUID)
+	if err := s.applyCloudConfigChange(next, pinnedUID); err != nil {
 		return cloud.SyncResult{}, err
 	}
-	s.cloud.MarkImported(catalog.CatalogVersion, true)
+	if !s.cloud.MarkImportedIfMatch(rawPinnedUID, pinnedEpoch, catalog.CatalogVersion, true) {
+		return cloud.SyncResult{}, cloud.ErrSessionRevoked
+	}
 	result.NotModified = catalog.NotModified
 	result.SyncedAt = s.cloud.Status().LastSyncAt
 	return result, nil
@@ -252,6 +416,9 @@ func (s *Server) handleAPICloudCallback(w http.ResponseWriter, r *http.Request) 
 	}
 
 	s.trackCloudSync("login_succeeded")
+	if err := s.reconcileAccountScope("cloud_login"); err != nil {
+		log.Printf("[Cloud] failed to reconcile account scope on login: %v", err)
+	}
 	s.mu.RLock()
 	onLoginComplete := s.onCloudLoginComplete
 	s.mu.RUnlock()
@@ -299,10 +466,20 @@ func (s *Server) handleAPICloudLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.configWriteMu.Lock()
-	defer s.configWriteMu.Unlock()
 	wasLoggedIn := s.cloud != nil && s.cloud.Status().LoggedIn
+	var revokeBaseURL, revokeToken string
 	if s.cloud != nil {
-		s.cloud.Logout(r.Context())
+		revokeBaseURL, revokeToken = s.cloud.LogoutLocal()
+	}
+	if err := s.reconcileAccountScopeLocked("cloud_logout"); err != nil {
+		log.Printf("[Cloud] failed to reconcile account scope on logout: %v", err)
+	}
+	s.configWriteMu.Unlock()
+
+	// Perform remote token revocation AFTER releasing s.configWriteMu so slow/unreachable
+	// upstream networks cannot delay local isolation or block concurrent config writes.
+	if s.cloud != nil && revokeToken != "" {
+		s.cloud.RevokeToken(r.Context(), revokeBaseURL, revokeToken)
 	}
 	if wasLoggedIn {
 		s.trackCloudSync("logout")
@@ -372,16 +549,18 @@ func (s *Server) handleAPICloudFunnelEvent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Logged-in Free users ONLY.
+	// Logged-in Free users ONLY. Pin auth token and epoch before spawning the async goroutine
+	// so a concurrent logout/account switch can never misattribute telemetry to a different account.
 	if s.cloud == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	st := s.cloud.Status()
-	if !st.LoggedIn || st.IsPro {
+	_, pinnedToken, pinnedEpoch, loggedIn, isPro := s.cloud.AuthSnapshot()
+	if !loggedIn || pinnedToken == "" || isPro {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	st := s.cloud.Status()
 
 	// Acquire non-blocking 2-slot semaphore + in-memory UTC-day dedupe.
 	// Only mark dedupeKey when a semaphore slot is acquired so backpressure does not
@@ -429,13 +608,13 @@ func (s *Server) handleAPICloudFunnelEvent(w http.ResponseWriter, r *http.Reques
 	s.funnelWG.Add(1)
 	w.WriteHeader(http.StatusNoContent)
 
-	go func(evType, surface string, slotSem chan struct{}) {
+	go func(tok string, epoch uint64, evType, surface string, slotSem chan struct{}) {
 		defer s.funnelWG.Done()
 		defer func() { <-slotSem }()
 		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.cloud.ReportFunnelEvent(bgCtx, evType, surface)
-	}(body.EventType, body.TriggerSurface, sem)
+		_ = s.cloud.ReportFunnelEventWithAuth(bgCtx, tok, epoch, evType, surface)
+	}(pinnedToken, pinnedEpoch, body.EventType, body.TriggerSurface, sem)
 }
 
 func (s *Server) handleAPIDeepLinkPending(w http.ResponseWriter, r *http.Request) {
@@ -560,7 +739,7 @@ func (s *Server) handleAPIDeepLinkConfirm(w http.ResponseWriter, r *http.Request
 	}
 	importedName = name
 
-	if err := s.applyCloudConfigChange(nextCfg); err != nil {
+	if err := s.applyCloudConfigChange(nextCfg, s.getActiveScopeUID()); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -731,7 +910,11 @@ func (s *Server) handleAPICloudResources(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		st = s.cloud.Status()
-		cloud.AnnotateResourcePreview(preview, s.GetConfig(), st.UserID, st.CatalogVersion)
+		if !st.LoggedIn {
+			cloud.AnnotateResourcePreview(preview, s.GetConfig(), "", "")
+		} else {
+			cloud.AnnotateResourcePreview(preview, s.GetConfig(), st.UserID, st.CatalogVersion)
+		}
 		_ = json.NewEncoder(w).Encode(preview)
 		return
 	}
@@ -750,7 +933,12 @@ func (s *Server) handleAPICloudResources(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, 400, "Invalid selection")
 		return
 	}
-	expectedUID := s.cloud.Status().UserID
+	rawExpectedUID, _, expectedEpoch, loggedIn, _ := s.cloud.AuthSnapshot()
+	expectedUID := config.NormalizeScopeUID(rawExpectedUID)
+	if !loggedIn || expectedUID == "" {
+		cloudAPIError(w, cloud.ErrNotLoggedIn)
+		return
+	}
 	payload, err := s.cloud.ImportResources(r.Context(), body.Kind, body.Mode, body.IDs)
 	if err != nil {
 		if errors.Is(err, cloud.ErrProRequired) {
@@ -762,7 +950,8 @@ func (s *Server) handleAPICloudResources(w http.ResponseWriter, r *http.Request)
 
 	s.configWriteMu.Lock()
 	defer s.configWriteMu.Unlock()
-	if curUID := s.cloud.Status().UserID; curUID == "" || curUID != expectedUID {
+	curUID, _, curEpoch, curLoggedIn, _ := s.cloud.AuthSnapshot()
+	if !curLoggedIn || config.NormalizeScopeUID(curUID) != expectedUID || curEpoch != expectedEpoch || s.getActiveScopeUID() != expectedUID {
 		cloudAPIError(w, cloud.ErrSessionRevoked)
 		return
 	}
@@ -781,7 +970,7 @@ func (s *Server) handleAPICloudResources(w http.ResponseWriter, r *http.Request)
 		providersToImport = filtered
 	}
 	next, result := cloud.UpsertImportedProviders(s.GetConfig(), providersToImport, expectedUID)
-	if err := s.applyCloudConfigChange(next); err != nil {
+	if err := s.applyCloudConfigChange(next, expectedUID); err != nil {
 		cloudAPIError(w, err)
 		return
 	}
@@ -789,7 +978,7 @@ func (s *Server) handleAPICloudResources(w http.ResponseWriter, r *http.Request)
 	if body.Kind == "catalog" {
 		version = payload.CatalogVersion
 	}
-	s.cloud.MarkImported(version, body.Kind == "catalog" && (body.Mode == "claim" || body.Mode == "update"))
+	s.cloud.MarkImportedIfMatch(rawExpectedUID, expectedEpoch, version, body.Kind == "catalog" && (body.Mode == "claim" || body.Mode == "update"))
 	result.NotModified = payload.NotModified
 	result.SyncedAt = s.cloud.Status().LastSyncAt
 	switch {
