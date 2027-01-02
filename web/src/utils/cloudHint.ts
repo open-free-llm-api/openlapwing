@@ -6,12 +6,14 @@ import type {
 } from '../api'
 
 export const CLOUD_HINT_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000 // 24 hours
-export const CLOUD_HINT_DISMISS_COOLDOWN_MS = 14 * 24 * 60 * 60 * 1000 // 14 days
+export const CLOUD_HINT_DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 export const CLOUD_HINT_RETRY_BACKOFF_MS = 10 * 60 * 1000 // 10 minutes on transient failure
+export const CLOUD_HINT_MAX_RETRIES_PER_DAY = 3 // max retries per UTC day after initial failure (4 attempts total)
 
 const CHECK_TS_PREFIX = 'lapwing_cloud_check_ts:'
 const HINT_STATE_PREFIX = 'lapwing_cloud_hint_state:'
 const HINT_DISMISSED_PREFIX = 'lapwing_cloud_hint_dismissed:'
+const RETRY_STATE_PREFIX = 'lapwing_cloud_retry:'
 
 export type CloudHintReason = 'vault_limit' | 'catalog_update'
 
@@ -51,8 +53,86 @@ export interface CloudAccountResponse {
   account_state: CloudAccountState
 }
 
+export interface CloudHintRetryState {
+  day: string
+  failures: number
+  retryAfterMs?: number
+}
+
 const cloudAccountInFlight = new Map<string, Promise<CloudAccountResponse>>()
-const cloudAccountRetryAfter = new Map<string, number>()
+const cloudAccountRetryFallback = new Map<string, CloudHintRetryState>()
+
+const CLOUD_HINT_MAX_DAILY_ATTEMPTS = 1 + CLOUD_HINT_MAX_RETRIES_PER_DAY
+
+function getUtcDayKey(nowMs: number): string {
+  return new Date(nowMs).toISOString().slice(0, 10)
+}
+
+function normalizeRetryState(raw: unknown, todayUtc: string): CloudHintRetryState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+  if (typeof obj.day !== 'string' || obj.day !== todayUtc) return null
+  const failures =
+    typeof obj.failures === 'number' && Number.isFinite(obj.failures) && obj.failures > 0
+      ? Math.floor(obj.failures)
+      : 0
+  const retryAfterMs =
+    typeof obj.retryAfterMs === 'number' && Number.isFinite(obj.retryAfterMs) && obj.retryAfterMs > 0
+      ? obj.retryAfterMs
+      : undefined
+  return retryAfterMs !== undefined ? { day: obj.day, failures, retryAfterMs } : { day: obj.day, failures }
+}
+
+export function readCloudHintRetryState(
+  userId?: string,
+  nowMs = Date.now()
+): CloudHintRetryState | null {
+  const actor = (userId || '').trim()
+  if (!actor) return null
+  const todayUtc = getUtcDayKey(nowMs)
+  const fallback = normalizeRetryState(cloudAccountRetryFallback.get(actor), todayUtc)
+  let stored: CloudHintRetryState | null = null
+  try {
+    const raw = localStorage.getItem(RETRY_STATE_PREFIX + actor)
+    if (raw) {
+      stored = normalizeRetryState(JSON.parse(raw), todayUtc)
+    }
+  } catch {
+    return fallback
+  }
+  if (!stored) return fallback
+  if (!fallback) return stored
+  const failures = Math.max(stored.failures, fallback.failures)
+  const retryAfterMs =
+    stored.retryAfterMs !== undefined && fallback.retryAfterMs !== undefined
+      ? Math.max(stored.retryAfterMs, fallback.retryAfterMs)
+      : fallback.retryAfterMs ?? stored.retryAfterMs
+  return retryAfterMs !== undefined
+    ? { day: todayUtc, failures, retryAfterMs }
+    : { day: todayUtc, failures }
+}
+
+function writeCloudHintRetryState(userId: string, state: CloudHintRetryState): void {
+  const actor = userId.trim()
+  if (!actor) return
+  try {
+    localStorage.setItem(RETRY_STATE_PREFIX + actor, JSON.stringify(state))
+    cloudAccountRetryFallback.delete(actor)
+  } catch {
+    cloudAccountRetryFallback.set(actor, state)
+  }
+}
+
+function clearCloudHintRetryState(userId: string): void {
+  const actor = userId.trim()
+  if (!actor) return
+  cloudAccountRetryFallback.delete(actor)
+  try {
+    localStorage.removeItem(RETRY_STATE_PREFIX + actor)
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function getCloudHintActor(session?: CloudSession | null): string {
   return (session?.user_id || session?.email || '').trim()
@@ -264,8 +344,9 @@ export function markCloudHintChecked(userId: string | undefined, nowMs = Date.no
 
 /**
  * Deduplicates in-flight /api/cloud/account checks per actor (StrictMode safe),
- * stamps the 24h localStorage timestamp ONLY after resolving cleanly, and uses
- * a 10-minute in-memory backoff on transient failures.
+ * stamps the 24h localStorage timestamp ONLY after resolving cleanly, and applies
+ * a 10-minute retry backoff capped at 3 retries per UTC day (1 initial + 3 retries
+ * = 4 attempts/day, persisted per actor in localStorage with in-memory fallback).
  */
 export function runScheduledCloudHintAccountCheck(
   userId: string | undefined,
@@ -278,21 +359,30 @@ export function runScheduledCloudHintAccountCheck(
   const existing = cloudAccountInFlight.get(actor)
   if (existing) return existing
 
-  const retryAfter = cloudAccountRetryAfter.get(actor) ?? 0
-  if (nowMs < retryAfter) return null
+  const retryState = readCloudHintRetryState(actor, nowMs)
+  if (retryState) {
+    if (retryState.failures >= CLOUD_HINT_MAX_DAILY_ATTEMPTS) return null
+    if (retryState.retryAfterMs !== undefined && nowMs < retryState.retryAfterMs) return null
+  }
   if (!shouldRunCloudHintCheck(actor, nowMs)) return null
 
+  const attemptDay = getUtcDayKey(nowMs)
   const promise = fetcher()
     .then((res) => {
-      cloudAccountRetryAfter.delete(actor)
-      markCloudHintChecked(actor)
+      clearCloudHintRetryState(actor)
+      markCloudHintChecked(actor, nowMs)
       if (res?.session?.logged_in && !res.session.is_pro) {
         updateCloudHintFromAccount(getCloudHintActor(res.session) || actor, res.account_state)
       }
       return res
     })
     .catch((err) => {
-      cloudAccountRetryAfter.set(actor, Date.now() + CLOUD_HINT_RETRY_BACKOFF_MS)
+      const prev = readCloudHintRetryState(actor, nowMs)
+      writeCloudHintRetryState(actor, {
+        day: attemptDay,
+        failures: (prev?.failures ?? 0) + 1,
+        retryAfterMs: nowMs + CLOUD_HINT_RETRY_BACKOFF_MS,
+      })
       throw err
     })
     .finally(() => {

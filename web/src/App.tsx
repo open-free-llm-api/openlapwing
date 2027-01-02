@@ -203,7 +203,7 @@ export const App: React.FC = () => {
           }
         })
         .catch(() => {
-          // Silent failure with 10m in-memory retry backoff; never disturb auth state.
+          // Silent failure with 10m retry backoff (max 3 retries/UTC day, persisted per actor); never disturb auth state.
         })
     }
 
