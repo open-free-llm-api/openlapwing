@@ -269,11 +269,53 @@ jobs:
           TEST_DIR="$(mktemp -d)"
           HOST_WEBKIT_DIR="/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1"
           HOST_WEBKIT_BAK="${HOST_WEBKIT_DIR}.smoke-bak"
+          APP_PID=""
+          group_has_live_procs() {
+            local pgid="$1"
+            ps -eo pgid=,stat= 2>/dev/null | awk -v p="$pgid" '$1 == p && $2 !~ /^Z/ { found=1 } END { exit !found }'
+          }
+          stop_app() {
+            local pid="${APP_PID:-}"
+            if [ -z "$pid" ]; then
+              return 0
+            fi
+            # Terminate the entire session/process group created by setsid so
+            # Xvfb, lapwing-desktop, and WebKitGTK helpers exit before cleanup.
+            kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+            for _ in $(seq 1 20); do
+              if ! group_has_live_procs "$pid"; then
+                break
+              fi
+              sleep 0.25
+            done
+            if group_has_live_procs "$pid"; then
+              kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+              for _ in $(seq 1 8); do
+                if ! group_has_live_procs "$pid"; then
+                  break
+                fi
+                sleep 0.25
+              done
+            fi
+            wait "$pid" 2>/dev/null || true
+            APP_PID=""
+          }
           cleanup() {
             if [ -d "$HOST_WEBKIT_BAK" ] && [ ! -e "$HOST_WEBKIT_DIR" ]; then
               sudo mv "$HOST_WEBKIT_BAK" "$HOST_WEBKIT_DIR" || true
             fi
-            rm -rf "$TEST_DIR"
+            stop_app || true
+            if [ -n "${TEST_DIR:-}" ] && [ -e "$TEST_DIR" ]; then
+              for _ in $(seq 1 10); do
+                if rm -rf "$TEST_DIR" 2>/dev/null; then
+                  break
+                fi
+                sleep 0.2
+              done
+              if [ -e "$TEST_DIR" ]; then
+                rm -rf "$TEST_DIR" 2>/dev/null || echo "Warning: failed to remove temporary directory $TEST_DIR" >&2
+              fi
+            fi
           }
           trap cleanup EXIT
           cp dist/release/openlapwing-desktop-linux-x64.AppImage "$TEST_DIR/app.AppImage"
@@ -326,7 +368,7 @@ jobs:
           TEST_HOME="$TEST_DIR/home"
           TEST_DATA="$TEST_DIR/data"
           mkdir -p "$TEST_HOME" "$TEST_DATA"
-          env -C /tmp \
+          setsid env -C /tmp \
             HOME="$TEST_HOME" \
             XDG_CONFIG_HOME="$TEST_HOME/.config" \
             XDG_DATA_HOME="$TEST_HOME/.local/share" \
@@ -354,8 +396,7 @@ jobs:
               READY=0
             fi
           fi
-          kill "$APP_PID" 2>/dev/null || true
-          wait "$APP_PID" 2>/dev/null || true
+          stop_app
           if grep -q "Failed to spawn child process" "$TEST_DIR/app.log"; then
             echo "AppImage failed to spawn WebKitGTK helper process!" >&2
             READY=0
